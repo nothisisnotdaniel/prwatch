@@ -99,7 +99,7 @@ public sealed partial class WebAppTests
         Assert.Contains("const TokenKey = \"prwatch-token\";", room, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"const PushAppTexts = \{[^}]*\bhomeScreen: ""[^""]+"",[^}]*\bdenied: ""[^""]+"","), room);
         Assert.Matches(new Regex(@"const CacheVersion = ""v\d+"";"), room);
-        Assert.Contains("const CacheVersion = \"v2\";", room, StringComparison.Ordinal);
+        Assert.Contains("const CacheVersion = \"v3\";", room, StringComparison.Ordinal);
         Assert.Contains("const CacheName = \"prwatch-shell-\" + CacheVersion;", room, StringComparison.Ordinal);
         Assert.Contains("const Shell = [", room, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"const PushAppTitles = \{[^}]*\bupdated: ""[^""]+"","), room);
@@ -363,6 +363,26 @@ public sealed partial class WebAppTests
             + "  }",
             app, StringComparison.Ordinal);
         // element() sets its text through textContent only.
+        Assert.Contains("node.textContent = text;", app, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsAFixedTextForAWaitingPr_OrTheFallback_ThroughTextContent()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        Assert.Contains(
+            "const Waitings = {\n"
+            + "  unreachable: \"Waiting: the repository can't be reached. PRWatch tries again at a later poll.\",\n"
+            + "  timeout: \"Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.\",\n"
+            + "};",
+            app, StringComparison.Ordinal);
+        AssertMapHas(app, "Waitings", PrWaiting.All);
+        Assert.Contains(
+            "  if (pr.waiting) {\n"
+            + "    row.append(element(\"p\", \"pr-waiting\", textFor(Waitings, pr.waiting, Fallback)));\n"
+            + "  }\n",
+            app, StringComparison.Ordinal);
         Assert.Contains("node.textContent = text;", app, StringComparison.Ordinal);
     }
 

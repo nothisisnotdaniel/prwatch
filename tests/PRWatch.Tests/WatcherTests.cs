@@ -558,7 +558,7 @@ public sealed class WatcherTests
 
         Assert.Single(rig.Runner.Calls);
         Assert.Same(before, rig.Status.Current.Runs["Alpha-1"]);
-        Assert.Equal("Alpha", rig.Status.Current.Pick?.Project);
+        Assert.Null(rig.Status.Current.Pick);
     }
 
     [Fact]

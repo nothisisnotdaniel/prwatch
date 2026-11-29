@@ -40,6 +40,10 @@ public sealed class RunnerTests
             ["TMPDIR"] = "/t-test",
             [Secret] = "do-not-pass",
             ["PRWATCH_TEST_SECRET"] = "do-not-pass",
+            ["SSH_AUTH_SOCK"] = "do-not-pass",
+            ["GH_TOKEN"] = "do-not-pass",
+            ["GITHUB_TOKEN"] = "do-not-pass",
+            ["GIT_SSH_COMMAND"] = "do-not-pass",
         };
         using Rig rig = new(readVariable: name => variables.TryGetValue(name, out string? value) ? value : null);
         if (mode is not null)
@@ -71,7 +75,15 @@ public sealed class RunnerTests
         Assert.Equal(prs, env.GetProperty("FACTORY_PRS_DIR").GetString());
         Assert.Equal("1", env.GetProperty("FACTORY_PR_HEADLESS").GetString());
         Assert.Equal(PollRunner.FixedPath, env.GetProperty("PATH").GetString());
-        AssertOnlyTheFixedEnvironment(env);
+        FakeGit.AssertEnvironment(env, new Dictionary<string, string>(FakeGit.ExpectedVariables(rig.Gh))
+        {
+            ["HOME"] = "/h-test",
+            ["USER"] = "u-test",
+            ["TMPDIR"] = "/t-test",
+            ["PATH"] = PollRunner.FixedPath,
+            ["FACTORY_PRS_DIR"] = prs,
+            ["FACTORY_PR_HEADLESS"] = "1",
+        });
         Assert.False(env.TryGetProperty(Secret, out _));
         Assert.False(env.TryGetProperty("PRWATCH_TEST_SECRET", out _));
         Assert.False(Directory.Exists(prs));
@@ -129,8 +141,47 @@ public sealed class RunnerTests
         string[] allowed = ["HOME", "USER", "TMPDIR", "FACTORY_PRS_DIR", "FACTORY_PR_HEADLESS", "PATH"];
         foreach (JsonProperty property in env.EnumerateObject())
         {
-            Assert.True(allowed.Contains(property.Name) || InterpreterVariables.Contains(property.Name),
+            Assert.True(allowed.Contains(property.Name) || FakeGit.ExpectedVariables("").ContainsKey(property.Name)
+                || InterpreterVariables.Contains(property.Name),
                 "passed on: " + property.Name);
+        }
+    }
+
+    // --- job 497: the git variables need a gh ---------------------------------------------------
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("not-executable")]
+    [InlineData("quote")]
+    public void Start_WithoutAUsableGh_StartsNothing_AndTakesNoLock(string how)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-gh-" + Guid.NewGuid().ToString("N"));
+        string bin = Path.Combine(folder, how == "quote" ? "it's" : "bin");
+        try
+        {
+            Directory.CreateDirectory(bin);
+            if (how != "missing")
+            {
+                string gh = FakeGit.WriteGh(bin);
+                if (how == "not-executable")
+                {
+                    NotExecutable(gh);
+                }
+            }
+
+            using Rig rig = new(ghFolder: bin);
+
+            Assert.False(rig.Runner.TryStart(Alpha1));
+
+            Assert.False(rig.Runner.IsBusy);
+            Assert.Null(rig.Lock.Holder());
+            Assert.Empty(rig.Watch.Status.Current.Runs);
+            Assert.Empty(rig.Watch.Ledger.Entries);
+            Assert.Empty(rig.Calls());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
         }
     }
 
@@ -492,6 +543,7 @@ public sealed class RunnerTests
                 };
                 dataFolder = factory.CreateDataFolder();
                 File.WriteAllText(Path.Combine(dataFolder, SettingsStore.FileName), settings.ToJsonString());
+                FakeGit.UseGh(factory, Path.Combine(folder, "gh-bin"));
                 using HttpClient client = factory.CreateTokenClient();
                 await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(calls).Count >= 1), "the run to start");
                 Assert.True(factory.Services.GetRequiredService<IReviewRunner>().IsBusy);
@@ -528,7 +580,7 @@ public sealed class RunnerTests
         }
 
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
         await watcher.PollOnceAsync(CancellationToken.None);
         await rig.WaitForEnd("Alpha-1");
@@ -569,7 +621,7 @@ public sealed class RunnerTests
         string before = rig.Watch.Status.Current.Login.State;
 
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
         await watcher.PollOnceAsync(CancellationToken.None);
         await WatcherRig.WaitFor(() => Task.FromResult(rig.Watch.Status.Current.PlanUsage is not null),
@@ -788,6 +840,32 @@ public sealed class RunnerTests
     }
 
     // --- job 428: the update lock -----------------------------------------------------------------
+
+    [Fact]
+    public async Task FailedCheck_StartsNoClaude_AndTakesNoLock_AndTheNextPollRunsTheSameHead()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+        rig.Watch.Output([WatcherRig.Pr("Alpha", 1, request: "review")]);
+        rig.Watch.Check.Answer = _ => PrWaiting.Unreachable;
+        using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+
+        await watcher.PollOnceAsync(CancellationToken.None);
+
+        Assert.Empty(rig.Calls());
+        Assert.False(rig.Runner.IsBusy);
+        Assert.False(Directory.Exists(rig.Lock.Path));
+        Assert.Empty(rig.Watch.Ledger.Entries);
+        Assert.Empty(rig.Watch.Status.Current.Runs);
+
+        rig.Watch.Check.Answer = _ => null;
+        await watcher.PollOnceAsync(CancellationToken.None);
+        await rig.WaitForEnd("Alpha-1");
+
+        Assert.Single(rig.Calls());
+        Assert.Equal("review", rig.Watch.Status.Current.Runs["Alpha-1"].Request);
+    }
 
     [Fact]
     public async Task UpdateLock_IsHeldWithTheMarkerWhileTheRunGoes_AndGoneWhenItEnds()
@@ -1294,19 +1372,27 @@ public sealed class RunnerTests
         /// <c>null</c> keeps the real process environment.</param>
         /// <param name="afterProcessStart">The runner's <see cref="ClaudeReviewRunner.AfterProcessStart"/> hook;
         /// <c>null</c> keeps the no-op.</param>
+        /// <param name="ghFolder">Where the runner looks <c>gh</c> up; <c>null</c> writes a fake <c>gh</c> of the rig.</param>
         public Rig(TimeSpan? timeout = null, Func<string, string?>? readVariable = null,
-            Action? afterProcessStart = null)
+            Action? afterProcessStart = null, string? ghFolder = null)
         {
             Watch = new WatcherRig();
             CallsFile = Path.Combine(Watch.Folder, "claude-calls.jsonl");
             Claude = FakeClaude.Write(Path.Combine(Watch.Folder, "claude-bin"), CallsFile);
             Watch.Change("{\"enabled\":true,\"claudePath\":" + JsonSerializer.Serialize(Claude) + "}");
+            GhFolder = ghFolder ?? Path.Combine(Watch.Folder, "gh-bin");
+            if (ghFolder is null)
+            {
+                Gh = FakeGit.WriteGh(GhFolder);
+            }
+
             Lock = new UpdateLock(Watch.DataFolder);
             Runner = new ClaudeReviewRunner(Watch.Settings, Watch.Status, Watch.Ledger, Watch.Clock, Lock,
                 timeout ?? TimeSpan.FromSeconds(ClaudeReviewRunner.DefaultTimeoutSeconds))
             {
                 ReadVariable = readVariable ?? Environment.GetEnvironmentVariable,
                 AfterProcessStart = afterProcessStart ?? (() => { }),
+                SearchPath = GhFolder,
             };
         }
 
@@ -1318,6 +1404,12 @@ public sealed class RunnerTests
         public string CallsFile { get; }
 
         public string Claude { get; }
+
+        /// <summary>The folder the runner looks <c>gh</c> up in.</summary>
+        public string GhFolder { get; }
+
+        /// <summary>The fake <c>gh</c> in <see cref="GhFolder"/> (empty when the test gave its own folder).</summary>
+        public string Gh { get; } = "";
 
         public ClaudeReviewRunner Runner { get; }
 

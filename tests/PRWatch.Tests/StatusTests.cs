@@ -310,6 +310,7 @@ public sealed class StatusTests
         Assert.Equal("review", loaded.Runs["Alpha-4"].Request);
         PrStatus pr = Assert.Single(loaded.Prs);
         Assert.True(pr.RequestUnused);
+        Assert.Null(pr.Waiting);
         Assert.Equal(FakeClock.DefaultNow.AddHours(-1), loaded.LastPoll);
     }
 

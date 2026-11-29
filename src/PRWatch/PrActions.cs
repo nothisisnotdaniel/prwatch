@@ -16,7 +16,7 @@ internal static class PrActions
     /// nothing: its PR gets the taps it would have without it). Otherwise <c>consent</c> for an untrusted author whose round
     /// is missing, not current or has no tests verdict; <c>merge</c> for a current clean round unless a trusted
     /// author's round merges on its own (<c>autoMergeTrusted</c>); <c>cancel</c> while the PR is in
-    /// <c>review</c>.</summary>
+    /// <c>review</c>. A PR that waits for its repository (<c>waiting</c>) keeps its taps.</summary>
     public static IReadOnlyList<string> For(PrStatus pr, Settings settings)
     {
         ArgumentNullException.ThrowIfNull(pr);

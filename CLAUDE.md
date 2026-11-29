@@ -50,11 +50,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     `factory/prs/<repo>-<n>/request.json` (atomic write: temp file in the same folder, then rename; never through a
     symlink; written relative to no-follow folder handles). It never writes job records, backlogs, reviews, comments
     or any file in a project repo or the factory root.
-  - **Processes:** PRWatch runs exactly two programs, each with a fixed `ProcessStartInfo.ArgumentList`, never
+  - **Processes:** PRWatch runs exactly three programs, each with a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
     project name (matched against the discovered project list):
-    1. `python3 factory/tools/job.py pr poll` (cwd the factory root) to read the PRs. Every git and gh call
-       stays inside `job.py pr`; PRWatch itself never runs `git` or `gh`.
+    1. `python3 factory/tools/job.py pr poll` (cwd the factory root) to read the PRs. Every other git and gh
+       call stays inside `job.py pr`; of these two PRWatch itself runs only program 3, and never `gh`.
     2. `claude -p "/factory pr --headless --project <P> <n>"` with the flags measured by factory job 408 and
        narrowed by job 412 (`factory/tools/prwatch_smoke.py`: `claude_argv`, `ALLOWED_TOOLS`,
        `DISALLOWED_TOOLS`, `HEADLESS`): `--model <reviewer mode>`, `--output-format stream-json --verbose`,
@@ -62,11 +62,22 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        `--max-budget-usd <cap>`, `--append-system-prompt <HEADLESS>`, `--add-dir <prs dir>`, `--allowedTools …`,
        `--disallowedTools …`. Keep PRWatch's lists byte-equal to `prwatch_smoke.py`'s; a test pins them. Never
        `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--bare`.
+    3. `git ls-remote --exit-code origin refs/pull/<n>/head` (`RepositoryCheck`; the first `git` on `FIXED_PATH`,
+       cwd the project's repo, the factory root for `factory`, stdin closed) before every `claude` start. Only exit 0
+       starts the run. After 15 s, at 64 KiB of output on a stream, or when the app stops, it is killed with its
+       process tree; its output is thrown away, never stored, shown or logged.
   - **Environment of the `claude` run:** only `HOME`, `USER`, `TMPDIR`, `FACTORY_PRS_DIR`,
-    `FACTORY_PR_HEADLESS=1` and `PATH` = ControlRoom's `FIXED_PATH`
+    `FACTORY_PR_HEADLESS=1`, the git variables below and `PATH` = ControlRoom's `FIXED_PATH`
     (`/usr/local/share/dotnet:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`); cwd the factory
     root. Nothing else from PRWatch's own environment is passed on. The `claude` binary is an absolute path from
     the settings, checked at start (a missing or non-executable file shows "claude not found", no run).
+  - **Git over HTTPS (`GitAccess`):** the `claude` run and the `git` check (which else gets only `HOME`, `USER`,
+    `TMPDIR` and `PATH` = `FIXED_PATH`) get `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_COUNT=4` with, in this order,
+    `url.https://github.com/.insteadOf` = `git@github.com:` and = `ssh://git@github.com/`, an empty
+    `credential.helper` (drops every configured helper) and `credential.https://github.com.helper` =
+    `!'<gh>' auth git-credential`, so a fetch needs no unlocked SSH agent. `<gh>` is the first executable `gh` in
+    `FIXED_PATH`; without one, or with a `'` in its path, nothing starts. `SSH_AUTH_SOCK`, `GH_TOKEN`,
+    `GITHUB_TOKEN` and `GIT_SSH_COMMAND` are never passed. The poll gets none of these variables.
   - **Consent and merges:** PRWatch never decides them in code. An untrusted author's tests run only after the
     user taps Consent (a `review` request with `consent: true` for the current `headSha`); an untrusted clean
     round merges only after a Merge tap (a `merge` request for that head). Every request names the `headSha` the
@@ -82,6 +93,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   factory job of that project is in `spec`, `build`, `review` or `approve` (read-only check of
   `factory/jobs/*/state.json`), and never while the off switch is set or the token brake holds. A run's exit and
   its stream-json `result` events are recorded in the status file.
+- **Check before a start:** runs outside the status lock and only for the PR that would start next. A failed check
+  (`waiting`: `unreachable` or `timeout`) starts nothing and uses neither the ledger, a run entry nor the request;
+  the project is not checked again in that poll, the next project's PR is. After a passed check the settings, jobs
+  and status are judged again, and only the same PR and head starts. `pick` is set only for a run that started;
+  `waiting` goes away when a check passes, the head changes or the PR is no longer due.
 - **Token brake:** read from the run's stream-json: `total_cost_usd` and `modelUsage` are cumulative (take the
   last), `rate_limit_event.unifiedWindows.five_hour.utilization` / `seven_day.utilization` with `resetsAt` are the
   plan usage. Stop starting runs when the 5-hour or weekly utilization passes its setting, when PRWatch's own
@@ -92,7 +108,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - **Layout:**
   - `PRWatch.slnx`, `Directory.Build.props` (nullable, implicit usings, code style in build), `.editorconfig`,
     `nuget.config` (RoomKit from GitHub Packages), `roomkit.sha256` (the pinned package's SHA-256), `README.md`.
-  - `src/PRWatch/`: `Program.cs`, `PrWatchApp` (options and routes), the watcher, the `claude` runner, the brake
+  - `src/PRWatch/`: `Program.cs`, `PrWatchApp` (options and routes), the watcher, the `claude` runner, the check
+    before a start (`RepositoryCheck`) and the git variables (`GitAccess`), the brake
     (`TokenBrake`, `UsageLedger`), the request writer, the taps of a PR (`PrActions`, served by `GET /api/prs`),
     settings and status, the update lock (`UpdateLock`, shown as `updateLock` in `/api/status`); `wwwroot/`
     (`index.html`, `room.js`, `app.js`, `prwatch.css`, icons, manifest).
@@ -101,7 +118,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     `poll-started` and blocks until `poll-release`) and logs its
     argv, cwd and environment to a calls file outside the root; `WatcherRig` builds a watcher on its stores and a
     `UsageLedger` (data folder) without a host; `FakeClock` timers fire on `Advance`; `FakeReviewRunner` stands in for the runner
-    (`PrWatchFactory.TestServices`; like the real runner it writes the run start to the status). `FakeClaude`
+    (`PrWatchFactory.TestServices`; like the real runner it writes the run start to the status), `FakeRepositoryCheck` for the check (the default in
+    `PrWatchFactory` and `WatcherRig`), `FakeGit` writes a fake `git` and `gh` (`GitAccessTests` alone runs the real `git`, offline). `FakeClaude`
     writes an executable `python3` fake `claude` in the test's folder that logs argv, cwd and environment, prints
     `stream.jsonl` (`#wait` blocks until a `release` file, `#flood` floods, `#orphan` double-forks a grandchild in
     a new session that keeps stdout and stderr open, writes `orphan-pid` and sleeps until a `release-orphan`

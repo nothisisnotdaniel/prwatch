@@ -10,7 +10,8 @@ namespace PRWatch;
 /// <summary>The real review runner: one headless <c>claude -p "/factory pr --headless --project &lt;P&gt; &lt;n&gt;"</c>
 /// run at a time with <see cref="ClaudeArgs.Argv"/> as its <see cref="ProcessStartInfo.ArgumentList"/> (no shell),
 /// cwd the factory root, stdin closed and only <c>HOME</c>, <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c>,
-/// <c>FACTORY_PR_HEADLESS=1</c> and <c>PATH</c> (= <see cref="PollRunner.FixedPath"/>) in its environment. The
+/// <c>FACTORY_PR_HEADLESS=1</c>, <c>PATH</c> (= <see cref="PollRunner.FixedPath"/>) and the git variables of
+/// <see cref="GitAccess.Variables"/> in its environment; without an executable <c>gh</c> nothing starts. The
 /// <c>claudePath</c> setting is resolved to its final target right before each start and only that target runs.
 /// The stream-json output is read line by line and only figures are kept (cost, token counts, plan usage, the
 /// credential's expiry and fixed codes); no text of the output, stderr or the prompt is stored or logged. A run
@@ -83,6 +84,10 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     /// Only the tests set it (through <c>InternalsVisibleTo</c>), so they never write the process environment.</summary>
     internal Func<string, string?> ReadVariable { get; init; } = Environment.GetEnvironmentVariable;
 
+    /// <summary>Test-only: where <c>gh</c> is looked up (<see cref="GitAccess.Variables"/>). Always
+    /// <see cref="PollRunner.FixedPath"/> in production; never set from config or a request.</summary>
+    internal string SearchPath { get; init; } = PollRunner.FixedPath;
+
     public bool IsBusy
     {
         get
@@ -116,7 +121,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     /// <summary>Starts the run, or returns false and starts nothing: while a run is going or the app stops, while
     /// <c>enabled</c> is off, while the token brake holds (written to the status then), while the update lock is
     /// taken by anyone else (its holder written to the status then), for a project not in the discovered list, a number outside 1..999999999 or a head that
-    /// is no sha, with no model for the mode (<c>model_unknown</c>) or no usable claude (<c>claude_not_found</c>).
+    /// is no sha, with no model for the mode (<c>model_unknown</c>), no usable claude (<c>claude_not_found</c>)
+    /// or no usable <c>gh</c> (the check before the start shows that as <c>unreachable</c>).
     /// On true the run's <c>headSha</c> and <c>startedAt</c> are in the status and its start is in the usage
     /// ledger.</summary>
     public bool TryStart(ReviewPick pick)
@@ -181,6 +187,12 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
+            IReadOnlyDictionary<string, string>? git = GitAccess.Variables(SearchPath);
+            if (git is null)
+            {
+                return false;
+            }
+
             if (!updateLock.TryAcquire())
             {
                 string? holder = updateLock.Holder() ?? UpdateLock.Updater;
@@ -188,7 +200,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Process? process = Start(argv, root, prs);
+            Process? process = Start(argv, root, prs, git);
             if (process is null)
             {
                 updateLock.Release();
@@ -334,7 +346,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         run?.End(RunStatus.Stopped);
     }
 
-    private Process? Start(IReadOnlyList<string> argv, string root, string prs)
+    private Process? Start(IReadOnlyList<string> argv, string root, string prs,
+        IReadOnlyDictionary<string, string> git)
     {
         ProcessStartInfo start = new(argv[0])
         {
@@ -350,24 +363,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             start.ArgumentList.Add(argument);
         }
 
-        start.Environment.Clear();
-        foreach (string name in PollRunner.PassedVariables)
-        {
-            string? value = ReadVariable(name);
-            if (!string.IsNullOrEmpty(value))
-            {
-                start.Environment[name] = value;
-            }
-        }
-
-        if (!start.Environment.ContainsKey("TMPDIR"))
-        {
-            start.Environment["TMPDIR"] = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
-        }
-
+        GitAccess.SetEnvironment(start, ReadVariable, git);
         start.Environment[PrsDirVariable] = prs;
         start.Environment[HeadlessVariable] = "1";
-        start.Environment["PATH"] = PollRunner.FixedPath;
         Process process = new() { StartInfo = start };
         try
         {

@@ -6,7 +6,9 @@ namespace PRWatch.Tests;
 
 /// <summary>A watcher built straight on its stores (no host), in its own temp folder: a test factory root with
 /// the fake <c>job.py</c>, a data folder, the calls file outside the root, a <see cref="FakeClock"/>, a
-/// <see cref="FakeReviewRunner"/> and a <see cref="UsageLedger"/> on the data folder. The settings start with the root and <c>quietMinutes</c> 0.</summary>
+/// <see cref="FakeReviewRunner"/> and a <see cref="UsageLedger"/> on the data folder. The settings start
+/// with the root, <c>enabled</c> on, a fake <c>claude</c> that is never run and <c>quietMinutes</c> 0; the
+/// repository check is a <see cref="FakeRepositoryCheck"/>.</summary>
 internal sealed class WatcherRig : IDisposable
 {
     public const string ShaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -43,7 +45,8 @@ internal sealed class WatcherRig : IDisposable
         if (open)
         {
             Open();
-            Change("{\"quietMinutes\":0}");
+            Change("{\"enabled\":true,\"claudePath\":"
+                + JsonSerializer.Serialize(TestFactoryRoot.FakeClaude(Folder)) + ",\"quietMinutes\":0}");
         }
     }
 
@@ -72,6 +75,9 @@ internal sealed class WatcherRig : IDisposable
 
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
 
+    /// <summary>The repository check; passes unless a test sets <see cref="FakeRepositoryCheck.Answer"/>.</summary>
+    public FakeRepositoryCheck Check { get; } = new();
+
     public FakeReviewRunner Runner { get; } = new();
 
     public StatusStore Status { get; private set; } = null!;
@@ -92,7 +98,7 @@ internal sealed class WatcherRig : IDisposable
         Runner.Status = Status;
         Runner.Clock = Clock;
         Ledger = new UsageLedger(DataFolder, Status, Clock);
-        Watcher = new Watcher(Settings, Status, Poller(), Runner, Ledger, Clock);
+        Watcher = new Watcher(Settings, Status, Poller(), Check, Runner, Ledger, Clock);
     }
 
     /// <summary>A poll runner with the rig's timeout, search path, clock choice, hooks and environment reader.</summary>
