@@ -176,3 +176,4 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 
 ## Lessons
 - When a check trusts a path, check the type of every component, not just the last: links and special files pass a plain exists check.
+- Check a file's type on the opened descriptor (fstat), not on its path before the open.
