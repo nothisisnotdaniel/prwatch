@@ -35,10 +35,14 @@ internal static class RunReason
         new Regex(@"bearer[\s:=]+(?<v>\S+)", Options | RegexOptions.IgnoreCase),
         new Regex(@"://(?<v>[^\s/?#]+)@", Options),
         new Regex(@"://(?<v>[^\s/:@]*:[^\s@]*)@", Options),
-        // The value after a key, with an auth scheme or further keys before it, quoted or up to the next space.
+        // The value after a key, with an auth scheme or further keys before it: quoted (escapes skipped, a quote that never
+        // closes runs to the end) or up to the next space.
         new Regex(@"(?:token|secret|password|api[_-]?key|authorization)(?:[_-][A-Za-z0-9_-]*)?[\\""']*\s*[=:][=:>\s]*"
             + @"(?<v>(?:(?:basic|bearer|digest|token|[A-Za-z0-9_-]+[\\""']*[=:]+)\s+)*"
-            + @"(?:\\?""[^""]*""\S*|'[^']*'\S*|\S+))", Options | RegexOptions.IgnoreCase),
+            + @"(?:\\?""(?:[^""\\]|\\.?)*(?:""\S*|\z)|'(?:[^'\\]|\\.?)*(?:'\S*|\z)|\S+))", Options | RegexOptions.IgnoreCase),
+        // An authorization value has no known form or scheme, so everything after it goes.
+        new Regex(@"authorization(?:[_-][A-Za-z0-9_-]*)?[\\""']*\s*[=:][=:>\s]*(?<v>\S.*)",
+            Options | RegexOptions.IgnoreCase | RegexOptions.Singleline),
         new Regex(@"(?<long>[A-Za-z0-9+/_=-]{32,})", Options),
     ];
 

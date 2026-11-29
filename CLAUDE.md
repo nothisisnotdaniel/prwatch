@@ -93,7 +93,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   - **Untrusted text:** PR titles, authors, bodies and `claude` output are shown as text only (`textContent`,
     never `innerHTML`), capped in length, and never put in a URL, a log line, a file name or a command.
     The only run text stored is a review run's `reason`: the last `result` event's text after `RunReason.Sanitize`
-    (printable ASCII only, secrets redacted before the cap of 300 characters, sanitized again on load, the 20 newest,
+    (secrets that invisible or non-ASCII characters split are redacted first, then everything but printable ASCII
+    becomes a space, then secrets are redacted, all before the cap of 300 characters, sanitized again on load, the 20 newest,
     dropped once the run is judged not failed). It is shown with `textContent` and read for no decision; stderr and
     the text of an `auth` run are never stored, and no reason is logged.
   - **Reading `factory/prs/<repo>-<n>/state.json`:** read-only, at most 1 MiB, every path component below the root

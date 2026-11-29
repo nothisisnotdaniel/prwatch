@@ -164,6 +164,7 @@ public sealed class PrViewTests
     [InlineData(true, null, "current-clean", null, true, "")]
     [InlineData(true, null, "current-clean", "review", true, "cancel")]
     [InlineData(true, null, "current-dirty", "merged", false, "")]
+    [InlineData(true, null, "old", "closed", false, "review")]
     [InlineData(true, null, "old", "review", false, "review,cancel")]
     [InlineData(true, "review", "current-clean", "review", false, "")]
     public void For_GivesTheTapsThatApply(bool trusted, string? request, string round, string? stage,
