@@ -57,6 +57,22 @@ public sealed partial class WebAppTests
         Assert.DoesNotContain("https://", html, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task Index_ProjectsHelp_NamesFactoryAsAChoice_AndNoSelectionAsEveryProject()
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string html = await client.GetStringAsync("/index.html");
+
+        Match help = ProjectsHelp().Match(html);
+        Assert.True(help.Success);
+        string text = help.Groups["text"].Value;
+        Assert.Contains("None selected: every project", text, StringComparison.Ordinal);
+        Assert.Contains("factory", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("<", text, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("/app.css")]
     [InlineData("/token.js")]
@@ -83,7 +99,7 @@ public sealed partial class WebAppTests
         Assert.Contains("const TokenKey = \"prwatch-token\";", room, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"const PushAppTexts = \{[^}]*\bhomeScreen: ""[^""]+"",[^}]*\bdenied: ""[^""]+"","), room);
         Assert.Matches(new Regex(@"const CacheVersion = ""v\d+"";"), room);
-        Assert.Contains("const CacheVersion = \"v2\";", room, StringComparison.Ordinal);
+        Assert.Contains("const CacheVersion = \"v3\";", room, StringComparison.Ordinal);
         Assert.Contains("const CacheName = \"prwatch-shell-\" + CacheVersion;", room, StringComparison.Ordinal);
         Assert.Contains("const Shell = [", room, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"const PushAppTitles = \{[^}]*\bupdated: ""[^""]+"","), room);
@@ -248,11 +264,65 @@ public sealed partial class WebAppTests
         Assert.Contains(
             "const confirm = action === \"consent\" ? Texts.confirmConsent : action === \"merge\" ? Texts.confirmMerge : \"\";",
             app, StringComparison.Ordinal);
-        Assert.Contains("if (confirm && button.dataset.armed !== \"yes\") {", app, StringComparison.Ordinal);
+        Assert.Contains("if (!armedFor(action, pr)) {", app, StringComparison.Ordinal);
         Assert.Contains("button.textContent = confirm + head;", app, StringComparison.Ordinal);
         Match tap = new Regex(@"async function tap\(action, pr\) \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(app);
         Assert.True(tap.Success);
         Assert.EndsWith("await refresh();", tap.Groups["body"].Value.TrimEnd(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ArmsOneConsentOrMergeButton_ForArmSeconds()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        string button = Body(app, "function actionButton(action, pr)");
+
+        // AC-1: one constant, one armed state, and arming replaces the earlier one.
+        Assert.Single(Regex.Matches(app, @"const ArmSeconds = 5;"));
+        Assert.Single(Regex.Matches(app, @"let armed = null;"));
+        Assert.Matches(new Regex(
+            @"disarm\(\);\s*armed = \{ project: pr\.project, number: pr\.number, action: action, headSha: pr\.headSha,"
+            + @"\s*until: Date\.now\(\) \+ ArmSeconds \* 1000 \};"), button);
+
+        // AC-2: a timer of ArmSeconds disarms, and the disarm draws the button unarmed.
+        Assert.Contains("armTimer = setTimeout(disarm, ArmSeconds * 1000);", button, StringComparison.Ordinal);
+        string disarm = Body(app, "function disarm()");
+        Assert.Contains("clearTimeout(armTimer);", disarm, StringComparison.Ordinal);
+        Assert.Contains("armedButton.isConnected", disarm, StringComparison.Ordinal);
+        Assert.Contains("armedButton.classList.remove(\"armed\");", disarm, StringComparison.Ordinal);
+        Assert.Contains("delete armedButton.dataset.armed;", disarm, StringComparison.Ordinal);
+        Assert.Contains("armedButton.textContent = label + \" · \" + head;", disarm, StringComparison.Ordinal);
+        Assert.Contains("const head = shortSha(armed.headSha);", disarm, StringComparison.Ordinal);
+        Assert.EndsWith("armed = null;\n  armedButton = null;", disarm.TrimEnd(), StringComparison.Ordinal);
+
+        // AC-3: the second tap sends only on a match of all four fields inside the window, and clears the state first.
+        Assert.Equal(
+            "return armed !== null && armed.project === pr.project && armed.number === pr.number && armed.action === action;",
+            Body(app, "function armedForPr(action, pr)").Trim());
+        Assert.Equal(
+            "return armedForPr(action, pr) && armed.headSha === pr.headSha && Date.now() < armed.until;",
+            Body(app, "function armedFor(action, pr)").Trim());
+        Assert.Contains(
+            "      return;\n    }\n    armed = null;\n    armedButton = null;\n    if (armTimer !== null) {\n      clearTimeout(armTimer);\n      armTimer = null;\n    }\n"
+            + "    button.disabled = true;\n    tap(action, pr);\n  });",
+            button, StringComparison.Ordinal);
+
+        // AC-4: a redraw inside the window draws the matching button armed; another head clears the state.
+        Assert.Contains(
+            "if (confirm && armedFor(action, pr)) {\n    // A refresh inside the armed window draws the button armed again.\n"
+            + "    button.dataset.armed = \"yes\";\n    button.classList.add(\"armed\");\n"
+            + "    button.textContent = confirm + head;\n    armedButton = button;\n"
+            + "  } else if (confirm && armedForPr(action, pr)) {\n", button, StringComparison.Ordinal);
+        Assert.Matches(new Regex(@"\} else if \(confirm && armedForPr\(action, pr\)\) \{\n\s*//[^\n]*\n\s*disarm\(\);\n  \}"),
+            button);
+
+        // AC-6: Cancel sends on one tap and never arms.
+        Assert.Contains(
+            "if (confirm === \"\") {\n      button.disabled = true;\n      tap(action, pr);\n      return;\n    }", button,
+            StringComparison.Ordinal);
+        Assert.True(button.IndexOf("if (confirm === \"\")", StringComparison.Ordinal)
+            < button.IndexOf("armed = {", StringComparison.Ordinal));
+        Assert.Single(Regex.Matches(app, @"armed = \{"));
     }
 
     [Fact]
@@ -275,6 +345,45 @@ public sealed partial class WebAppTests
         // No response text is ever shown: no .text() read, and every error is looked up in a map.
         Assert.DoesNotContain(".text()", app, StringComparison.Ordinal);
         Assert.DoesNotContain(".message", app, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsAFixedTextForAnUnusedRequest_ThroughTextContent_InPlaceOfTheWaitingLine()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        Assert.Contains(
+            "const RequestUnused = \"The last run did not use this request. Tap again to send it once more.\";",
+            app, StringComparison.Ordinal);
+        Assert.Contains(
+            "  if (pr.request && pr.requestUnused === true) {\n"
+            + "    row.append(element(\"p\", \"pr-request\", RequestUnused));\n"
+            + "  } else if (pr.request) {\n"
+            + "    row.append(element(\"p\", \"pr-request\", textFor(Requests, pr.request, Fallback)));\n"
+            + "  }",
+            app, StringComparison.Ordinal);
+        // element() sets its text through textContent only.
+        Assert.Contains("node.textContent = text;", app, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsAFixedTextForAWaitingPr_OrTheFallback_ThroughTextContent()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        Assert.Contains(
+            "const Waitings = {\n"
+            + "  unreachable: \"Waiting: the repository can't be reached. PRWatch tries again at a later poll.\",\n"
+            + "  timeout: \"Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.\",\n"
+            + "};",
+            app, StringComparison.Ordinal);
+        AssertMapHas(app, "Waitings", PrWaiting.All);
+        Assert.Contains(
+            "  if (pr.waiting) {\n"
+            + "    row.append(element(\"p\", \"pr-waiting\", textFor(Waitings, pr.waiting, Fallback)));\n"
+            + "  }\n",
+            app, StringComparison.Ordinal);
+        Assert.Contains("node.textContent = text;", app, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -332,7 +441,7 @@ public sealed partial class WebAppTests
         Assert.True(handler.Success);
         Assert.Equal(
             "if (document.visibilityState === \"visible\") {\n    refresh();\n    startRefresh();\n  } else {\n"
-            + "    stopRefresh();\n  }",
+            + "    stopRefresh();\n    disarm();\n  }",
             handler.Groups["body"].Value.Trim());
         Assert.Contains("clearInterval(refreshTimer);", app, StringComparison.Ordinal);
     }
@@ -406,6 +515,34 @@ public sealed partial class WebAppTests
         return [.. QuotedString().Matches(list.Groups["body"].Value).Select(match => match.Groups["value"].Value)];
     }
 
+    private static string Body(string source, string signature)
+    {
+        Match match = new Regex(Regex.Escape(signature) + @" \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(source);
+        Assert.True(match.Success, signature);
+        return match.Groups["body"].Value;
+    }
+
+    [Fact]
+    public void SentTextShowsAfterAcceptedTap()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+        Assert.Contains("sent: \"Sent\",", app, StringComparison.Ordinal);
+        Assert.Contains("element(\"p\", \"pr-sent\", Texts.sent)", app, StringComparison.Ordinal);
+        int tapStart = app.IndexOf("async function tap(", StringComparison.Ordinal);
+        int okCheck = app.IndexOf("if (!response.ok)", tapStart, StringComparison.Ordinal);
+        int assign = app.IndexOf("sent = { project", tapStart, StringComparison.Ordinal);
+        int refresh = app.IndexOf("await refresh();", tapStart, StringComparison.Ordinal);
+        Assert.True(okCheck > 0 && okCheck < assign && assign < refresh);
+        Assert.Contains("sent.headSha === pr.headSha", app, StringComparison.Ordinal);
+        Assert.Contains("else if (isSent(pr))", app, StringComparison.Ordinal);
+        Assert.Contains("if (!match || match.request)", app, StringComparison.Ordinal);
+        Assert.Contains("clearSentIfDone(prs);", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("action ===", app[okCheck..refresh], StringComparison.Ordinal);
+        Assert.Contains(".pr-sent", css, StringComparison.Ordinal);
+        Assert.Contains("prefers-color-scheme: dark", css, StringComparison.Ordinal);
+    }
+
     [GeneratedRegex("<script[^>]*>[^<]*</script>")]
     private static partial Regex ScriptTag();
 
@@ -426,4 +563,7 @@ public sealed partial class WebAppTests
 
     [GeneratedRegex(@"""(?<value>[^""]*)""")]
     private static partial Regex QuotedString();
+
+    [GeneratedRegex(@"<select id=""field-projects""[^>]*></select>\s*<p class=""field-help"">(?<text>[^<]*)</p>")]
+    private static partial Regex ProjectsHelp();
 }

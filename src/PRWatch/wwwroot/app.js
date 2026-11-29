@@ -14,6 +14,9 @@ const CancelRoute = "/api/prs/cancel";
 // Status and PRs reload this often while the page is visible.
 const RefreshSeconds = 30;
 
+// An armed Consent or Merge button stays armed this long after the first tap; a refresh does not reset it.
+const ArmSeconds = 5;
+
 const PullUrl = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[0-9]+$/;
 const Sha = /^[0-9a-f]{40}$/;
 const MaxTitle = 200;
@@ -21,6 +24,7 @@ const MaxAuthor = 100;
 const ShortSha = 7;
 
 const Texts = {
+  sent: "Sent",
   loading: "Loading…",
   unreachable: "Can't reach PRWatch.",
   noPrs: "No open pull requests.",
@@ -167,6 +171,15 @@ const Requests = {
   cancel: "Cancel requested, waiting for the next poll.",
 };
 
+// Shown for a request the last run already used (requestUnused): only a new tap sends it again.
+const RequestUnused = "The last run did not use this request. Tap again to send it once more.";
+
+// Why a PR waits for its review (waiting): the check before the run failed.
+const Waitings = {
+  unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
+  timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
+};
+
 const Fallback = "unknown";
 
 const NumberFields = [
@@ -177,6 +190,11 @@ const CheckFields = ["autoReviewTrusted", "autoMergeTrusted"];
 const TextFields = ["factoryRoot", "claudePath"];
 
 let refreshTimer = null;
+// The one armed Consent or Merge button: { project, number, action, headSha, until }, its button as last drawn,
+// and the timer that disarms it.
+let armed = null;
+let armedButton = null;
+let armTimer = null;
 let loadedSettings = null;
 
 // A fixed text from map for code, else fallback; never the code itself.
@@ -346,6 +364,23 @@ function sendRequest(action, body) {
   return authFetch(ReviewRoute, options);
 }
 
+// The PR the user just tapped, until its row shows the "requested" line, a new head or is gone.
+let sent = null;
+
+function isSent(pr) {
+  return sent !== null && sent.project === pr.project && sent.number === pr.number && sent.headSha === pr.headSha;
+}
+
+function clearSentIfDone(prs) {
+  if (sent === null) {
+    return;
+  }
+  const match = prs.find(isSent);
+  if (!match || match.request) {
+    sent = null;
+  }
+}
+
 async function tap(action, pr) {
   showMessage("request-error", "");
   const body = { project: pr.project, number: pr.number, headSha: pr.headSha };
@@ -364,23 +399,81 @@ async function tap(action, pr) {
   if (!response.ok) {
     const error = await readJson(response);
     showMessage("request-error", textFor(RequestErrors, error && error.error, ErrorFallback));
+  } else {
+    sent = { project: pr.project, number: pr.number, headSha: pr.headSha };
   }
   await refresh();
 }
 
+function actionLabel(action) {
+  return action === "consent" ? Texts.consent : action === "merge" ? Texts.merge : Texts.cancel;
+}
+
+function armedForPr(action, pr) {
+  return armed !== null && armed.project === pr.project && armed.number === pr.number && armed.action === action;
+}
+
+function armedFor(action, pr) {
+  return armedForPr(action, pr) && armed.headSha === pr.headSha && Date.now() < armed.until;
+}
+
+// Ends the armed window: clears the state and the timer, and redraws the button unarmed if it is still shown.
+function disarm() {
+  if (armTimer !== null) {
+    clearTimeout(armTimer);
+    armTimer = null;
+  }
+  if (armed !== null && armedButton !== null && armedButton.isConnected) {
+    const label = actionLabel(armed.action);
+    const head = shortSha(armed.headSha);
+    armedButton.classList.remove("armed");
+    delete armedButton.dataset.armed;
+    armedButton.textContent = label + " · " + head;
+  }
+  armed = null;
+  armedButton = null;
+}
+
 function actionButton(action, pr) {
   const head = shortSha(pr.headSha);
-  const label = action === "consent" ? Texts.consent : action === "merge" ? Texts.merge : Texts.cancel;
+  const label = actionLabel(action);
   const button = element("button", "action action-" + action, label + " · " + head);
   button.type = "button";
   const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? Texts.confirmMerge : "";
+  if (confirm && armedFor(action, pr)) {
+    // A refresh inside the armed window draws the button armed again.
+    button.dataset.armed = "yes";
+    button.classList.add("armed");
+    button.textContent = confirm + head;
+    armedButton = button;
+  } else if (confirm && armedForPr(action, pr)) {
+    // A new head (or an ended window): the armed state never carries over.
+    disarm();
+  }
   button.addEventListener("click", () => {
-    // Consent and Merge need a second tap that names the head.
-    if (confirm && button.dataset.armed !== "yes") {
+    // Cancel sends on one tap.
+    if (confirm === "") {
+      button.disabled = true;
+      tap(action, pr);
+      return;
+    }
+    // Consent and Merge need a second tap that names the head, within ArmSeconds of the first.
+    if (!armedFor(action, pr)) {
+      disarm();
+      armed = { project: pr.project, number: pr.number, action: action, headSha: pr.headSha,
+        until: Date.now() + ArmSeconds * 1000 };
+      armedButton = button;
       button.dataset.armed = "yes";
       button.classList.add("armed");
       button.textContent = confirm + head;
+      armTimer = setTimeout(disarm, ArmSeconds * 1000);
       return;
+    }
+    armed = null;
+    armedButton = null;
+    if (armTimer !== null) {
+      clearTimeout(armTimer);
+      armTimer = null;
     }
     button.disabled = true;
     tap(action, pr);
@@ -423,8 +516,15 @@ function prRow(pr) {
   if (run) {
     row.append(element("p", "pr-run", run));
   }
-  if (pr.request) {
+  if (pr.waiting) {
+    row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
+  }
+  if (pr.request && pr.requestUnused === true) {
+    row.append(element("p", "pr-request", RequestUnused));
+  } else if (pr.request) {
     row.append(element("p", "pr-request", textFor(Requests, pr.request, Fallback)));
+  } else if (isSent(pr)) {
+    row.append(element("p", "pr-sent", Texts.sent));
   }
 
   const actions = Array.isArray(pr.actions) ? pr.actions : [];
@@ -446,6 +546,7 @@ function renderPrs(body) {
   const prs = (body && Array.isArray(body.prs) ? body.prs : [])
     .filter(pr => pr && typeof pr.project === "string" && Number.isInteger(pr.number)
       && typeof pr.headSha === "string" && Sha.test(pr.headSha));
+  clearSentIfDone(prs);
   if (prs.length === 0) {
     list.append(element("p", "empty", Texts.noPrs));
     return;
@@ -725,6 +826,7 @@ function onVisibilityChange() {
     startRefresh();
   } else {
     stopRefresh();
+    disarm();
   }
 }
 

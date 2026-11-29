@@ -18,28 +18,42 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [x] [#9](backlog/009-install-at-login-and-auto-update.md) Install at login and auto-update (after: #7; #8) → 428-install-login-autoupdate.a596cf0b74a0402cb519bfe12ad1b796
 - [x] [#10](backlog/010-create-the-github-repo-nothisisnotdaniel-prwatch.md) Create the GitHub repo nothisisnotdaniel/prwatch and push develop
 - [x] [#34](backlog/034-switch-prwatch-to-roomkit-0-1.md) Switch PRWatch to RoomKit 0.1.0 from the roomkit repo → 432-roomkit-github-packages.9be0ff12fcfa4691be4c66d09b589556
+- [ ] [#50](backlog/050-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85)
+- [ ] [#42](backlog/042-keep-the-login-state-after-an.md) Keep the login state after an error run that had an auth result
 - [h] [#11](backlog/011-test-prwatch-end-to-end-with.md) Test PRWatch end to end with a real PR (after: #9)
 - [x] [#12](backlog/012-verify-the-roomkit-package-signature-in.md) Verify the RoomKit package signature in CI (after: #1) → 430-roomkit-signature-ci.0c91bd8ba359453e94f1e4c8273d544b
 - [x] [#13](backlog/013-build-the-headless-allow-list-per.md) Build the headless allow-list per PR
-- [ ] [#14](backlog/014-decide-whether-the-projects-setting-filters.md) Decide whether the projects setting filters factory PRs (after: #3)
-- [ ] [#15](backlog/015-report-a-clean-exit-that-races.md) Report a clean exit that races the poll timeout as success
-- [ ] [#16](backlog/016-stop-a-test-from-changing-process.md) Stop a test from changing process-wide environment variables
-- [ ] [#17](backlog/017-set-needs-login-only-for-auth.md) Set needs_login only for auth failures, not for timeouts
-- [ ] [#18](backlog/018-kill-the-claude-process-when-the.md) Kill the claude process when the status update fails after start
-- [ ] [#19](backlog/019-stop-the-output-reads-when-a.md) Stop the output reads when a run is killed
-- [ ] [#21](backlog/021-catch-every-write-error-when-saving.md) Catch every write error when saving the ledger and the status
-- [ ] [#22](backlog/022-show-a-new-request-in-the.md) Show a new request in the status even when a poll lands mid-write
-- [ ] [#23](backlog/023-write-request-json-without-a-check.md) Write request.json without a check-then-write symlink window
-- [ ] [#24](backlog/024-make-sure-job-py-pr-request.md) Make sure job.py pr request always consumes request.json
-- [ ] [#25](backlog/025-decide-how-long-an-armed-consent.md) Decide how long an armed Consent or Merge button stays armed
-- [ ] [#26](backlog/026-show-a-short-sent-text-after.md) Show a short sent text after a Consent, Merge or Cancel tap
-- [h] [#27](backlog/027-check-the-tap-area-of-the.md) Check the tap area of the on/off switch on the iPhone
-- [ ] [#28](backlog/028-drop-the-unneeded-checkout-in-the.md) Drop the unneeded checkout in the release job
-- [ ] [#29](backlog/029-verify-the-release-tarball-independently-of.md) Verify the release tarball independently of the build job's hash
-- [ ] [#30](backlog/030-tidy-the-publish-output-flag-in.md) Tidy the publish output flag in release.yml
-- [ ] [#31](backlog/031-keep-a-live-review-s-update.md) Keep a live review's update lock when a second instance starts
-- [ ] [#32](backlog/032-note-why-the-roomkit-feed-tests.md) Note why the RoomKit feed tests need bash
-- [h] [#35](backlog/035-put-prwatch-on-tailscale-and-add.md) Put PRWatch on Tailscale and add it to the iPhone home screen (after: #34)
-- [ ] [#36](backlog/036-keep-the-stored-github-packages-token.md) Keep the stored GitHub Packages token behind a keychain prompt
-- [ ] [#37](backlog/037-check-the-roomkit-package-hash-in.md) Check the RoomKit package hash in restore.sh
-- [ ] [#38](backlog/038-count-lines-exactly-in-restore-sh.md) Count lines exactly in restore.sh's token file check
+- [x] [#14](backlog/014-decide-whether-the-projects-setting-filters.md) Decide whether the projects setting filters factory PRs (after: #3) → 433-projects-filter-factory-prs.89a797ae58af4ecbbdfe5ffee4d07514
+- [x] [#15](backlog/015-report-a-clean-exit-that-races.md) Report a clean exit that races the poll timeout as success → 436-poll-clean-exit-race.ee8d9b0d25a84c40a393b4ab960d21a7
+- [x] [#16](backlog/016-stop-a-test-from-changing-process.md) Stop a test from changing process-wide environment variables → 437-test-env-hook.76d2e56cfedd4e1a8085d51d667af006
+- [x] [#17](backlog/017-set-needs-login-only-for-auth.md) Set needs_login only for auth failures, not for timeouts → 439-needs-login-auth-only.7a04b79dac2a45bbbd35f48f71acc60d
+- [x] [#18](backlog/018-kill-the-claude-process-when-the.md) Kill the claude process when the status update fails after start → 442-kill-on-status-fail.bfff1b19358e4e3a87b1f0780f6e3808
+- [x] [#19](backlog/019-stop-the-output-reads-when-a.md) Stop the output reads when a run is killed → 443-kill-stops-output-reads.911bda1e867a4b8180bb97b4414ebba9
+- [x] [#21](backlog/021-catch-every-write-error-when-saving.md) Catch every write error when saving the ledger and the status → 444-catch-save-write-errors.5aec37763d074f9a863e4e85ce4dfb99
+- [x] [#22](backlog/022-show-a-new-request-in-the.md) Show a new request in the status even when a poll lands mid-write → 445-request-status-race.d41650a57c8844e382f5342710b46d83
+- [x] [#23](backlog/023-write-request-json-without-a-check.md) Write request.json without a check-then-write symlink window → 448-request-write-symlink.f200b8eab1294bad99e5e46bb94227ed
+- [x] [#24](backlog/024-make-sure-job-py-pr-request.md) Make sure job.py pr request always consumes request.json → 449-request-always-consumed.97a3ea214ef14befa45d79a528b16db8
+- [x] [#25](backlog/025-decide-how-long-an-armed-consent.md) Decide how long an armed Consent or Merge button stays armed → 454-armed-button-timeout.c7183f7d8b3747aea4d2821279eec761
+- [x] [#26](backlog/026-show-a-short-sent-text-after.md) Show a short sent text after a Consent, Merge or Cancel tap → 456-sent-text-after-tap.6a99ea8eb9f44c33bccb854ff592618b
+- [x] [#27](backlog/027-check-the-tap-area-of-the.md) Check the tap area of the on/off switch on the iPhone
+- [x] [#28](backlog/028-drop-the-unneeded-checkout-in-the.md) Drop the unneeded checkout in the release job → 457-drop-release-checkout.835d19cc90b24dca9a12534f081c7e21
+- [x] [#29](backlog/029-verify-the-release-tarball-independently-of.md) Verify the release tarball independently of the build job's hash → 458-verify-release-hash.2627d768c70142ccbf0f691f91a4bd9f
+- [x] [#30](backlog/030-tidy-the-publish-output-flag-in.md) Tidy the publish output flag in release.yml → 460-tidy-publish-output.9c937950ada44a4c8ae7861db388a73b
+- [x] [#31](backlog/031-keep-a-live-review-s-update.md) Keep a live review's update lock when a second instance starts → 461-keep-live-update-lock.792106e26c9f4022947e469c2f0a3397
+- [x] [#32](backlog/032-note-why-the-roomkit-feed-tests.md) Note why the RoomKit check tests need bash → 462-note-bash-tests.eb792df3d9d245b7ba3839d8c89969b3
+- [x] [#35](backlog/035-put-prwatch-on-tailscale-and-add.md) Put PRWatch on Tailscale and add it to the iPhone home screen (after: #34)
+- [x] [#36](backlog/036-keep-the-stored-github-packages-token.md) Keep the stored GitHub Packages token behind a keychain prompt → 463-keychain-packages-token.4e560a74f8f841ecb20dc079832e8f2d
+- [x] [#37](backlog/037-check-the-roomkit-package-hash-in.md) Check the RoomKit package hash in restore.sh → 464-roomkit-hash-restore.f1b9289632ba4ff18dc592751a82a095
+- [x] [#38](backlog/038-count-lines-exactly-in-restore-sh.md) Count lines exactly in restore.sh's token file check → 465-token-file-lines.bdc19d014a0b4ab0ae9c223f3ccc447a
+- [x] [#39](backlog/039-test-the-factory-pr-filter-with.md) Test the factory PR filter with an empty projects list → 466-empty-projects-tests.db5cc0a14ab14624affcad9db58d47be
+- [x] [#40](backlog/040-skip-the-poll-tree-kill-after.md) Skip the poll tree kill after the process has exited → 467-poll-kill-after-exit.6f47681007d64fe68e901d0d1bbcb7b8
+- [x] [#41](backlog/041-cover-both-empty-values-for-each.md) Cover both empty values for each name in the runner environment tests → 468-runner-env-empty-tests.906a6828bd92479ea5626a3e4a7306e2
+- [ ] [#46](backlog/046-compare-the-full-file-mode-in.md) Compare the full file mode in the release tarball check
+- [ ] [#48](backlog/048-say-when-restore-sh-can-t.md) Say when restore.sh can't reach the keychain, not only that the prompt was denied
+- [ ] [#49](backlog/049-show-factory-job-pull-requests-with.md) Show factory job pull requests with their job and reused reviews (after: factory#77)
+- [?] [#51](backlog/051-watch-more-than-one-factory-root.md) Watch more than one factory root
+- [ ] [#52](backlog/052-count-a-review-run-without-a.md) Count a review run without a finished round as failed and allow Review again
+- [x] [#53](backlog/053-keep-pr-reviews-working-while-the.md) Keep PR reviews working while the keychain is locked → 497-review-while-locked.11e81b4c16f8443099b5b6ea6f24dae6
+- [ ] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges
+- [ ] [#55](backlog/055-say-when-gh-s-login-failed.md) Say when gh's login failed instead of that the repository can't be reached
+- [h] [#56](backlog/056-check-that-a-pr-is-reviewed.md) Check that a PR is reviewed while the Mac is locked

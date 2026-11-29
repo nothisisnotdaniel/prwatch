@@ -6,7 +6,9 @@ namespace PRWatch.Tests;
 
 /// <summary>A watcher built straight on its stores (no host), in its own temp folder: a test factory root with
 /// the fake <c>job.py</c>, a data folder, the calls file outside the root, a <see cref="FakeClock"/>, a
-/// <see cref="FakeReviewRunner"/> and a <see cref="UsageLedger"/> on the data folder. The settings start with the root and <c>quietMinutes</c> 0.</summary>
+/// <see cref="FakeReviewRunner"/> and a <see cref="UsageLedger"/> on the data folder. The settings start
+/// with the root, <c>enabled</c> on, a fake <c>claude</c> that is never run and <c>quietMinutes</c> 0; the
+/// repository check is a <see cref="FakeRepositoryCheck"/>.</summary>
 internal sealed class WatcherRig : IDisposable
 {
     public const string ShaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -17,8 +19,20 @@ internal sealed class WatcherRig : IDisposable
 
     public static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
 
-    public WatcherRig(TimeSpan? timeout = null, string? searchPath = null, bool open = true)
+    /// <param name="pollOnClock">Runs the poll timeout on <see cref="Clock"/> instead of the system clock.</param>
+    /// <param name="afterExit">The poll runner's test hook (<see cref="PollRunner.AfterExit"/>), given this rig and the
+    /// timeout token.</param>
+    /// <param name="readVariable">The poll runner's environment reader (<see cref="PollRunner.ReadVariable"/>);
+    /// <c>null</c> keeps the real process environment.</param>
+    /// <param name="beforeKill">The poll runner's kill hook (<see cref="PollRunner.BeforeKill"/>).</param>
+    public WatcherRig(TimeSpan? timeout = null, string? searchPath = null, bool open = true, bool pollOnClock = false,
+        Func<WatcherRig, CancellationToken, Task>? afterExit = null, Func<string, string?>? readVariable = null,
+        Action? beforeKill = null)
     {
+        BeforeKill = beforeKill;
+        PollOnClock = pollOnClock;
+        ReadVariable = readVariable;
+        AfterExit = afterExit is null ? null : token => afterExit(this, token);
         Folder = Path.Combine(Path.GetTempPath(), "prwatch-watcher-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Folder);
         Root = TestFactoryRoot.Create(Folder);
@@ -31,7 +45,8 @@ internal sealed class WatcherRig : IDisposable
         if (open)
         {
             Open();
-            Change("{\"quietMinutes\":0}");
+            Change("{\"enabled\":true,\"claudePath\":"
+                + JsonSerializer.Serialize(TestFactoryRoot.FakeClaude(Folder)) + ",\"quietMinutes\":0}");
         }
     }
 
@@ -47,7 +62,21 @@ internal sealed class WatcherRig : IDisposable
 
     public string SearchPath { get; }
 
+    /// <summary>True when the poll timeout runs on <see cref="Clock"/>.</summary>
+    public bool PollOnClock { get; }
+
+    public Func<CancellationToken, Task>? AfterExit { get; }
+
+    /// <summary>The poll runner's kill hook, or <c>null</c>.</summary>
+    public Action? BeforeKill { get; }
+
+    /// <summary>The poll runner's environment reader, or <c>null</c> for the real process environment.</summary>
+    public Func<string, string?>? ReadVariable { get; }
+
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
+
+    /// <summary>The repository check; passes unless a test sets <see cref="FakeRepositoryCheck.Answer"/>.</summary>
+    public FakeRepositoryCheck Check { get; } = new();
 
     public FakeReviewRunner Runner { get; } = new();
 
@@ -69,7 +98,18 @@ internal sealed class WatcherRig : IDisposable
         Runner.Status = Status;
         Runner.Clock = Clock;
         Ledger = new UsageLedger(DataFolder, Status, Clock);
-        Watcher = new Watcher(Settings, Status, new PollRunner(Timeout, SearchPath), Runner, Ledger, Clock);
+        Watcher = new Watcher(Settings, Status, Poller(), Check, Runner, Ledger, Clock);
+    }
+
+    /// <summary>A poll runner with the rig's timeout, search path, clock choice, hooks and environment reader.</summary>
+    public PollRunner Poller()
+    {
+        return new PollRunner(Timeout, SearchPath, PollOnClock ? Clock : null)
+        {
+            AfterExit = AfterExit,
+            BeforeKill = BeforeKill,
+            ReadVariable = ReadVariable ?? Environment.GetEnvironmentVariable,
+        };
     }
 
     public void Change(string json)

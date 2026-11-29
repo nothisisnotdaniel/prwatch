@@ -10,7 +10,8 @@ namespace PRWatch;
 /// <summary>The real review runner: one headless <c>claude -p "/factory pr --headless --project &lt;P&gt; &lt;n&gt;"</c>
 /// run at a time with <see cref="ClaudeArgs.Argv"/> as its <see cref="ProcessStartInfo.ArgumentList"/> (no shell),
 /// cwd the factory root, stdin closed and only <c>HOME</c>, <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c>,
-/// <c>FACTORY_PR_HEADLESS=1</c> and <c>PATH</c> (= <see cref="PollRunner.FixedPath"/>) in its environment. The
+/// <c>FACTORY_PR_HEADLESS=1</c>, <c>PATH</c> (= <see cref="PollRunner.FixedPath"/>) and the git variables of
+/// <see cref="GitAccess.Variables"/> in its environment; without an executable <c>gh</c> nothing starts. The
 /// <c>claudePath</c> setting is resolved to its final target right before each start and only that target runs.
 /// The stream-json output is read line by line and only figures are kept (cost, token counts, plan usage, the
 /// credential's expiry and fixed codes); no text of the output, stderr or the prompt is stored or logged. A run
@@ -78,6 +79,15 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
     public TimeSpan Timeout { get; }
 
+    /// <summary>Test-only: reads the <see cref="PollRunner.PassedVariables"/> from PRWatch's own environment. Always
+    /// <see cref="Environment.GetEnvironmentVariable(string)"/> in production; never set from config or a request.
+    /// Only the tests set it (through <c>InternalsVisibleTo</c>), so they never write the process environment.</summary>
+    internal Func<string, string?> ReadVariable { get; init; } = Environment.GetEnvironmentVariable;
+
+    /// <summary>Test-only: where <c>gh</c> is looked up (<see cref="GitAccess.Variables"/>). Always
+    /// <see cref="PollRunner.FixedPath"/> in production; never set from config or a request.</summary>
+    internal string SearchPath { get; init; } = PollRunner.FixedPath;
+
     public bool IsBusy
     {
         get
@@ -111,7 +121,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     /// <summary>Starts the run, or returns false and starts nothing: while a run is going or the app stops, while
     /// <c>enabled</c> is off, while the token brake holds (written to the status then), while the update lock is
     /// taken by anyone else (its holder written to the status then), for a project not in the discovered list, a number outside 1..999999999 or a head that
-    /// is no sha, with no model for the mode (<c>model_unknown</c>) or no usable claude (<c>claude_not_found</c>).
+    /// is no sha, with no model for the mode (<c>model_unknown</c>), no usable claude (<c>claude_not_found</c>)
+    /// or no usable <c>gh</c> (the check before the start shows that as <c>unreachable</c>).
     /// On true the run's <c>headSha</c> and <c>startedAt</c> are in the status and its start is in the usage
     /// ledger.</summary>
     public bool TryStart(ReviewPick pick)
@@ -176,6 +187,12 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
+            IReadOnlyDictionary<string, string>? git = GitAccess.Variables(SearchPath);
+            if (git is null)
+            {
+                return false;
+            }
+
             if (!updateLock.TryAcquire())
             {
                 string? holder = updateLock.Holder() ?? UpdateLock.Updater;
@@ -183,7 +200,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Process? process = Start(argv, root, prs);
+            Process? process = Start(argv, root, prs, git);
             if (process is null)
             {
                 updateLock.Release();
@@ -195,24 +212,98 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            string key = PrRules.RunKey(pick.Project, pick.Number);
-            DateTimeOffset startedAt = time.GetUtcNow();
-            LedgerEntry entry = ledger.Start(startedAt);
+            // From here on the process runs: every way out either hands it to a monitor (current set, Monitor
+            // started) or kills it in Abandon, so no claude run is left without a monitor, timeout or record.
+            LedgerEntry? entry = null;
+            CancellationTokenSource? timeout = null;
+            ITimer? touch = null;
+            try
+            {
+                AfterProcessStart();
+                string key = PrRules.RunKey(pick.Project, pick.Number);
+                DateTimeOffset startedAt = time.GetUtcNow();
+                entry = ledger.Start(startedAt);
+                status.Update(previous => previous with
+                {
+                    Runs = previous.Runs.SetItem(key, new RunStatus
+                    {
+                        HeadSha = pick.HeadSha,
+                        StartedAt = startedAt,
+                        Request = pick.Request,
+                    }),
+                    LastError = previous.LastError is { } error
+                        && StatusError.RunCodes.Contains(error.Code, StringComparer.Ordinal)
+                            ? null
+                            : previous.LastError,
+                    UpdateLock = UpdateLock.Run,
+                });
+                timeout = new CancellationTokenSource(Timeout, time);
+                Run run = new(process, key, pick.HeadSha, entry, timeout);
+                touch = time.CreateTimer(_ => updateLock.Touch(time.GetUtcNow()), null, LockTouchInterval,
+                    LockTouchInterval);
+                run.Touch = touch;
+                current = run;
+                run.Monitor = Task.Run(() => MonitorAsync(run));
+                return true;
+            }
+            catch (Exception)
+            {
+                // Broad on purpose: whatever failed, the process is killed and the start undone (fixed code only).
+                Abandon(process, touch, timeout, entry);
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Test-only: called right after the process has started and before its ledger entry, so a test can
+    /// make the rest of the start fail. A no-op in production; never set from config or a request.</summary>
+    internal Action AfterProcessStart { get; init; } = () => { };
+
+    /// <summary>Undoes a start that failed after its process started, under <see cref="gate"/>: kills the process
+    /// tree, disposes the timer, the timeout and the process, releases the update lock (only while it holds
+    /// PRWatch's marker), clears <see cref="current"/>, ends the ledger entry without a cost and, best effort,
+    /// records <c>run_failed</c> with the lock's holder. Never throws.</summary>
+    private void Abandon(Process process, ITimer? touch, CancellationTokenSource? timeout, LedgerEntry? entry)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception
+            or NotSupportedException or AggregateException)
+        {
+            // Already gone (or not all of the tree could be reached).
+        }
+
+        touch?.Dispose();
+        timeout?.Dispose();
+        process.Dispose();
+        updateLock.Release();
+        current = null;
+        DateTimeOffset now = time.GetUtcNow();
+        try
+        {
+            if (entry is not null)
+            {
+                ledger.End(entry, now, null);
+            }
+        }
+        catch (Exception)
+        {
+            // Only the status write that reports a failed ledger write can throw here; the entry is ended.
+        }
+
+        try
+        {
             status.Update(previous => previous with
             {
-                Runs = previous.Runs.SetItem(key, new RunStatus { HeadSha = pick.HeadSha, StartedAt = startedAt }),
-                LastError = previous.LastError is { } error
-                    && StatusError.RunCodes.Contains(error.Code, StringComparer.Ordinal)
-                        ? null
-                        : previous.LastError,
-                UpdateLock = UpdateLock.Run,
+                UpdateLock = updateLock.Holder(),
+                LastError = new StatusError(StatusError.RunFailed, now),
             });
-            Run run = new(process, key, pick.HeadSha, entry, new CancellationTokenSource(Timeout, time));
-            run.Touch = time.CreateTimer(_ => updateLock.Touch(time.GetUtcNow()), null, LockTouchInterval,
-                LockTouchInterval);
-            current = run;
-            run.Monitor = Task.Run(() => MonitorAsync(run));
-            return true;
+        }
+        catch (Exception)
+        {
+            // Best effort: a second failure is ignored, the run is already killed.
         }
     }
 
@@ -255,7 +346,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         run?.End(RunStatus.Stopped);
     }
 
-    private static Process? Start(IReadOnlyList<string> argv, string root, string prs)
+    private Process? Start(IReadOnlyList<string> argv, string root, string prs,
+        IReadOnlyDictionary<string, string> git)
     {
         ProcessStartInfo start = new(argv[0])
         {
@@ -271,24 +363,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             start.ArgumentList.Add(argument);
         }
 
-        start.Environment.Clear();
-        foreach (string name in PollRunner.PassedVariables)
-        {
-            string? value = Environment.GetEnvironmentVariable(name);
-            if (!string.IsNullOrEmpty(value))
-            {
-                start.Environment[name] = value;
-            }
-        }
-
-        if (!start.Environment.ContainsKey("TMPDIR"))
-        {
-            start.Environment["TMPDIR"] = Path.TrimEndingDirectorySeparator(Path.GetTempPath());
-        }
-
+        GitAccess.SetEnvironment(start, ReadVariable, git);
         start.Environment[PrsDirVariable] = prs;
         start.Environment[HeadlessVariable] = "1";
-        start.Environment["PATH"] = PollRunner.FixedPath;
         Process process = new() { StartInfo = start };
         try
         {
@@ -324,8 +401,19 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 // Already gone.
             }
 
-            Task<bool> stderr = MatchErrorAsync(run.Process.StandardError.BaseStream);
-            await ReadOutputAsync(run.Process.StandardOutput.BaseStream, run, figures);
+            // Both reads stop when the run is ended (Run.End cancels Reads after the kill), so a descendant that
+            // escaped the tree kill and still holds the pipes cannot keep the monitor from reaching Finish.
+            CancellationToken reads = run.Reads.Token;
+            Task<bool> stderr = MatchErrorAsync(run.Process.StandardError.BaseStream, reads);
+            try
+            {
+                await ReadOutputAsync(run.Process.StandardOutput.BaseStream, run, figures, reads);
+            }
+            catch (OperationCanceledException) when (reads.IsCancellationRequested)
+            {
+                // Stopped by End: the run already has its reason; go on to the exit and Finish.
+            }
+
             authInStderr = await stderr;
             await run.Process.WaitForExitAsync(CancellationToken.None);
             exitCode = run.Process.ExitCode;
@@ -351,8 +439,12 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             run.Touch?.Dispose();
             updateLock.Release();
             DateTimeOffset now = time.GetUtcNow();
-            bool auth = !failed && (figures.AuthInResult
+            // Only a run with no end reason can be an auth error: a killed run (timeout, output_too_large,
+            // stopped) keeps its reason as the result, so it never sets "needs login", and the non-zero exit of
+            // the kill says nothing about the login.
+            bool auth = run.Reason is null && !failed && (figures.AuthInResult
                 || (figures.Results == 0 && exitCode is not 0 && exitCode is not null && authInStderr));
+            bool killed = run.Reason is RunStatus.Timeout or RunStatus.OutputTooLarge or RunStatus.Stopped;
             string result;
             if (run.Reason is { } reason)
             {
@@ -389,7 +481,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 {
                     login = login with { State = LoginStatus.NeedsLogin };
                 }
-                else if (figures.Results > 0)
+                else if (figures.Results > 0 && !(killed && figures.AuthInResult))
                 {
                     login = login with { State = LoginStatus.Ok };
                 }
@@ -423,6 +515,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             run.Touch?.Dispose();
             updateLock.Release();
             run.Timeout.Dispose();
+            run.Reads.Dispose();
             run.Process.Dispose();
             lock (gate)
             {
@@ -435,15 +528,17 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     }
 
     /// <summary>Reads the output line by line: a line over <see cref="MaxLineBytes"/> is skipped, and past
-    /// <see cref="MaxOutputBytes"/> in total the run ends as <c>output_too_large</c>.</summary>
-    private async Task ReadOutputAsync(Stream stream, Run run, StreamFigures figures)
+    /// <see cref="MaxOutputBytes"/> in total the run ends as <c>output_too_large</c>. Throws
+    /// <see cref="OperationCanceledException"/> once <paramref name="reads"/> is cancelled (the run was
+    /// ended).</summary>
+    private async Task ReadOutputAsync(Stream stream, Run run, StreamFigures figures, CancellationToken reads)
     {
         byte[] chunk = new byte[64 * 1024];
         using MemoryStream line = new();
         bool skipping = false;
         long total = 0;
         int read;
-        while ((read = await stream.ReadAsync(chunk)) > 0)
+        while ((read = await stream.ReadAsync(chunk, reads)) > 0)
         {
             total += read;
             if (total > MaxOutputBytes)
@@ -670,8 +765,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
     /// <summary>Reads stderr to its end so the child never blocks on a full pipe, keeps at most
     /// <see cref="MaxErrorBytes"/>, and only matches them against the auth pattern; the text is then thrown
-    /// away.</summary>
-    private static async Task<bool> MatchErrorAsync(Stream stream)
+    /// away. Once <paramref name="reads"/> is cancelled (the run was ended) it stops and returns <c>false</c>.</summary>
+    private static async Task<bool> MatchErrorAsync(Stream stream, CancellationToken reads)
     {
         byte[] kept = new byte[MaxErrorBytes];
         int length = 0;
@@ -679,7 +774,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         int read;
         try
         {
-            while ((read = await stream.ReadAsync(chunk)) > 0)
+            while ((read = await stream.ReadAsync(chunk, reads)) > 0)
             {
                 int take = Math.Min(read, MaxErrorBytes - length);
                 Array.Copy(chunk, 0, kept, length, take);
@@ -689,6 +784,10 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             return AuthPattern().IsMatch(Encoding.UTF8.GetString(kept, 0, length));
         }
         catch (IOException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (reads.IsCancellationRequested)
         {
             return false;
         }
@@ -706,8 +805,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     [GeneratedRegex(@"\A[A-Za-z0-9_]{1,64}\z", RegexOptions.CultureInvariant)]
     private static partial Regex FieldPattern();
 
-    /// <summary>One running process, its <c>runs</c> key and head, its ledger entry, its timeout and the first reason it was ended
-    /// for (<c>timeout</c>, <c>output_too_large</c>, <c>stopped</c>).</summary>
+    /// <summary>One running process, its <c>runs</c> key and head, its ledger entry, its timeout, the signal that
+    /// stops its output reads and the first reason it was ended for (<c>timeout</c>, <c>output_too_large</c>,
+    /// <c>stopped</c>).</summary>
     private sealed class Run
     {
         private string? reason;
@@ -732,6 +832,10 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
         public CancellationTokenSource Timeout { get; }
 
+        /// <summary>Cancelled by <see cref="End"/> after the kill, so the stdout and stderr reads stop even while a
+        /// descendant that escaped the tree kill still holds the pipes; disposed in <c>Finish</c>.</summary>
+        public CancellationTokenSource Reads { get; } = new();
+
         public Task? Monitor { get; set; }
 
         /// <summary>The timer that touches the update lock while the run goes.</summary>
@@ -739,8 +843,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
         public string? Reason => Volatile.Read(ref reason);
 
-        /// <summary>Records <paramref name="why"/> unless a reason is already set, and kills the process
-        /// tree.</summary>
+        /// <summary>Records <paramref name="why"/> unless a reason is already set, kills the process tree and then
+        /// stops the output reads. Never throws, also after <c>Finish</c> (a late stop, dispose or
+        /// timeout).</summary>
         public void End(string why)
         {
             Interlocked.CompareExchange(ref reason, why, null);
@@ -752,6 +857,15 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 or NotSupportedException)
             {
                 // Already gone (or disposed).
+            }
+
+            try
+            {
+                Reads.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Finish has run: nothing is read any more.
             }
         }
     }

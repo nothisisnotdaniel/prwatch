@@ -9,7 +9,8 @@ namespace PRWatch.Tests;
 /// <summary>Hosts PRWatch in memory (no real port) with its own temp folder, deleted on dispose. The host gets
 /// <c>--TokenFile=&lt;temp&gt;/PRWatch/access-token</c> and <c>--environment=Production</c>, so RoomKit's data
 /// folder (token, push and update settings) is the temp one, never <c>~/Library/Application Support/PRWatch</c>.
-/// Clients send <c>Host: 127.0.0.1:8101</c>. The clock is <see cref="Clock"/> (a fixed fake) and
+/// Clients send <c>Host: 127.0.0.1:8101</c>. No host runs git: the repository check
+/// is a <see cref="FakeRepositoryCheck"/>. The clock is <see cref="Clock"/> (a fixed fake) and
 /// <see cref="FactoryRoot"/>, when set, is passed as <c>--FactoryRoot</c>.</summary>
 internal sealed class PrWatchFactory : WebApplicationFactory<Program>
 {
@@ -106,6 +107,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<TimeProvider>(Clock);
+            services.AddSingleton<IRepositoryCheck>(new FakeRepositoryCheck());
             TestServices?.Invoke(services);
         });
     }

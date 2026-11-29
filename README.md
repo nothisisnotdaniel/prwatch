@@ -4,6 +4,15 @@ A small app on the Mac that watches the open pull requests of the factory and it
 the factory (`/factory pr --headless`) and shows them in a web app on the Mac and the iPhone. The conventions and
 safety rules are in `CLAUDE.md`.
 
+Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
+for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the
+next poll tries again. The check and the review's git reach GitHub over HTTPS with the login of the GitHub CLI, not
+over SSH: `gh` must be installed and logged in (`gh auth status`).
+
+Measured on 2026-11-29 with the screen locked, from an interactive session's shell with the check's environment:
+`gh auth token` succeeded, and `git ls-remote` of a private repo succeeded with `gh` as git's credential helper and
+failed without it. Nothing is shown yet about a whole review while the screen is locked, or about a locked keychain.
+
 Build and test from this folder with `dotnet test` (after the RoomKit setup below).
 
 ## RoomKit
@@ -19,15 +28,25 @@ nuget.org. GitHub Packages needs a sign-in even to read, so set it up once on ea
 2. Store it in your login keychain (the command asks for the token, so it stays out of your shell history):
 
    ```sh
-   security add-generic-password -s prwatch-github-packages -a <user> -w
+   security add-generic-password -s prwatch-github-packages -a <user> -T '' -w
    ```
 
-   `<user>` is your GitHub user name. Or put the single line `<user>:<token>` into
+   `<user>` is your GitHub user name. With `-T ''` no program, not even `/usr/bin/security`, may read the token
+   without asking you, so the keychain asks every time it is read: `scripts/restore.sh` shows a prompt, and you
+   allow it once per run with "Allow", not "Always Allow" (that would let `security` read it silently again). If
+   you stored the item without `-T ''`, delete it with
+   `security delete-generic-password -s prwatch-github-packages` and add it again with the command above.
+
+   Or put the single line `<user>:<token>` into
    `~/Library/Application Support/PRWatch/github-packages` and `chmod 600` it. The token is never committed: don't
-   put it in `nuget.config` or any other file of this repo.
+   put it in `nuget.config` or any other file of this repo. A token in the 0600 file can still be read by any code
+   that runs as you, including `/factory pr` test runs of untrusted PR code, so the keychain is the safer choice.
 3. Run `scripts/restore.sh` once, before `dotnet build` or `dotnet test`, and again after a RoomKit version bump.
    It sets `NuGetPackageSourceCredentials_github=Username=<user>;Password=<token>` for that one `dotnet restore`
-   only. After that, build and test take RoomKit from `~/.nuget/packages` and need no token.
+   only. After that, build and test take RoomKit from `~/.nuget/packages` and need no token. After a successful
+   restore it checks the SHA-256 of the restored `roomkit.<v>.nupkg` against `roomkit.sha256` (not the attestation,
+   which stays in CI); a missing or different package is removed from the NuGet packages folder and the script
+   exits 4, so no build uses it.
 
 Never export the PAT globally (for example `export NuGetPackageSourceCredentials_github=...` in `~/.zprofile`):
 every process started from that shell would inherit it, including the factory's `/factory pr` test runs of

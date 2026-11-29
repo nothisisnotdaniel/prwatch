@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -31,7 +33,19 @@ public sealed class RunnerTests
     public async Task Start_RunsTheResolvedClaude_WithTheArgvCwdStdinAndOnlyTheFixedEnvironment(string? mode,
         string model)
     {
-        using Rig rig = new();
+        Dictionary<string, string> variables = new(StringComparer.Ordinal)
+        {
+            ["HOME"] = "/h-test",
+            ["USER"] = "u-test",
+            ["TMPDIR"] = "/t-test",
+            [Secret] = "do-not-pass",
+            ["PRWATCH_TEST_SECRET"] = "do-not-pass",
+            ["SSH_AUTH_SOCK"] = "do-not-pass",
+            ["GH_TOKEN"] = "do-not-pass",
+            ["GITHUB_TOKEN"] = "do-not-pass",
+            ["GIT_SSH_COMMAND"] = "do-not-pass",
+        };
+        using Rig rig = new(readVariable: name => variables.TryGetValue(name, out string? value) ? value : null);
         if (mode is not null)
         {
             rig.Watch.Change("{\"reviewerMode\":\"" + mode + "\"}");
@@ -39,26 +53,8 @@ public sealed class RunnerTests
 
         rig.Watch.Change("{\"maxBudgetUsd\":0.5}");
         FakeClaude.SetStream(rig.Claude, Result());
-        string variable = "PRWATCH_TEST_SECRET_" + Guid.NewGuid().ToString("N");
-        bool setSecret = Environment.GetEnvironmentVariable(Secret) is null;
-        Environment.SetEnvironmentVariable(variable, "do-not-pass");
-        if (setSecret)
-        {
-            Environment.SetEnvironmentVariable(Secret, "do-not-pass");
-        }
 
-        try
-        {
-            Assert.True(rig.Runner.TryStart(Alpha1));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(variable, null);
-            if (setSecret)
-            {
-                Environment.SetEnvironmentVariable(Secret, null);
-            }
-        }
+        Assert.True(rig.Runner.TryStart(Alpha1));
 
         await rig.WaitForEnd("Alpha-1");
         JsonElement call = Assert.Single(rig.Calls());
@@ -73,35 +69,120 @@ public sealed class RunnerTests
         Assert.Equal("", call.GetProperty("stdin").GetString());
 
         JsonElement env = call.GetProperty("env");
-        string tmp = Environment.GetEnvironmentVariable("TMPDIR") is { Length: > 0 } own
-            ? own
-            : Path.TrimEndingDirectorySeparator(Path.GetTempPath());
-        Assert.Equal(tmp, env.GetProperty("TMPDIR").GetString());
+        Assert.Equal("/h-test", env.GetProperty("HOME").GetString());
+        Assert.Equal("u-test", env.GetProperty("USER").GetString());
+        Assert.Equal("/t-test", env.GetProperty("TMPDIR").GetString());
         Assert.Equal(prs, env.GetProperty("FACTORY_PRS_DIR").GetString());
         Assert.Equal("1", env.GetProperty("FACTORY_PR_HEADLESS").GetString());
         Assert.Equal(PollRunner.FixedPath, env.GetProperty("PATH").GetString());
-        foreach (string name in new[] { "HOME", "USER" })
+        FakeGit.AssertEnvironment(env, new Dictionary<string, string>(FakeGit.ExpectedVariables(rig.Gh))
         {
-            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value)
-            {
-                Assert.Equal(value, env.GetProperty(name).GetString());
-            }
-            else
-            {
-                Assert.False(env.TryGetProperty(name, out _));
-            }
+            ["HOME"] = "/h-test",
+            ["USER"] = "u-test",
+            ["TMPDIR"] = "/t-test",
+            ["PATH"] = PollRunner.FixedPath,
+            ["FACTORY_PRS_DIR"] = prs,
+            ["FACTORY_PR_HEADLESS"] = "1",
+        });
+        Assert.False(env.TryGetProperty(Secret, out _));
+        Assert.False(env.TryGetProperty("PRWATCH_TEST_SECRET", out _));
+        Assert.False(Directory.Exists(prs));
+    }
+
+    [Theory]
+    [InlineData("HOME", "")]
+    [InlineData("HOME", null)]
+    [InlineData("USER", "")]
+    [InlineData("USER", null)]
+    [InlineData("TMPDIR", "")]
+    [InlineData("TMPDIR", null)]
+    public async Task Start_WithAReaderThatReturnsNothing_PassesNoHomeOrUser_AndTheTempPathAsTmpdir(string underTest, string? emptyValue)
+    {
+        string? otherValue = emptyValue == null ? "" : null;
+        using Rig rig = new(readVariable: name => name == underTest ? emptyValue : otherValue);
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        Assert.False(env.TryGetProperty("HOME", out _));
+        Assert.False(env.TryGetProperty("USER", out _));
+        Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), env.GetProperty("TMPDIR").GetString());
+        Assert.Equal(Path.Combine(rig.Watch.Folder, "root-factory-prs"), env.GetProperty("FACTORY_PRS_DIR").GetString());
+        Assert.Equal("1", env.GetProperty("FACTORY_PR_HEADLESS").GetString());
+        Assert.Equal(PollRunner.FixedPath, env.GetProperty("PATH").GetString());
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    [Fact]
+    public async Task Start_WithoutAReader_PassesOnTheProcessHome()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        if (Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } home)
+        {
+            Assert.Equal(home, env.GetProperty("HOME").GetString());
         }
 
+        Assert.Equal(PollRunner.FixedPath, env.GetProperty("PATH").GetString());
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    /// <summary>Asserts that <paramref name="env"/> holds only the fixed allow-list and the python3 shim's own
+    /// variables.</summary>
+    private static void AssertOnlyTheFixedEnvironment(JsonElement env)
+    {
         string[] allowed = ["HOME", "USER", "TMPDIR", "FACTORY_PRS_DIR", "FACTORY_PR_HEADLESS", "PATH"];
         foreach (JsonProperty property in env.EnumerateObject())
         {
-            Assert.True(allowed.Contains(property.Name) || InterpreterVariables.Contains(property.Name),
+            Assert.True(allowed.Contains(property.Name) || FakeGit.ExpectedVariables("").ContainsKey(property.Name)
+                || InterpreterVariables.Contains(property.Name),
                 "passed on: " + property.Name);
         }
+    }
 
-        Assert.False(env.TryGetProperty(Secret, out _));
-        Assert.False(env.TryGetProperty(variable, out _));
-        Assert.False(Directory.Exists(prs));
+    // --- job 497: the git variables need a gh ---------------------------------------------------
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("not-executable")]
+    [InlineData("quote")]
+    public void Start_WithoutAUsableGh_StartsNothing_AndTakesNoLock(string how)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-gh-" + Guid.NewGuid().ToString("N"));
+        string bin = Path.Combine(folder, how == "quote" ? "it's" : "bin");
+        try
+        {
+            Directory.CreateDirectory(bin);
+            if (how != "missing")
+            {
+                string gh = FakeGit.WriteGh(bin);
+                if (how == "not-executable")
+                {
+                    NotExecutable(gh);
+                }
+            }
+
+            using Rig rig = new(ghFolder: bin);
+
+            Assert.False(rig.Runner.TryStart(Alpha1));
+
+            Assert.False(rig.Runner.IsBusy);
+            Assert.Null(rig.Lock.Holder());
+            Assert.Empty(rig.Watch.Status.Current.Runs);
+            Assert.Empty(rig.Watch.Ledger.Entries);
+            Assert.Empty(rig.Calls());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     // --- AC-4: the claude path check -------------------------------------------------------------
@@ -214,6 +295,31 @@ public sealed class RunnerTests
         Assert.NotNull(rig.Watch.Status.Current.Runs["Alpha-1"].EndedAt);
         Assert.Single(rig.Calls());
         Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-2"));
+    }
+
+    // --- job 449: the run records the request it was handed ---------------------------------------
+
+    [Theory]
+    [InlineData("merge")]
+    [InlineData("review")]
+    [InlineData("cancel")]
+    [InlineData(null)]
+    public async Task Start_RecordsThePicksRequest_InTheRunsEntry(string? request)
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Request = request }));
+
+        Assert.Equal(request, rig.Watch.Status.Current.Runs["Alpha-1"].Request);
+        await WatcherRig.WaitFor(
+            () => Task.FromResult(rig.Watch.Status.Current.Runs["Alpha-1"].EndedAt is not null), "the run's end");
+        await WatcherRig.WaitFor(() => Task.FromResult(!rig.Runner.IsBusy), "IsBusy is false");
+        RunStatus ended = rig.Watch.Status.Current.Runs["Alpha-1"];
+        Assert.Equal(request, ended.Request);
+        using JsonDocument file = JsonDocument.Parse(File.ReadAllBytes(rig.Watch.Status.Path));
+        JsonElement stored = file.RootElement.GetProperty("runs").GetProperty("Alpha-1").GetProperty("request");
+        Assert.Equal(request, stored.ValueKind == JsonValueKind.Null ? null : stored.GetString());
     }
 
     [Theory]
@@ -437,6 +543,7 @@ public sealed class RunnerTests
                 };
                 dataFolder = factory.CreateDataFolder();
                 File.WriteAllText(Path.Combine(dataFolder, SettingsStore.FileName), settings.ToJsonString());
+                FakeGit.UseGh(factory, Path.Combine(folder, "gh-bin"));
                 using HttpClient client = factory.CreateTokenClient();
                 await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(calls).Count >= 1), "the run to start");
                 Assert.True(factory.Services.GetRequiredService<IReviewRunner>().IsBusy);
@@ -473,7 +580,7 @@ public sealed class RunnerTests
         }
 
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
         await watcher.PollOnceAsync(CancellationToken.None);
         await rig.WaitForEnd("Alpha-1");
@@ -502,6 +609,90 @@ public sealed class RunnerTests
         await rig.WaitForEnd("Alpha-1");
 
         Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
+    }
+
+    [Fact]
+    public async Task Timeout_AfterAnAuthResult_KeepsTheLoginState_AndTheWatcherStartsTheNextRun()
+    {
+        using Rig rig = new(TimeSpan.FromSeconds(60));
+        FakeClaude.SetStream(rig.Claude, Result(isError: true, text: "Invalid API key · Please run /login"),
+            RateLimit(0.16, 0.05, "allowed", "1764158400"), "#wait");
+        string before = rig.Watch.Status.Current.Login.State;
+
+        using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+        rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
+        await watcher.PollOnceAsync(CancellationToken.None);
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Watch.Status.Current.PlanUsage is not null),
+            "the result line and the rate-limit event to be read");
+        Assert.True(rig.Runner.IsBusy);
+        rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
+        await rig.WaitForEnd("Alpha-1");
+
+        Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.NotEqual(LoginStatus.NeedsLogin, rig.Watch.Status.Current.Login.State);
+        Assert.Equal(before, rig.Watch.Status.Current.Login.State);
+
+        FakeClaude.SetStream(rig.Claude, Result());
+        rig.Watch.Output([WatcherRig.Pr("Alpha", 1), WatcherRig.Pr("Alpha", 2)]);
+        await watcher.PollOnceAsync(CancellationToken.None);
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Calls().Count == 2), "the next run to start");
+    }
+
+    [Fact]
+    public async Task Timeout_WithAnAuthTextOnStderr_KeepsTheLoginState()
+    {
+        using Rig rig = new(TimeSpan.FromSeconds(60));
+        FakeClaude.SetStream(rig.Claude, "{\"type\":\"system\"}", "#wait");
+        FakeClaude.SetStderr(rig.Claude, "Error: Not logged in. Run claude auth login.");
+        string before = rig.Watch.Status.Current.Login.State;
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Calls().Count == 1), "the run to start");
+        Assert.True(rig.Runner.IsBusy);
+        rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
+        await rig.WaitForEnd("Alpha-1");
+
+        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        Assert.Equal(RunStatus.Timeout, run.Result);
+        Assert.NotEqual(0, run.ExitCode);
+        Assert.Equal(before, rig.Watch.Status.Current.Login.State);
+    }
+
+    [Fact]
+    public async Task Stop_AfterAnAuthResult_IsNoNeedsLogin()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result(isError: true, text: "Invalid API key · Please run /login"),
+            RateLimit(0.16, 0.05, "allowed", "1764158400"), "#wait");
+        string before = rig.Watch.Status.Current.Login.State;
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Watch.Status.Current.PlanUsage is not null),
+            "the result line and the rate-limit event to be read");
+        await rig.Runner.StopAsync(CancellationToken.None);
+        await rig.WaitForEnd("Alpha-1");
+
+        Assert.Equal(RunStatus.Stopped, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.NotEqual(LoginStatus.NeedsLogin, rig.Watch.Status.Current.Login.State);
+        Assert.Equal(before, rig.Watch.Status.Current.Login.State);
+    }
+
+    [Fact]
+    public async Task Timeout_AfterAGoodResult_SetsTheLoginOk()
+    {
+        using Rig rig = new(TimeSpan.FromSeconds(60));
+        FakeClaude.SetStream(rig.Claude, Result(), RateLimit(0.16, 0.05, "allowed", "1764158400"), "#wait");
+        Assert.NotEqual(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Watch.Status.Current.PlanUsage is not null),
+            "the result line and the rate-limit event to be read");
+        rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
+        await rig.WaitForEnd("Alpha-1");
+
+        Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
         Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
     }
 
@@ -651,6 +842,32 @@ public sealed class RunnerTests
     // --- job 428: the update lock -----------------------------------------------------------------
 
     [Fact]
+    public async Task FailedCheck_StartsNoClaude_AndTakesNoLock_AndTheNextPollRunsTheSameHead()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+        rig.Watch.Output([WatcherRig.Pr("Alpha", 1, request: "review")]);
+        rig.Watch.Check.Answer = _ => PrWaiting.Unreachable;
+        using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+
+        await watcher.PollOnceAsync(CancellationToken.None);
+
+        Assert.Empty(rig.Calls());
+        Assert.False(rig.Runner.IsBusy);
+        Assert.False(Directory.Exists(rig.Lock.Path));
+        Assert.Empty(rig.Watch.Ledger.Entries);
+        Assert.Empty(rig.Watch.Status.Current.Runs);
+
+        rig.Watch.Check.Answer = _ => null;
+        await watcher.PollOnceAsync(CancellationToken.None);
+        await rig.WaitForEnd("Alpha-1");
+
+        Assert.Single(rig.Calls());
+        Assert.Equal("review", rig.Watch.Status.Current.Runs["Alpha-1"].Request);
+    }
+
+    [Fact]
     public async Task UpdateLock_IsHeldWithTheMarkerWhileTheRunGoes_AndGoneWhenItEnds()
     {
         using Rig rig = new();
@@ -779,6 +996,327 @@ public sealed class RunnerTests
         }
     }
 
+    // --- job 442: a failure after the process started kills the run ----------------------------------
+
+    [Fact]
+    public async Task Start_ThatFailsAfterTheProcessStarted_KillsIt_ReleasesTheLock_AndRecordsRunFailed()
+    {
+        Rig? rigRef = null;
+        using Rig rig = new(afterProcessStart: () =>
+        {
+            WaitForTheStart(rigRef!);
+            throw new InvalidOperationException("hook");
+        });
+        rigRef = rig;
+        FakeClaude.SetStream(rig.Claude, "#wait", Result());
+
+        Assert.False(rig.Runner.TryStart(Alpha1));
+
+        int pid = FakeClaude.StartedPid(rig.Claude)!.Value;
+        await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the failed start to be killed");
+        Assert.False(rig.Runner.IsBusy);
+        Assert.Null(rig.Lock.Holder());
+        Assert.False(Directory.Exists(rig.Lock.Path));
+        Assert.NotEqual(UpdateLock.Run, rig.Watch.Status.Current.UpdateLock);
+        Assert.Equal(StatusError.RunFailed, rig.Watch.Status.Current.LastError?.Code);
+        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-1"));
+        Assert.Empty(rig.Watch.Ledger.Entries);
+    }
+
+    [Fact]
+    public async Task Start_AfterAFailedStart_RunsTheSamePickToItsEnd()
+    {
+        Rig? rigRef = null;
+        int starts = 0;
+        using Rig rig = new(afterProcessStart: () =>
+        {
+            if (Interlocked.Increment(ref starts) == 1)
+            {
+                WaitForTheStart(rigRef!);
+                throw new InvalidOperationException("hook");
+            }
+        });
+        rigRef = rig;
+        FakeClaude.SetStream(rig.Claude, "#wait", Result());
+
+        Assert.False(rig.Runner.TryStart(Alpha1));
+        int pid = FakeClaude.StartedPid(rig.Claude)!.Value;
+        await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the failed start to be killed");
+
+        FakeClaude.SetStream(rig.Claude, Result());
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await rig.WaitForEnd("Alpha-1");
+
+        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.NotEqual(pid, Assert.Single(rig.Calls()).GetProperty("pid").GetInt32());
+        Assert.Null(rig.Lock.Holder());
+        Assert.Null(rig.Watch.Status.Current.UpdateLock);
+        Assert.Null(rig.Watch.Status.Current.LastError);
+        Assert.NotNull(Assert.Single(rig.Watch.Ledger.Entries).EndedAt);
+    }
+
+    [Theory]
+    [InlineData("always")]
+    [InlineData("once")]
+    public async Task Start_WhoseStatusWriteThrows_KillsTheRun_NeverThrows_AndEndsTheLedgerEntry(string how)
+    {
+        Rig? rigRef = null;
+        int writes = 0;
+        using Rig rig = new(afterProcessStart: () =>
+        {
+            Rig self = rigRef!;
+            WaitForTheStart(self);
+            self.Watch.Status.BeforeSave = next => how == "always" || Interlocked.Increment(ref writes) == 1
+                ? throw new InvalidOperationException("status")
+                : next;
+        });
+        rigRef = rig;
+        FakeClaude.SetStream(rig.Claude, "#wait", Result());
+
+        bool started = rig.Runner.TryStart(Alpha1);
+        rig.Watch.Status.BeforeSave = next => next;
+
+        Assert.False(started);
+        int pid = FakeClaude.StartedPid(rig.Claude)!.Value;
+        await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the failed start to be killed");
+        Assert.False(rig.Runner.IsBusy);
+        Assert.Null(rig.Lock.Holder());
+        Assert.False(Directory.Exists(rig.Lock.Path));
+        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-1"));
+        LedgerEntry entry = Assert.Single(rig.Watch.Ledger.Entries);
+        Assert.NotNull(entry.EndedAt);
+        Assert.Null(entry.CostUsd);
+        if (how == "once")
+        {
+            Assert.Equal(StatusError.RunFailed, rig.Watch.Status.Current.LastError?.Code);
+            Assert.Null(rig.Watch.Status.Current.UpdateLock);
+        }
+    }
+
+    // --- job 444: every non-fatal write error is caught ---------------------------------------------
+
+    [Fact]
+    public async Task Run_WhoseLedgerWritesAlwaysThrow_EndsNormally_ReleasesTheLock_AndTheNextRunGoes()
+    {
+        using Rig rig = new();
+        rig.Watch.Ledger.Writer = (_, _) => throw new InvalidOperationException("ledger-marker");
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await WatcherRig.WaitFor(() => Task.FromResult(!rig.Runner.IsBusy
+            && rig.Watch.Status.Current.Runs.TryGetValue("Alpha-1", out RunStatus? run)
+            && run.Result == RunStatus.Ok), "runs[Alpha-1].result is ok");
+        Assert.Null(rig.Lock.Holder());
+        Assert.False(Directory.Exists(rig.Lock.Path));
+        Assert.Equal(StatusError.LedgerWriteFailed, rig.Watch.Status.Current.LastError?.Code);
+        LedgerEntry entry = Assert.Single(rig.Watch.Ledger.Entries);
+        Assert.NotNull(entry.EndedAt);
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
+        await rig.WaitForEnd("Alpha-2");
+        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-2"].Result);
+    }
+
+    // --- job 443: a kill stops the output reads ----------------------------------------------------
+
+    [Fact]
+    public async Task Timeout_WithAnOrphanHoldingThePipes_EndsTheRun_ReleasesTheLock_AndTheNextRunGoes()
+    {
+        using Rig rig = new(TimeSpan.FromSeconds(60));
+        try
+        {
+            FakeClaude.SetStream(rig.Claude, "#orphan", "#wait", Result());
+            string before = rig.Watch.Status.Current.Login.State;
+
+            Assert.True(rig.Runner.TryStart(Alpha1));
+            int orphan = await WaitForTheOrphan(rig);
+            Assert.True(rig.Runner.IsBusy);
+            rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
+            await rig.WaitForEnd("Alpha-1");
+
+            RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+            Assert.Equal(RunStatus.Timeout, run.Result);
+            Assert.NotNull(run.EndedAt);
+            Assert.False(rig.Runner.IsBusy);
+            Assert.False(Directory.Exists(rig.Lock.Path));
+            Assert.Null(rig.Watch.Status.Current.UpdateLock);
+            Assert.Equal(before, rig.Watch.Status.Current.Login.State);
+            Assert.True(WatcherRig.IsRunning(orphan), "the orphan is still alive");
+
+            FakeClaude.SetStream(rig.Claude, Result());
+            Assert.True(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
+            await rig.WaitForEnd("Alpha-2");
+            Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-2"].Result);
+        }
+        finally
+        {
+            EndTheOrphan(rig);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_WithAnOrphanHoldingThePipes_Returns_AndRecordsStopped()
+    {
+        using Rig rig = new();
+        try
+        {
+            FakeClaude.SetStream(rig.Claude, "#orphan", "#wait", Result());
+            string before = rig.Watch.Status.Current.Login.State;
+
+            Assert.True(rig.Runner.TryStart(Alpha1));
+            int orphan = await WaitForTheOrphan(rig);
+            // A guard, not a delay: the stop must come back long before this; a TimeoutException fails the test.
+            await rig.Runner.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+
+            RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+            Assert.Equal(RunStatus.Stopped, run.Result);
+            Assert.NotNull(run.EndedAt);
+            Assert.False(rig.Runner.IsBusy);
+            Assert.False(Directory.Exists(rig.Lock.Path));
+            Assert.Equal(before, rig.Watch.Status.Current.Login.State);
+            Assert.True(WatcherRig.IsRunning(orphan), "the orphan is still alive");
+        }
+        finally
+        {
+            EndTheOrphan(rig);
+        }
+    }
+
+    [Fact]
+    public async Task Flood_WithAnOrphanHoldingThePipes_EndsAsOutputTooLarge()
+    {
+        using Rig rig = new();
+        try
+        {
+            FakeClaude.SetStream(rig.Claude, "#orphan", "#flood");
+
+            Assert.True(rig.Runner.TryStart(Alpha1));
+            await rig.WaitForEnd("Alpha-1");
+
+            RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+            Assert.Equal(RunStatus.OutputTooLarge, run.Result);
+            Assert.NotNull(run.EndedAt);
+            Assert.False(Directory.Exists(rig.Lock.Path));
+            int orphan = await WaitForTheOrphan(rig);
+            Assert.True(WatcherRig.IsRunning(orphan), "the orphan is still alive");
+        }
+        finally
+        {
+            EndTheOrphan(rig);
+        }
+    }
+
+    [Fact]
+    public async Task Exit_WithAnOrphanHoldingThePipes_IsEndedByTheTimeout()
+    {
+        using Rig rig = new(TimeSpan.FromSeconds(60));
+        try
+        {
+            FakeClaude.SetStream(rig.Claude, "#orphan", Result());
+            FakeClaude.SetExit(rig.Claude, 0);
+
+            Assert.True(rig.Runner.TryStart(Alpha1));
+            int orphan = await WaitForTheOrphan(rig);
+            int pid = FakeClaude.StartedPid(rig.Claude)!.Value;
+            await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the fake claude to exit");
+            Assert.True(rig.Runner.IsBusy);
+            rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
+            await rig.WaitForEnd("Alpha-1");
+
+            RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+            Assert.Equal(RunStatus.Timeout, run.Result);
+            Assert.NotNull(run.EndedAt);
+            Assert.False(Directory.Exists(rig.Lock.Path));
+            Assert.True(WatcherRig.IsRunning(orphan), "the orphan is still alive");
+        }
+        finally
+        {
+            EndTheOrphan(rig);
+        }
+    }
+
+    [Fact]
+    public async Task Timeout_WithAnOrphanAndAnAuthTextOnStderr_IsNoNeedsLogin()
+    {
+        using Rig rig = new(TimeSpan.FromSeconds(60));
+        try
+        {
+            FakeClaude.SetStream(rig.Claude, "#orphan", "#wait");
+            FakeClaude.SetStderr(rig.Claude, "Error: Not logged in. Run claude auth login.");
+            FakeClaude.SetExit(rig.Claude, 1);
+            string before = rig.Watch.Status.Current.Login.State;
+
+            Assert.True(rig.Runner.TryStart(Alpha1));
+            await WaitForTheOrphan(rig);
+            rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
+            await rig.WaitForEnd("Alpha-1");
+
+            Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+            Assert.NotEqual(LoginStatus.NeedsLogin, rig.Watch.Status.Current.Login.State);
+            Assert.Equal(before, rig.Watch.Status.Current.Login.State);
+        }
+        finally
+        {
+            EndTheOrphan(rig);
+        }
+    }
+
+    [Fact]
+    public async Task StopAndDispose_AfterTheRunEnded_DoNotThrow()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await rig.WaitForEnd("Alpha-1");
+
+        Exception? stop = await Record.ExceptionAsync(() => rig.Runner.StopAsync(CancellationToken.None));
+        Exception? dispose = Record.Exception(rig.Runner.Dispose);
+        Assert.Null(stop);
+        Assert.Null(dispose);
+        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+    }
+
+    /// <summary>Waits until the grandchild of <c>#orphan</c> has written its pid and returns it.</summary>
+    private static async Task<int> WaitForTheOrphan(Rig rig)
+    {
+        await WatcherRig.WaitFor(() => Task.FromResult(FakeClaude.OrphanPid(rig.Claude) is not null),
+            "the orphan to write its pid");
+        return FakeClaude.OrphanPid(rig.Claude)!.Value;
+    }
+
+    /// <summary>Kills the orphan of <c>#orphan</c> by its pid while it still sleeps (before the release, so the pid
+    /// cannot have been reused yet), then lets it exit in case the kill missed it, so no process outlives the
+    /// test.</summary>
+    private static void EndTheOrphan(Rig rig)
+    {
+        if (FakeClaude.OrphanPid(rig.Claude) is int pid)
+        {
+            try
+            {
+                using Process process = Process.GetProcessById(pid);
+                process.Kill();
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
+                or Win32Exception)
+            {
+                // Already gone.
+            }
+        }
+
+        FakeClaude.ReleaseOrphan(rig.Claude);
+    }
+
+    /// <summary>Blocks the start hook until the fake claude has written its pid (it then waits on stdin, which only
+    /// the monitor closes), so the test can check that exactly that process is killed (a bounded wait for that
+    /// state, not a delay).</summary>
+    private static void WaitForTheStart(Rig rig)
+    {
+        WatcherRig.WaitFor(() => Task.FromResult(FakeClaude.StartedPid(rig.Claude) is not null),
+            "the fake claude logged its start").GetAwaiter().GetResult();
+    }
+
     // --- helpers ---------------------------------------------------------------------------------
 
     private static string Result(double cost = 0.25, bool isError = false, string text = "done",
@@ -830,15 +1368,32 @@ public sealed class RunnerTests
     /// <see cref="UpdateLock"/> in the data folder.</summary>
     private sealed class Rig : IDisposable
     {
-        public Rig(TimeSpan? timeout = null)
+        /// <param name="readVariable">The runner's environment reader (<see cref="ClaudeReviewRunner.ReadVariable"/>);
+        /// <c>null</c> keeps the real process environment.</param>
+        /// <param name="afterProcessStart">The runner's <see cref="ClaudeReviewRunner.AfterProcessStart"/> hook;
+        /// <c>null</c> keeps the no-op.</param>
+        /// <param name="ghFolder">Where the runner looks <c>gh</c> up; <c>null</c> writes a fake <c>gh</c> of the rig.</param>
+        public Rig(TimeSpan? timeout = null, Func<string, string?>? readVariable = null,
+            Action? afterProcessStart = null, string? ghFolder = null)
         {
             Watch = new WatcherRig();
             CallsFile = Path.Combine(Watch.Folder, "claude-calls.jsonl");
             Claude = FakeClaude.Write(Path.Combine(Watch.Folder, "claude-bin"), CallsFile);
             Watch.Change("{\"enabled\":true,\"claudePath\":" + JsonSerializer.Serialize(Claude) + "}");
+            GhFolder = ghFolder ?? Path.Combine(Watch.Folder, "gh-bin");
+            if (ghFolder is null)
+            {
+                Gh = FakeGit.WriteGh(GhFolder);
+            }
+
             Lock = new UpdateLock(Watch.DataFolder);
             Runner = new ClaudeReviewRunner(Watch.Settings, Watch.Status, Watch.Ledger, Watch.Clock, Lock,
-                timeout ?? TimeSpan.FromSeconds(ClaudeReviewRunner.DefaultTimeoutSeconds));
+                timeout ?? TimeSpan.FromSeconds(ClaudeReviewRunner.DefaultTimeoutSeconds))
+            {
+                ReadVariable = readVariable ?? Environment.GetEnvironmentVariable,
+                AfterProcessStart = afterProcessStart ?? (() => { }),
+                SearchPath = GhFolder,
+            };
         }
 
         public WatcherRig Watch { get; }
@@ -849,6 +1404,12 @@ public sealed class RunnerTests
         public string CallsFile { get; }
 
         public string Claude { get; }
+
+        /// <summary>The folder the runner looks <c>gh</c> up in.</summary>
+        public string GhFolder { get; }
+
+        /// <summary>The fake <c>gh</c> in <see cref="GhFolder"/> (empty when the test gave its own folder).</summary>
+        public string Gh { get; } = "";
 
         public ClaudeReviewRunner Runner { get; }
 

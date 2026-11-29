@@ -57,14 +57,32 @@ internal sealed class PollRunner
 
     private readonly string searchPath;
 
-    public PollRunner(TimeSpan timeout, string searchPath = FixedPath)
+    private readonly TimeProvider time;
+
+    public PollRunner(TimeSpan timeout, string searchPath = FixedPath, TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(searchPath);
         Timeout = timeout;
         this.searchPath = searchPath;
+        this.time = time ?? TimeProvider.System;
     }
 
     public TimeSpan Timeout { get; }
+
+    /// <summary>Test-only: awaited with the timeout token after the process has exited and both pipes are settled,
+    /// before the outcome is decided. Always <c>null</c> in production; never set from config or a request. Only the
+    /// tests set it (through <c>InternalsVisibleTo</c>).</summary>
+    internal Func<CancellationToken, Task>? AfterExit { get; init; }
+
+    /// <summary>Test-only: invoked each time the runner is about to call <see cref="Process.Kill(bool)"/> (after the
+    /// check that the process has not exited). Always <c>null</c> in production; never set from config or a request.
+    /// Only the tests set it (through <c>InternalsVisibleTo</c>).</summary>
+    internal Action? BeforeKill { get; init; }
+
+    /// <summary>Test-only: reads the <see cref="PassedVariables"/> from PRWatch's own environment. Always
+    /// <see cref="Environment.GetEnvironmentVariable(string)"/> in production; never set from config or a request.
+    /// Only the tests set it (through <c>InternalsVisibleTo</c>), so they never write the process environment.</summary>
+    internal Func<string, string?> ReadVariable { get; init; } = Environment.GetEnvironmentVariable;
 
     /// <summary>A runner with the timeout from the config value <c>PollTimeoutSeconds</c> (default 120).</summary>
     public static PollRunner FromConfiguration(IConfiguration configuration)
@@ -79,21 +97,7 @@ internal sealed class PollRunner
     public static string? FindPython(string path = FixedPath)
     {
         ArgumentNullException.ThrowIfNull(path);
-        foreach (string folder in path.Split(':', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!Path.IsPathFullyQualified(folder))
-            {
-                continue;
-            }
-
-            string candidate = Path.Combine(folder, "python3");
-            if (SettingsRules.IsExecutable(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
+        return ProgramPath.Find("python3", path);
     }
 
     /// <summary>Runs the poll in <paramref name="root"/>. Cancelling kills the poll with its process tree and
@@ -122,7 +126,7 @@ internal sealed class PollRunner
         start.Environment.Clear();
         foreach (string name in PassedVariables)
         {
-            string? value = Environment.GetEnvironmentVariable(name);
+            string? value = ReadVariable(name);
             if (!string.IsNullOrEmpty(value))
             {
                 start.Environment[name] = value;
@@ -131,6 +135,9 @@ internal sealed class PollRunner
 
         start.Environment["PATH"] = FixedPath;
 
+        // The timeout is armed before the start, so it is running by the time the poll can do anything.
+        using CancellationTokenSource timeout = new(Timeout, time);
+        using CancellationTokenSource reads = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         using Process process = new() { StartInfo = start };
         try
         {
@@ -145,12 +152,24 @@ internal sealed class PollRunner
         }
 
         process.StandardInput.Close();
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        using CancellationTokenRegistration killer = timeout.Token.Register(() => Kill(process));
-        timeout.CancelAfter(Timeout);
-        Task<byte[]?> output = ReadCapped(process.StandardOutput.BaseStream, MaxOutputBytes, timeout.Token);
-        Task error = Drain(process.StandardError.BaseStream, MaxErrorBytes, timeout.Token);
+
+        // Only a process the timeout found still running counts as killed by it. A process that exits between the
+        // check and the kill still counts, which is the fail-safe side.
+        int killedByTimeout = 0;
+        using CancellationTokenRegistration timeoutKiller = timeout.Token.Register(() =>
+        {
+            if (!HasExited(process))
+            {
+                Volatile.Write(ref killedByTimeout, 1);
+            }
+
+            Kill(process);
+        });
+        using CancellationTokenRegistration callerKiller = cancellationToken.Register(() => Kill(process));
+        Task<byte[]?> output = ReadCapped(process.StandardOutput.BaseStream, MaxOutputBytes, reads.Token);
+        Task error = Drain(process.StandardError.BaseStream, MaxErrorBytes, reads.Token);
         byte[]? bytes = await Settle(output);
+        bool readToEnd = output.IsCompletedSuccessfully;
         if (bytes is null)
         {
             Kill(process);
@@ -158,8 +177,18 @@ internal sealed class PollRunner
 
         await Settle(error);
         await process.WaitForExitAsync(CancellationToken.None);
+
+        // The process has exited and been reaped, so its PID may already belong to another process: no kill may run
+        // from here on. Dispose waits for a callback that is already running, so once it returns none can run.
+        timeoutKiller.Dispose();
+        callerKiller.Dispose();
+        if (AfterExit is { } afterExit)
+        {
+            await afterExit(timeout.Token);
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
-        if (timeout.IsCancellationRequested)
+        if (Volatile.Read(ref killedByTimeout) == 1 || (!readToEnd && timeout.IsCancellationRequested))
         {
             return PollOutcome.Failed(StatusError.PollTimeout);
         }
@@ -229,8 +258,31 @@ internal sealed class PollRunner
         return PollOutcome.Ok(document);
     }
 
-    private static void Kill(Process process)
+    /// <summary>True once the process has exited; <c>false</c> when that cannot be told.</summary>
+    private static bool HasExited(Process process)
     {
+        try
+        {
+            return process.HasExited;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Kills the process with its tree, unless it has already exited. A process whose state cannot be told
+    /// is still killed, which is the fail-safe side. A small window stays open: the process can exit and be reaped
+    /// between the check and <see cref="Process.Kill(bool)"/>; closing it would need pidfd or process-group
+    /// signalling.</summary>
+    private void Kill(Process process)
+    {
+        if (HasExited(process))
+        {
+            return;
+        }
+
+        BeforeKill?.Invoke();
         try
         {
             process.Kill(entireProcessTree: true);

@@ -12,6 +12,7 @@ namespace PRWatch.Tests;
 /// <c>/api/prs/merge</c> and <c>/api/prs/cancel</c>, the checks against the last poll and the atomic, link-free
 /// write of <c>factory/prs/&lt;repo&gt;-&lt;n&gt;/request.json</c>. Each test has its own temp folder, factory root,
 /// fake <c>job.py</c>, fake runner and clock.</summary>
+[Collection("RequestWriter")]
 public sealed class RequestTests
 {
     private const string Sha = WatcherRig.ShaA;
@@ -148,6 +149,7 @@ public sealed class RequestTests
 
         await AssertError(response, HttpStatusCode.BadRequest, "invalid_request");
         Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs")));
+        Assert.Empty(rig.Status.Current.Taps);
     }
 
     [Theory]
@@ -161,6 +163,7 @@ public sealed class RequestTests
 
         await AssertError(response, HttpStatusCode.BadRequest, "invalid_request");
         Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs")));
+        Assert.Empty(rig.Status.Current.Taps);
     }
 
     // --- AC-3: unknown and stale -----------------------------------------------------------------
@@ -182,6 +185,7 @@ public sealed class RequestTests
 
         await AssertError(response, code, error);
         Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs")));
+        Assert.Empty(rig.Status.Current.Taps);
         Assert.Null(Assert.Single(rig.Status.Current.Prs).Request);
     }
 
@@ -296,6 +300,7 @@ public sealed class RequestTests
 
             await AssertError(response, HttpStatusCode.InternalServerError, "write_failed");
             Assert.Empty(Directory.GetFileSystemEntries(folder));
+            Assert.Empty(rig.Status.Current.Taps);
         }
         finally
         {
@@ -326,6 +331,190 @@ public sealed class RequestTests
         }
     }
 
+    // --- Job 448: writes relative to no-follow folder handles ----------------------------------------
+
+    [Fact]
+    public void Write_OverAnExisting0644File_LeavesIt0600_WithTheBytes()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string root = TestFactoryRoot.Create(folder);
+            string pr = Path.Combine(root, "factory", "prs", "Alpha-2");
+            Directory.CreateDirectory(pr);
+            string file = Path.Combine(pr, "request.json");
+            File.WriteAllText(file, "{\"old\":true}");
+            File.SetUnixFileMode(file, Mode600 | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            PrRequest request = new("merge", "Alpha", 2, Sha, false);
+
+            Assert.True(RequestWriter.Write(root, request));
+
+            Assert.Equal(RequestWriter.FileBytes(request), File.ReadAllBytes(file));
+            Assert.Equal(Mode600, File.GetUnixFileMode(file));
+            Assert.Equal(["request.json"], Directory.GetFileSystemEntries(pr).Select(Path.GetFileName));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("prs")]
+    public async Task AFolderSwappedForALinkMidWrite_WritesOnlyIntoTheOriginalFolder(string place)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
+        string outside = Path.Combine(folder, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "keep.txt"), "keep");
+        Directory.CreateDirectory(Path.Combine(outside, "Alpha-1"));
+        string root = TestFactoryRoot.Create(folder);
+        string prs = Path.Combine(root, "factory", "prs");
+        string swapped = place == "prs" ? prs : Path.Combine(prs, "Alpha-1");
+        string away = Path.Combine(folder, "away");
+        string hash = TestFactoryRoot.Hash(outside);
+        try
+        {
+            using Rig rig = await Rig.Start(folder: folder, root: root);
+            rig.SeedPr("Alpha", 1, Sha);
+            RequestWriter.BeforeStep = step =>
+            {
+                if (step == "folders-open")
+                {
+                    Directory.Move(swapped, away);
+                    Directory.CreateSymbolicLink(swapped, outside);
+                }
+            };
+
+            using HttpResponseMessage response = await rig.Post("review", Body("review", "Alpha", 1, Sha, true));
+            RequestWriter.BeforeStep = null;
+
+            Assert.Equal(hash, TestFactoryRoot.Hash(outside));
+            Assert.Empty(Directory.EnumerateFiles(outside, "request.json", SearchOption.AllDirectories));
+            Assert.Empty(Directory.EnumerateFiles(outside, "*.tmp", SearchOption.AllDirectories));
+            string original = place == "prs" ? Path.Combine(away, "Alpha-1") : away;
+            string[] written = [.. Directory.EnumerateFiles(folder, "request.json", SearchOption.AllDirectories)];
+            Assert.All(written, file => Assert.StartsWith(original + Path.DirectorySeparatorChar, file, StringComparison.Ordinal));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            AssertRequestFile(Path.Combine(original, "request.json"), "review", Sha, consent: true);
+        }
+        finally
+        {
+            RequestWriter.BeforeStep = null;
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AFileLinkedInBeforeTheRename_IsReplaced_AndItsTargetIsUnchanged()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
+        string outside = Path.Combine(folder, "outside");
+        Directory.CreateDirectory(outside);
+        string target = Path.Combine(outside, "target.json");
+        File.WriteAllText(target, "{\"keep\":true}");
+        string root = TestFactoryRoot.Create(folder);
+        string file = Path.Combine(root, "factory", "prs", "Alpha-1", "request.json");
+        try
+        {
+            using Rig rig = await Rig.Start(folder: folder, root: root);
+            rig.SeedPr("Alpha", 1, Sha);
+            RequestWriter.BeforeStep = step =>
+            {
+                if (step == "before-rename")
+                {
+                    File.CreateSymbolicLink(file, target);
+                }
+            };
+
+            using HttpResponseMessage response = await rig.Post("review", Body("review", "Alpha", 1, Sha, true));
+            RequestWriter.BeforeStep = null;
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("{\"keep\":true}", File.ReadAllText(target));
+            Assert.Null(new FileInfo(file).LinkTarget);
+            Assert.Equal(Mode600, File.GetUnixFileMode(file));
+            Assert.Equal(RequestWriter.FileBytes(new PrRequest("review", "Alpha", 1, Sha, true)), File.ReadAllBytes(file));
+            Assert.Equal(["request.json"], Directory.GetFileSystemEntries(Path.GetDirectoryName(file)!).Select(Path.GetFileName));
+        }
+        finally
+        {
+            RequestWriter.BeforeStep = null;
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AFailureAfterTheTempFile_Is500WriteFailed_AndLeavesNoTempFile()
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 1, Sha);
+        string pr = Path.Combine(rig.Root, "factory", "prs", "Alpha-1");
+        bool reached = false;
+        RequestWriter.BeforeStep = step =>
+        {
+            if (step == "before-rename")
+            {
+                reached = Directory.EnumerateFiles(pr, ".request.json.*.tmp").Any();
+                throw new IOException("SEEDED-HOOK-FAILURE");
+            }
+        };
+        try
+        {
+            using HttpResponseMessage response = await rig.Post("merge", Body("merge", "Alpha", 1, Sha, false));
+            RequestWriter.BeforeStep = null;
+
+            await AssertError(response, HttpStatusCode.InternalServerError, "write_failed");
+            Assert.True(reached);
+            Assert.Empty(Directory.EnumerateFiles(pr, ".request.json.*.tmp"));
+            Assert.Empty(Directory.GetFileSystemEntries(pr));
+            Assert.DoesNotContain(rig.Log.Lines, line => line.Contains("SEEDED-HOOK-FAILURE", StringComparison.Ordinal));
+        }
+        finally
+        {
+            RequestWriter.BeforeStep = null;
+        }
+    }
+
+    [Fact]
+    public void Write_OnAnUnsupportedPlatform_ReturnsFalse_AndWritesNothing()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
+        RequestWriter.PlatformSupportedOverride = false;
+        try
+        {
+            string root = TestFactoryRoot.Create(folder);
+            string hash = TestFactoryRoot.Hash(folder);
+
+            bool written = RequestWriter.Write(root, new PrRequest("review", "Alpha", 1, Sha, true));
+
+            Assert.False(written);
+            Assert.False(Directory.Exists(Path.Combine(root, "factory", "prs")));
+            Assert.Equal(hash, TestFactoryRoot.Hash(folder));
+        }
+        finally
+        {
+            RequestWriter.PlatformSupportedOverride = null;
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     // --- AC-5: status, PollSoon, no untrusted text -----------------------------------------------
 
     [Theory]
@@ -345,6 +534,43 @@ public sealed class RequestTests
         Assert.Equal(action, prs[0].GetProperty("request").GetString());
         Assert.Equal(JsonValueKind.Null, prs[1].GetProperty("request").ValueKind);
         Assert.False(File.Exists(rig.CallsFile));
+    }
+
+    // --- job 449: one run per tap -----------------------------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Actions))]
+    public async Task Success_StoresTheTap_WithTheClocksTime_AndTheLatestTapWins(string action)
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 1, Sha);
+        rig.SeedPr("Alpha", 2, Sha);
+        rig.Factory.Clock.Advance(TimeSpan.FromMinutes(3));
+        DateTimeOffset first = rig.Factory.Clock.GetUtcNow();
+
+        using (HttpResponseMessage response = await rig.Post("review", Body("review", "Alpha", 1, Sha, false)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        Assert.Equal(new TapStatus { Action = "review", HeadSha = Sha, At = first },
+            Assert.Single(rig.Status.Current.Taps, tap => tap.Key == "Alpha-1").Value);
+        rig.Factory.Clock.Advance(TimeSpan.FromSeconds(30));
+        DateTimeOffset second = rig.Factory.Clock.GetUtcNow();
+
+        using (HttpResponseMessage response = await rig.Post(action, Body(action, "Alpha", 1, Sha, true)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        KeyValuePair<string, TapStatus> tap = Assert.Single(rig.Status.Current.Taps);
+        Assert.Equal("Alpha-1", tap.Key);
+        Assert.Equal(new TapStatus { Action = action, HeadSha = Sha, At = second }, tap.Value);
+        using JsonDocument status = JsonDocument.Parse(await rig.Client.GetStringAsync("/api/status"));
+        JsonElement stored = status.RootElement.GetProperty("taps").GetProperty("Alpha-1");
+        Assert.Equal(action, stored.GetProperty("action").GetString());
+        Assert.Equal(Sha, stored.GetProperty("headSha").GetString());
+        Assert.Equal(second, stored.GetProperty("at").GetDateTimeOffset());
     }
 
     [Fact]

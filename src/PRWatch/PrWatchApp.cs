@@ -60,7 +60,7 @@ internal static class PrWatchApp
     /// folder, clock from the container),
     /// loads the settings at start, so an unreadable file shows in the status at once, removes an update lock that
     /// PRWatch left behind, and adds the watcher with
-    /// its poll runner and the review runner (<see cref="ClaudeReviewRunner"/> with the config value
+    /// its poll runner, the repository check and the review runner (<see cref="ClaudeReviewRunner"/> with the config value
     /// <c>RunTimeoutSeconds</c>, unless one is already registered), which is stopped with the app.</summary>
     public static void AddServices(RoomServices services)
     {
@@ -76,6 +76,8 @@ internal static class PrWatchApp
         services.Services.AddSingleton(provider => new UsageLedger(
             folder, provider.GetRequiredService<StatusStore>(), provider.GetRequiredService<TimeProvider>()));
         services.Services.AddSingleton(_ => PollRunner.FromConfiguration(services.Configuration));
+        services.Services.TryAddSingleton<IRepositoryCheck>(provider =>
+            new RepositoryCheck(provider.GetRequiredService<TimeProvider>()));
         services.Services.TryAddSingleton<IReviewRunner>(provider => new ClaudeReviewRunner(
             provider.GetRequiredService<SettingsStore>(),
             provider.GetRequiredService<StatusStore>(),
@@ -103,20 +105,21 @@ internal static class PrWatchApp
                 PrWatchJson.Options), StatusCodes.Status200OK));
         routes.App.MapGet(PrsRoute, (HttpContext context, SettingsStore settings, StatusStore status) =>
             Json(context, PrsView(status.Current, settings.Current).ToJsonString(), StatusCodes.Status200OK));
-        routes.MapPost(ReviewRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher) =>
-            SubmitRequest(context, RequestWriter.Review, settings, status, watcher));
-        routes.MapPost(MergeRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher) =>
-            SubmitRequest(context, RequestWriter.Merge, settings, status, watcher));
-        routes.MapPost(CancelRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher) =>
-            SubmitRequest(context, RequestWriter.Cancel, settings, status, watcher));
+        routes.MapPost(ReviewRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher,
+            TimeProvider time) => SubmitRequest(context, RequestWriter.Review, settings, status, watcher, time));
+        routes.MapPost(MergeRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher,
+            TimeProvider time) => SubmitRequest(context, RequestWriter.Merge, settings, status, watcher, time));
+        routes.MapPost(CancelRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher,
+            TimeProvider time) => SubmitRequest(context, RequestWriter.Cancel, settings, status, watcher, time));
     }
 
     /// <summary>Checks the body (<c>400 invalid_request</c>, also without a valid factory root), finds the PR in
     /// the last poll (<c>404 unknown_pr</c>) with the head the user saw (<c>409 stale_request</c>), writes the
-    /// request file (<c>500 write_failed</c>), sets the PR's <c>request</c> in the status and, while
+    /// request file (<c>500 write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the
+    /// clock's time) in the status and, while
     /// <c>enabled</c> is on, has the watcher poll at once. Only fixed texts go into the response.</summary>
     private static async Task<IResult> SubmitRequest(HttpContext context, string action, SettingsStore settings,
-        StatusStore status, Watcher watcher)
+        StatusStore status, Watcher watcher, TimeProvider time)
     {
         byte[]? body = await ReadCapped(context.Request, RequestWriter.MaxBodyBytes);
         string? root = settings.Current.FactoryRoot;
@@ -148,12 +151,17 @@ internal static class PrWatchApp
             return RequestError(context, "write_failed", StatusCodes.Status500InternalServerError);
         }
 
+        watcher.NoteRequest(request);
+        DateTimeOffset tappedAt = time.GetUtcNow();
         status.Update(previous => previous with
         {
             Prs = [.. previous.Prs.Select(item =>
                 item.Project == request.Project && item.Number == request.Number && item.HeadSha == request.HeadSha
-                    ? item with { Request = request.Action }
+                    ? item with { Request = request.Action, RequestUnused = false }
                     : item)],
+            Taps = previous.Taps.SetItem(
+                PrRules.RunKey(request.Project, request.Number),
+                new TapStatus { Action = request.Action, HeadSha = request.HeadSha, At = tappedAt }),
         });
         if (settings.Current.Enabled)
         {
@@ -195,6 +203,8 @@ internal static class PrWatchApp
                 ["headSha"] = pr.HeadSha,
                 ["stage"] = pr.Stage,
                 ["request"] = pr.Request,
+                ["requestUnused"] = pr.RequestUnused,
+                ["waiting"] = pr.Waiting,
                 ["round"] = pr.Round is { } round
                     ? new JsonObject
                     {
@@ -323,8 +333,9 @@ internal static class PrWatchApp
         }
     }
 
-    /// <summary>At start, before the watcher, removes a <c>.update.lock</c> that holds PRWatch's marker (left by a
-    /// run that never reached its end, no run goes yet) and writes the lock's holder to the status when it changed. Any other
+    /// <summary>At start, before the watcher, removes a <c>.update.lock</c> that holds PRWatch's marker when the
+    /// marker's owner is no longer running (a run that never reached its end; a second instance never removes a
+    /// live run's lock) and writes the lock's holder to the status when it changed. Any other
     /// <c>.update.lock</c> is the updater's and stays.</summary>
     private sealed class UpdateLockCleaner : IHostedService
     {
@@ -340,7 +351,7 @@ internal static class PrWatchApp
 
         public Task StartAsync(CancellationToken cancellationToken)
         {
-            updateLock.Release();
+            updateLock.ReleaseLeftBehind();
             string? holder = updateLock.Holder();
             if (status.Current.UpdateLock != holder)
             {

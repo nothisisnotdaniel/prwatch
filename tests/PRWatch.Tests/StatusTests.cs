@@ -12,7 +12,7 @@ public sealed class StatusTests
     private const string Route = "/api/status";
 
     private const string Initial =
-        "{\"lastPoll\":null,\"runs\":{},\"prs\":[],\"skipped\":[],\"pick\":null,"
+        "{\"lastPoll\":null,\"runs\":{},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,"
         + "\"brake\":{\"holding\":false,\"reason\":null,\"until\":null},"
         + "\"login\":{\"state\":\"unknown\",\"credentialExpiresAt\":null,\"expiresSoon\":false},"
         + "\"planUsage\":null,\"updateLock\":null,\"lastError\":null}";
@@ -56,8 +56,8 @@ public sealed class StatusTests
 
         Assert.Equal(
             "{\"lastPoll\":\"2026-11-26T10:00:00.000Z\",\"runs\":{\"Alpha-12\":{\"headSha\":\"abc123\","
-            + "\"startedAt\":\"2026-11-26T09:57:00.000Z\",\"endedAt\":\"2026-11-26T10:00:00.000Z\",\"exitCode\":0,"
-            + "\"result\":\"clean\",\"costUsd\":null,\"isError\":null,\"modelUsage\":null}},\"prs\":[],\"skipped\":[],\"pick\":null,\"brake\":{\"holding\":true,\"reason\":\"runs_per_hour\","
+            + "\"startedAt\":\"2026-11-26T09:57:00.000Z\",\"request\":null,\"endedAt\":\"2026-11-26T10:00:00.000Z\",\"exitCode\":0,"
+            + "\"result\":\"clean\",\"costUsd\":null,\"isError\":null,\"modelUsage\":null}},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,\"brake\":{\"holding\":true,\"reason\":\"runs_per_hour\","
             + "\"until\":\"2026-11-26T11:00:00.000Z\"},\"login\":{\"state\":\"ok\","
             + "\"credentialExpiresAt\":\"2026-12-26T10:00:00.000Z\",\"expiresSoon\":false},\"planUsage\":null,"
             + "\"updateLock\":null,\"lastError\":null}",
@@ -241,6 +241,93 @@ public sealed class StatusTests
         }
     }
 
+    // --- job 449: runs with their request and the taps -------------------------------------------
+
+    [Fact]
+    public void RunAndTap_SurviveARestart()
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        DateTimeOffset at = FakeClock.DefaultNow.AddMinutes(-20);
+        StatusStore store = new(folder.Path, new FakeClock(FakeClock.DefaultNow));
+        store.Update(status => status with
+        {
+            Runs = status.Runs.SetItem("Alpha-4", new RunStatus { HeadSha = head, StartedAt = at, Request = "merge" }),
+            Taps = status.Taps.SetItem("Alpha-4", new TapStatus { Action = "merge", HeadSha = head, At = at }),
+        });
+
+        Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
+
+        Assert.Equal("merge", loaded.Runs["Alpha-4"].Request);
+        Assert.Equal(new TapStatus { Action = "merge", HeadSha = head, At = at }, Assert.Single(loaded.Taps).Value);
+    }
+
+    [Theory]
+    [InlineData("bad-sha")]
+    [InlineData("unknown-action")]
+    [InlineData("missing-action")]
+    [InlineData("null-tap")]
+    [InlineData("bad-key")]
+    [InlineData("bad-time")]
+    [InlineData("too-many")]
+    [InlineData("array")]
+    [InlineData("string")]
+    [InlineData("extra-field")]
+    public void InvalidTaps_LoadAsEmpty_AndKeepRunsAndPrs(string how)
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        string Tap(string action, string sha, string at = "2026-11-26T09:00:00.000Z") =>
+            "{\"action\":\"" + action + "\",\"headSha\":\"" + sha + "\",\"at\":\"" + at + "\"}";
+        string taps = how switch
+        {
+            "bad-sha" => "{\"Alpha-4\":" + Tap("review", head.ToUpperInvariant()) + "}",
+            "unknown-action" => "{\"Alpha-4\":" + Tap("consent", head) + "}",
+            "missing-action" => "{\"Alpha-4\":{\"headSha\":\"" + head + "\",\"at\":\"2026-11-26T09:00:00.000Z\"}}",
+            "null-tap" => "{\"Alpha-4\":null}",
+            "bad-key" => "{\"Alpha-0\":" + Tap("review", head) + "}",
+            "bad-time" => "{\"Alpha-4\":" + Tap("review", head, "yesterday") + "}",
+            "too-many" => "{" + string.Join(",", Enumerable.Range(1, PrRules.MaxPrs + 1)
+                .Select(n => "\"Alpha-" + n + "\":" + Tap("review", head))) + "}",
+            "array" => "[" + Tap("review", head) + "]",
+            "string" => "\"Alpha-4\"",
+            _ => "{\"Alpha-4\":{\"action\":\"review\",\"headSha\":\"" + head
+                + "\",\"at\":\"2026-11-26T09:00:00.000Z\",\"x\":1}}",
+        };
+        File.WriteAllText(Path.Combine(folder.Path, "status.json"),
+            "{\"lastPoll\":\"2026-11-26T09:00:00.000Z\","
+            + "\"runs\":{\"Alpha-4\":{\"headSha\":\"" + head + "\",\"startedAt\":\"2026-11-26T09:00:00.000Z\","
+            + "\"request\":\"review\"}},"
+            + "\"taps\":" + taps + ","
+            + "\"prs\":[{\"project\":\"Alpha\",\"number\":4,"
+            + "\"title\":\"T\",\"author\":\"a\",\"url\":null,\"headSha\":\"" + head + "\","
+            + "\"headSeenAt\":\"2026-11-26T08:00:00.000Z\",\"trusted\":false,\"request\":\"review\","
+            + "\"requestUnused\":true,\"round\":null}]}");
+
+        Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
+
+        Assert.Empty(loaded.Taps);
+        Assert.Equal("review", loaded.Runs["Alpha-4"].Request);
+        PrStatus pr = Assert.Single(loaded.Prs);
+        Assert.True(pr.RequestUnused);
+        Assert.Null(pr.Waiting);
+        Assert.Equal(FakeClock.DefaultNow.AddHours(-1), loaded.LastPoll);
+    }
+
+    [Fact]
+    public void ARunWithAnUnknownRequest_IsDropped()
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        File.WriteAllText(Path.Combine(folder.Path, "status.json"),
+            "{\"runs\":{\"Alpha-4\":{\"headSha\":\"" + head + "\",\"request\":\"consent\"},"
+            + "\"Alpha-5\":{\"headSha\":\"" + head + "\",\"request\":null}}}");
+
+        Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
+
+        Assert.Equal(["Alpha-5"], loaded.Runs.Keys);
+    }
+
     [Fact]
     public void Store_KeepsRunKeysInOrdinalOrder()
     {
@@ -266,6 +353,144 @@ public sealed class StatusTests
         }
     }
 
+    // --- job 444: every non-fatal write error is caught ---------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(LedgerTests.NonFatalTypes), MemberType = typeof(LedgerTests))]
+    public void WriterThatThrows_UpdateReturnsTheChange_WithStatusWriteFailed(string type)
+    {
+        using TempFolder temp = new();
+        FakeClock clock = new(FakeClock.DefaultNow);
+        StatusStore store = new(temp.Path, clock)
+        {
+            Writer = (_, _) => throw LedgerTests.Make(type, "status-marker"),
+        };
+        clock.Advance(TimeSpan.FromMinutes(3));
+
+        Status next = store.Update(status => status with { LastPoll = FakeClock.DefaultNow });
+
+        Assert.Equal(FakeClock.DefaultNow, next.LastPoll);
+        Assert.Equal(new StatusError(StatusError.StatusWriteFailed, clock.GetUtcNow()), next.LastError);
+        Assert.Same(next, store.Current);
+        Assert.False(File.Exists(store.Path));
+    }
+
+    [Fact]
+    public void AfterTheWriterWorksAgain_TheNextUpdate_WritesTheLatestStatus()
+    {
+        using TempFolder temp = new();
+        FakeClock clock = new(FakeClock.DefaultNow);
+        StatusStore store = new(temp.Path, clock)
+        {
+            Writer = (_, _) => throw new InvalidOperationException("status-marker"),
+        };
+        store.Update(status => status with { LastPoll = FakeClock.DefaultNow });
+
+        store.Writer = PrivateFileWriter.Write;
+        Status latest = store.Update(status => status with
+        {
+            Runs = status.Runs.SetItem("Alpha-1", new RunStatus { ExitCode = 0 }),
+        });
+
+        Status reloaded = new StatusStore(temp.Path, clock).Current;
+        Assert.Equal(FakeClock.DefaultNow, reloaded.LastPoll);
+        Assert.Equal(0, reloaded.Runs["Alpha-1"].ExitCode);
+        Assert.Equal(StatusError.StatusWriteFailed, reloaded.LastError?.Code);
+        Assert.Equal(JsonSerializer.Serialize(latest, PrWatchJson.FileOptions),
+            JsonSerializer.Serialize(reloaded, PrWatchJson.FileOptions));
+    }
+
+    [Fact]
+    public async Task WriterThatThrows_StoresNeitherTheMessageNorTheType_InTheRouteOrTheFile()
+    {
+        const string Marker = "secret-marker-7f3a";
+        using PrWatchFactory factory = new();
+        using HttpClient client = await Start(factory);
+        StatusStore store = factory.Services.GetRequiredService<StatusStore>();
+        UsageLedger ledger = factory.Services.GetRequiredService<UsageLedger>();
+        ledger.Writer = (_, _) => throw new NotSupportedException(Marker);
+        ledger.Start(factory.Clock.GetUtcNow());
+        store.Writer = (_, _) => throw new InvalidOperationException(Marker);
+        store.Update(status => status with { LastPoll = factory.Clock.GetUtcNow() });
+
+        string body = await client.GetStringAsync(Route);
+        Assert.Contains("\"lastError\":{\"code\":\"status_write_failed\",\"at\":\"2026-11-26T10:00:00.000Z\"}",
+            body, StringComparison.Ordinal);
+
+        store.Writer = PrivateFileWriter.Write;
+        store.Update(status => status);
+        string file = File.ReadAllText(StatusFile(factory));
+        foreach (string text in new[] { body, file })
+        {
+            Assert.DoesNotContain(Marker, text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Exception", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("InvalidOperation", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("NotSupported", text, StringComparison.Ordinal);
+        }
+
+        using JsonDocument parsed = JsonDocument.Parse(file);
+        Assert.Equal(["code", "at"],
+            parsed.RootElement.GetProperty("lastError").EnumerateObject().Select(property => property.Name));
+    }
+
+    [Theory]
+    [InlineData(typeof(OutOfMemoryException), false)]
+    [InlineData(typeof(InsufficientExecutionStackException), false)]
+    [InlineData(typeof(AccessViolationException), false)]
+    [InlineData(typeof(ThreadInterruptedException), false)]
+    [InlineData(typeof(IOException), true)]
+    [InlineData(typeof(UnauthorizedAccessException), true)]
+    [InlineData(typeof(InvalidOperationException), true)]
+    [InlineData(typeof(NotSupportedException), true)]
+    [InlineData(typeof(ArgumentException), true)]
+    public void IsNonFatal_IsFalseOnlyForTheFatalRuntimeTypes(Type type, bool expected)
+    {
+        Exception exception = (Exception)Activator.CreateInstance(type)!;
+
+        Assert.Equal(expected, StoreWrites.IsNonFatal(exception));
+    }
+
+    [Fact]
+    public void WriterThatThrowsOutOfMemory_LeavesUpdate_AndKeepsTheStatus()
+    {
+        using TempFolder temp = new();
+        StatusStore store = new(temp.Path, new FakeClock(FakeClock.DefaultNow))
+        {
+            Writer = (_, _) => throw new OutOfMemoryException(),
+        };
+        Status before = store.Current;
+
+        Assert.Throws<OutOfMemoryException>(() => store.Update(status => status with { LastPoll = FakeClock.DefaultNow }));
+        Assert.Same(before, store.Current);
+    }
+
+    [Fact]
+    public void ChangeThatThrows_LeavesUpdate_AndKeepsTheStatus()
+    {
+        using TempFolder temp = new();
+        StatusStore store = new(temp.Path, new FakeClock(FakeClock.DefaultNow));
+        Status before = store.Current;
+
+        Assert.Throws<InvalidOperationException>(() => store.Update(_ => throw new InvalidOperationException("change")));
+        Assert.Same(before, store.Current);
+        Assert.Null(store.Current.LastError);
+    }
+
+    [Fact]
+    public void BeforeSaveThatThrows_LeavesUpdate_AndKeepsTheStatus()
+    {
+        using TempFolder temp = new();
+        StatusStore store = new(temp.Path, new FakeClock(FakeClock.DefaultNow))
+        {
+            BeforeSave = _ => throw new InvalidOperationException("before-save"),
+        };
+        Status before = store.Current;
+
+        Assert.Throws<InvalidOperationException>(() => store.Update(status => status with { LastPoll = FakeClock.DefaultNow }));
+        Assert.Same(before, store.Current);
+        Assert.Null(store.Current.LastError);
+    }
+
     private static async Task<HttpClient> Start(PrWatchFactory factory)
     {
         using (HttpClient anonymous = factory.CreateClient())
@@ -280,5 +505,25 @@ public sealed class StatusTests
     private static string StatusFile(PrWatchFactory factory)
     {
         return Path.Combine(factory.DataFolder, "status.json");
+    }
+
+    /// <summary>A temp folder of its own, deleted on dispose.</summary>
+    private sealed class TempFolder : IDisposable
+    {
+        public TempFolder()
+        {
+            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "prwatch-status-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path);
+        }
+
+        public string Path { get; }
+
+        public void Dispose()
+        {
+            if (Directory.Exists(Path))
+            {
+                Directory.Delete(Path, recursive: true);
+            }
+        }
     }
 }

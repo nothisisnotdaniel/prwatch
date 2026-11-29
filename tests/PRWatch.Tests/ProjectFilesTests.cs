@@ -102,6 +102,22 @@ public sealed class ProjectFilesTests
     }
 
     [Fact]
+    public void Tests_NeverWriteTheProcessEnvironment()
+    {
+        // Built by concatenation, so this file does not match itself.
+        string needle = "Environment." + "SetEnvironmentVariable";
+        string tests = RepoFiles.PathOf("tests/PRWatch.Tests");
+        string[] files = [.. Directory.EnumerateFiles(tests, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !IsBuildOutput(tests, file))];
+        Assert.NotEmpty(files);
+        foreach (string file in files)
+        {
+            Assert.False(File.ReadAllText(file).Contains(needle, StringComparison.Ordinal),
+                "writes the process environment: " + Path.GetRelativePath(tests, file));
+        }
+    }
+
+    [Fact]
     public void Ci_RunsOnEveryPushAndPr_ReadOnly_OnMacos15()
     {
         string ci = RepoFiles.Read(".github/workflows/ci.yml");
@@ -163,15 +179,15 @@ public sealed class ProjectFilesTests
     }
 
     [Fact]
-    public void Workflows_GiveTheRegistryTokenOnlyToTheThreeRestoreSteps()
+    public void Workflows_GiveTheRegistryTokenOnlyToTheFourRestoreSteps()
     {
         string all = RepoFiles.Read(".github/workflows/ci.yml") + RepoFiles.Read(".github/workflows/release.yml");
 
-        Assert.Equal(3, Count(all, Credential));
-        Assert.Equal(3, Count(all, "NuGetPackageSourceCredentials_github: "));
-        Assert.Equal(3, Count(all, "secrets."));
-        Assert.Equal(3, Count(all, "      - name: Restore\n        env:\n          " + Credential + "\n        run: dotnet restore"));
-        Assert.Equal(3, Count(all, "      packages: read\n"));
+        Assert.Equal(4, Count(all, Credential));
+        Assert.Equal(4, Count(all, "NuGetPackageSourceCredentials_github: "));
+        Assert.Equal(4, Count(all, "secrets."));
+        Assert.Equal(4, Count(all, "      - name: Restore\n        env:\n          " + Credential + "\n        run: dotnet restore"));
+        Assert.Equal(4, Count(all, "      packages: read\n"));
         Assert.DoesNotContain("packages: write", all, StringComparison.Ordinal);
     }
 
@@ -225,6 +241,31 @@ public sealed class ProjectFilesTests
         Assert.Contains("`GITHUB_TOKEN`", text, StringComparison.Ordinal);
         Assert.Contains("`Restore`", text, StringComparison.Ordinal);
         Assert.Contains("`roomkit.sha256` in the same commit", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Readme_AddsTheKeychainItemBehindAPrompt()
+    {
+        string text = RepoFiles.Read("README.md");
+
+        Assert.Contains("security add-generic-password -s prwatch-github-packages -a <user> -T '' -w", text, StringComparison.Ordinal);
+        Assert.DoesNotMatch(new Regex(@"add-generic-password[^\n]*-a <user> -w"), text);
+        Assert.All(
+            text.Split('\n').Where(line => line.Contains("add-generic-password", StringComparison.Ordinal)),
+            line => Assert.Contains("-T ''", line, StringComparison.Ordinal));
+        Assert.Contains("\"Allow\", not \"Always Allow\"", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Readme_TellsHowToReplaceAnOpenItem_AndWarnsAboutTheFile()
+    {
+        string text = RepoFiles.Read("README.md");
+
+        Assert.Contains("security delete-generic-password -s prwatch-github-packages", text, StringComparison.Ordinal);
+        string flat = Regex.Replace(text, @"\s+", " ");
+        Assert.Contains(
+            flat.Split(". "),
+            sentence => sentence.Contains("0600", StringComparison.Ordinal) && sentence.Contains("any code", StringComparison.Ordinal));
     }
 
     [Fact]
