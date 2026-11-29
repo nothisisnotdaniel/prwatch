@@ -54,3 +54,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [?] [#51](backlog/051-watch-more-than-one-factory-root.md) Watch more than one factory root
 - [ ] [#52](backlog/052-count-a-review-run-without-a.md) Count a review run without a finished round as failed and allow Review again
 - [ ] [#53](backlog/053-keep-pr-reviews-working-while-the.md) Keep PR reviews working while the keychain is locked
+- [ ] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges
