@@ -55,3 +55,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#52](backlog/052-count-a-review-run-without-a.md) Count a review run without a finished round as failed and allow Review again
 - [x] [#53](backlog/053-keep-pr-reviews-working-while-the.md) Keep PR reviews working while the keychain is locked → 497-review-while-locked.11e81b4c16f8443099b5b6ea6f24dae6
 - [ ] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges
+- [ ] [#55](backlog/055-say-when-gh-s-login-failed.md) Say when gh's login failed instead of that the repository can't be reached
