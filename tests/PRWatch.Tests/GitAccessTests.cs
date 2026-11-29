@@ -131,7 +131,7 @@ public sealed class GitAccessTests : IDisposable
 
     private async Task<(int Exit, string Output)> Run(string[] arguments, string stdin)
     {
-        ProcessStartInfo start = new(GitAccess.Find("git", PollRunner.FixedPath)
+        ProcessStartInfo start = new(ProgramPath.Find("git", PollRunner.FixedPath)
             ?? throw new InvalidOperationException("no git"))
         {
             WorkingDirectory = repo,

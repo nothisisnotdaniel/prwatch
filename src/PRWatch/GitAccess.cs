@@ -9,36 +9,13 @@ namespace PRWatch;
 /// git, they don't confine it: any process of the run can override them.</summary>
 internal static class GitAccess
 {
-    /// <summary>The first executable <paramref name="program"/> in the absolute folders of <paramref name="path"/>, or
-    /// <c>null</c>.</summary>
-    public static string? Find(string program, string path)
-    {
-        ArgumentNullException.ThrowIfNull(program);
-        ArgumentNullException.ThrowIfNull(path);
-        foreach (string folder in path.Split(':', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (!Path.IsPathFullyQualified(folder))
-            {
-                continue;
-            }
-
-            string candidate = Path.Combine(folder, program);
-            if (SettingsRules.IsExecutable(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
-
     /// <summary>The git variables: no terminal prompt, GitHub's SSH URLs rewritten to HTTPS, every configured
     /// credential helper cleared (so git stores no token) and <c>gh auth git-credential</c> as the only helper, for
     /// <c>https://github.com</c> only. <c>null</c> without an executable <c>gh</c> on <paramref name="path"/> or when
     /// its path holds a <c>'</c> (it is quoted for the shell git runs the helper with).</summary>
     public static IReadOnlyDictionary<string, string>? Variables(string path)
     {
-        string? gh = Find("gh", path);
+        string? gh = ProgramPath.Find("gh", path);
         if (gh is null || gh.Contains('\'', StringComparison.Ordinal))
         {
             return null;

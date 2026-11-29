@@ -97,7 +97,7 @@ internal sealed class PollRunner
     public static string? FindPython(string path = FixedPath)
     {
         ArgumentNullException.ThrowIfNull(path);
-        return GitAccess.Find("python3", path);
+        return ProgramPath.Find("python3", path);
     }
 
     /// <summary>Runs the poll in <paramref name="root"/>. Cancelling kills the poll with its process tree and

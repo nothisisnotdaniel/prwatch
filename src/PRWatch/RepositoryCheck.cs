@@ -49,7 +49,7 @@ internal sealed class RepositoryCheck : IRepositoryCheck
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(project);
         cancellationToken.ThrowIfCancellationRequested();
-        string? git = GitAccess.Find("git", searchPath);
+        string? git = ProgramPath.Find("git", searchPath);
         IReadOnlyDictionary<string, string>? variables = GitAccess.Variables(searchPath);
         if (git is null
             || variables is null
