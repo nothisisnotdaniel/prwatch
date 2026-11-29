@@ -57,3 +57,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges
 - [ ] [#55](backlog/055-say-when-gh-s-login-failed.md) Say when gh's login failed instead of that the repository can't be reached
 - [h] [#56](backlog/056-check-that-a-pr-is-reviewed.md) Check that a PR is reviewed while the Mac is locked
+- [?] [#57](backlog/057-check-the-opened-file-descriptor-when.md) Check the opened file descriptor when reading files without following links
