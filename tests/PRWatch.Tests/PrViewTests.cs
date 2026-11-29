@@ -89,7 +89,7 @@ public sealed class PrViewTests
         Assert.Equal(
             "{\"project\":\"Alpha\",\"number\":12,\"title\":\"Title 12\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/12\",\"trusted\":true,\"headSha\":\"" + HeadA + "\","
-            + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,"
+            + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"waiting\":null,"
             + "\"round\":{\"k\":2,\"current\":true,\"clean\":true,\"tests\":\"pass\",\"mergeable\":true},"
             + "\"run\":{\"startedAt\":\"2026-11-26T09:50:00.000Z\",\"endedAt\":\"2026-11-26T09:58:00.000Z\","
             + "\"result\":\"ok\",\"costUsd\":0.42},\"actions\":[\"merge\",\"cancel\"]}",
@@ -97,7 +97,7 @@ public sealed class PrViewTests
         Assert.Equal(
             "{\"project\":\"Alpha\",\"number\":2,\"title\":\"Title 2\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/2\",\"trusted\":false,\"headSha\":\"" + HeadA + "\","
-            + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"round\":null,\"run\":null,\"actions\":[]}",
+            + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"waiting\":null,\"round\":null,\"run\":null,\"actions\":[]}",
             prs[0].GetRawText());
         Assert.Equal("[\"consent\"]", prs[2].GetProperty("actions").GetRawText());
     }
@@ -239,6 +239,28 @@ public sealed class PrViewTests
         Assert.Equal("[]", prs[1].GetProperty("actions").GetRawText());
         JsonElement[] stored = [.. full.RootElement.GetProperty("prs").EnumerateArray()];
         Assert.Equal([true, false], stored.Select(pr => pr.GetProperty("requestUnused").GetBoolean()));
+    }
+
+    // --- job 497: a PR that waits for its repository ------------------------------------------------
+
+    [Theory]
+    [InlineData("unreachable")]
+    [InlineData("timeout")]
+    [InlineData("from-a-newer-version")]
+    public async Task Get_ShowsWaiting_AndTheSameTaps(string waiting)
+    {
+        using PrWatchFactory factory = new();
+        PrStatus plain = Pr("Alpha", 1, trusted: false) with { Stage = "review" };
+        WriteStatus(factory, new Status { LastPoll = Now, Prs = [plain with { Waiting = waiting }, Pr("Alpha", 2, trusted: false) with { Stage = "review" }] });
+        using HttpClient client = await Start(factory);
+
+        using JsonDocument document = JsonDocument.Parse(await client.GetStringAsync(Route));
+
+        JsonElement[] prs = [.. document.RootElement.GetProperty("prs").EnumerateArray()];
+        Assert.Equal(waiting, prs[0].GetProperty("waiting").GetString());
+        Assert.Equal("[\"consent\",\"cancel\"]", prs[0].GetProperty("actions").GetRawText());
+        Assert.Equal(JsonValueKind.Null, prs[1].GetProperty("waiting").ValueKind);
+        Assert.Equal("[\"consent\",\"cancel\"]", prs[1].GetProperty("actions").GetRawText());
     }
 
     private static PrStatus Pr(string project, int number, bool trusted = true, RoundStatus? round = null)

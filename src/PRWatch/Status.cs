@@ -143,10 +143,24 @@ internal sealed record PrStatus
     /// judged as if it had no request until the user taps again.</summary>
     public bool RequestUnused { get; init; }
 
+    /// <summary>Why the PR waits: the code of its last failed <see cref="IRepositoryCheck"/> (one of
+    /// <see cref="PrWaiting.All"/>), or <c>null</c>.</summary>
+    public string? Waiting { get; init; }
+
     public RoundStatus? Round { get; init; }
 
     /// <summary>The PR's stage from the poll: one of <see cref="PrRules.Stages"/>, else <c>null</c>.</summary>
     public string? Stage { get; init; }
+}
+
+/// <summary>Why a PR that needs a run waits: the fixed codes of a failed <see cref="IRepositoryCheck"/>.</summary>
+internal static class PrWaiting
+{
+    public const string Unreachable = "unreachable";
+
+    public const string Timeout = "timeout";
+
+    public static readonly string[] All = [Unreachable, Timeout];
 }
 
 /// <summary>A PR's latest review round: its number, the head it reviewed, whether that is the PR's head now,

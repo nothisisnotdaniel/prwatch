@@ -174,6 +174,12 @@ const Requests = {
 // Shown for a request the last run already used (requestUnused): only a new tap sends it again.
 const RequestUnused = "The last run did not use this request. Tap again to send it once more.";
 
+// Why a PR waits for its review (waiting): the check before the run failed.
+const Waitings = {
+  unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
+  timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
+};
+
 const Fallback = "unknown";
 
 const NumberFields = [
@@ -509,6 +515,9 @@ function prRow(pr) {
   const run = runText(pr.run);
   if (run) {
     row.append(element("p", "pr-run", run));
+  }
+  if (pr.waiting) {
+    row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
   }
   if (pr.request && pr.requestUnused === true) {
     row.append(element("p", "pr-request", RequestUnused));

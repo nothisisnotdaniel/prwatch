@@ -108,6 +108,7 @@ span.pr-link {
 .pr-meta,
 .pr-run,
 .pr-request,
+.pr-waiting,
 .pr-sent {
   color: var(--muted);
   font-size: 0.9rem;

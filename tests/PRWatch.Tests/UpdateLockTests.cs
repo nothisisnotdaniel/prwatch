@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace PRWatch.Tests;
 
@@ -161,10 +162,11 @@ public sealed class UpdateLockTests
             File.WriteAllBytes(updateLock.MarkerPath, marker);
             DateTime folderTime = Directory.GetLastWriteTimeUtc(updateLock.Path);
 
+            FakeRepositoryCheck check = UseCheck(factory);
             using HttpClient client = factory.CreateTokenClient();
             string polls = Path.Combine(folder, "poll-calls.jsonl");
-            await WaitForStatus(client, status => status["pick"] is not null, "the first pick");
-            await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(polls).Count >= 1), "the first poll");
+            await WaitForASecondPoll(factory, polls);
+            Assert.NotEmpty(check.Calls);
 
             JsonObject status = await Status(client);
             Assert.Equal(UpdateLock.Run, (string?)status["updateLock"]);
@@ -415,10 +417,11 @@ public sealed class UpdateLockTests
             UpdateLock updateLock = new(factory.DataFolder);
             Directory.CreateDirectory(updateLock.Path);
 
+            FakeRepositoryCheck check = UseCheck(factory);
             using HttpClient client = factory.CreateTokenClient();
             string polls = Path.Combine(folder, "poll-calls.jsonl");
-            await WaitForStatus(client, status => status["pick"] is not null, "the first pick");
-            await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(polls).Count >= 1), "the first poll");
+            await WaitForASecondPoll(factory, polls);
+            Assert.NotEmpty(check.Calls);
 
             JsonObject status = await Status(client);
             Assert.Equal(UpdateLock.Updater, (string?)status["updateLock"]);
@@ -481,6 +484,7 @@ public sealed class UpdateLockTests
         FakeJobPy.SetOutput(root, "{\"prs\":[" + WatcherRig.Pr("Alpha", 1).ToJsonString() + "],\"skipped\":[]}");
         string claude = FakeClaude.Write(Path.Combine(folder, "claude-bin"), Path.Combine(folder, "claude-calls.jsonl"));
         factory.FactoryRoot = root;
+        FakeGit.UseGh(factory, Path.Combine(folder, "gh-bin"));
         JsonObject settings = new()
         {
             ["enabled"] = true,
@@ -491,6 +495,30 @@ public sealed class UpdateLockTests
         string dataFolder = factory.CreateDataFolder();
         File.WriteAllText(Path.Combine(dataFolder, SettingsStore.FileName), settings.ToJsonString());
         return claude;
+    }
+
+    private static FakeRepositoryCheck UseCheck(PrWatchFactory factory)
+    {
+        FakeRepositoryCheck check = new();
+        Action<IServiceCollection>? others = factory.TestServices;
+        factory.TestServices = services =>
+        {
+            others?.Invoke(services);
+            services.AddSingleton<IRepositoryCheck>(check);
+        };
+        return check;
+    }
+
+    /// <summary>Waits until a second poll has started: the first one's start attempt is over by then.</summary>
+    private static Task WaitForASecondPoll(PrWatchFactory factory, string polls)
+    {
+        return WatcherRig.WaitFor(
+            () =>
+            {
+                factory.Clock.Advance(TimeSpan.FromMinutes(5));
+                return Task.FromResult(FakeJobPy.Calls(polls).Count >= 2);
+            },
+            "a second poll");
     }
 
     private static JsonObject? Run(JsonObject status)

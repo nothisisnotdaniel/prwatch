@@ -60,7 +60,7 @@ internal static class PrWatchApp
     /// folder, clock from the container),
     /// loads the settings at start, so an unreadable file shows in the status at once, removes an update lock that
     /// PRWatch left behind, and adds the watcher with
-    /// its poll runner and the review runner (<see cref="ClaudeReviewRunner"/> with the config value
+    /// its poll runner, the repository check and the review runner (<see cref="ClaudeReviewRunner"/> with the config value
     /// <c>RunTimeoutSeconds</c>, unless one is already registered), which is stopped with the app.</summary>
     public static void AddServices(RoomServices services)
     {
@@ -76,6 +76,8 @@ internal static class PrWatchApp
         services.Services.AddSingleton(provider => new UsageLedger(
             folder, provider.GetRequiredService<StatusStore>(), provider.GetRequiredService<TimeProvider>()));
         services.Services.AddSingleton(_ => PollRunner.FromConfiguration(services.Configuration));
+        services.Services.TryAddSingleton<IRepositoryCheck>(provider =>
+            new RepositoryCheck(provider.GetRequiredService<TimeProvider>()));
         services.Services.TryAddSingleton<IReviewRunner>(provider => new ClaudeReviewRunner(
             provider.GetRequiredService<SettingsStore>(),
             provider.GetRequiredService<StatusStore>(),
@@ -202,6 +204,7 @@ internal static class PrWatchApp
                 ["stage"] = pr.Stage,
                 ["request"] = pr.Request,
                 ["requestUnused"] = pr.RequestUnused,
+                ["waiting"] = pr.Waiting,
                 ["round"] = pr.Round is { } round
                     ? new JsonObject
                     {
