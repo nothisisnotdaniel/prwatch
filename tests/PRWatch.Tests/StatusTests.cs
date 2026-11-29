@@ -57,7 +57,8 @@ public sealed class StatusTests
         Assert.Equal(
             "{\"lastPoll\":\"2026-11-26T10:00:00.000Z\",\"runs\":{\"Alpha-12\":{\"headSha\":\"abc123\","
             + "\"startedAt\":\"2026-11-26T09:57:00.000Z\",\"request\":null,\"endedAt\":\"2026-11-26T10:00:00.000Z\",\"exitCode\":0,"
-            + "\"result\":\"clean\",\"costUsd\":null,\"isError\":null,\"modelUsage\":null}},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,\"brake\":{\"holding\":true,\"reason\":\"runs_per_hour\","
+            + "\"result\":\"clean\",\"costUsd\":null,\"isError\":null,\"modelUsage\":null,"
+            + "\"failed\":null,\"retried\":false,\"reason\":null}},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,\"brake\":{\"holding\":true,\"reason\":\"runs_per_hour\","
             + "\"until\":\"2026-11-26T11:00:00.000Z\"},\"login\":{\"state\":\"ok\","
             + "\"credentialExpiresAt\":\"2026-12-26T10:00:00.000Z\",\"expiresSoon\":false},\"planUsage\":null,"
             + "\"updateLock\":null,\"lastError\":null}",

@@ -62,7 +62,10 @@ internal sealed record RunStatus
 
     public const string Stopped = "stopped";
 
-    public static readonly string[] Results = [Ok, Error, Budget, Timeout, OutputTooLarge, Auth, Stopped];
+    /// <summary>A review run that ended well but left no finished round (set when a poll judges it).</summary>
+    public const string NoRound = "no_round";
+
+    public static readonly string[] Results = [Ok, Error, Budget, Timeout, OutputTooLarge, Auth, Stopped, NoRound];
 
     public string? HeadSha { get; init; }
 
@@ -82,6 +85,18 @@ internal sealed record RunStatus
     public bool? IsError { get; init; }
 
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>>? ModelUsage { get; init; }
+
+    /// <summary>Whether the review run failed, that is ended without a finished round (<see cref="RunJudge"/>);
+    /// <c>null</c> while it is not judged.</summary>
+    public bool? Failed { get; init; }
+
+    /// <summary>True when PRWatch has started this head once more on its own after a failed run; every later run of
+    /// the head keeps it.</summary>
+    public bool Retried { get; init; }
+
+    /// <summary>The text of the run's last <c>result</c> event after <see cref="RunReason.Sanitize"/>, or
+    /// <c>null</c>: untrusted text that is only shown.</summary>
+    public string? Reason { get; init; }
 }
 
 /// <summary>One tap of the user: the action (one of <see cref="PrRules.Requests"/>), the head it named and when
@@ -149,6 +164,10 @@ internal sealed record PrStatus
 
     public RoundStatus? Round { get; init; }
 
+    /// <summary>True when the polled base is not the branch <c>pr fetch</c> accepts (<see cref="PrRules.IsBase"/>):
+    /// only a <c>cancel</c> request starts a run. The base's name is never kept.</summary>
+    public bool BaseRefused { get; init; }
+
     /// <summary>The PR's stage from the poll: one of <see cref="PrRules.Stages"/>, else <c>null</c>.</summary>
     public string? Stage { get; init; }
 }
@@ -164,7 +183,7 @@ internal static class PrWaiting
 }
 
 /// <summary>A PR's latest review round: its number, the head it reviewed, whether that is the PR's head now,
-/// whether it came out clean, its tests verdict (one of <see cref="PrRules.TestResults"/> or <c>null</c>) and
+/// whether it came out clean and was commented (finished), its tests verdict (one of <see cref="PrRules.TestResults"/> or <c>null</c>) and
 /// whether GitHub can merge it (<c>null</c> when unknown).</summary>
 internal sealed record RoundStatus
 {
@@ -179,6 +198,10 @@ internal sealed record RoundStatus
     public string? Tests { get; init; }
 
     public bool? Mergeable { get; init; }
+
+    /// <summary>True when the round's review was posted; <c>pr fetch</c> makes a round before any review, so
+    /// <see cref="Current"/> alone says nothing about that.</summary>
+    public bool Commented { get; init; }
 }
 
 /// <summary>A project the last poll could not read or the watcher leaves alone, with a fixed reason code.</summary>
@@ -357,6 +380,13 @@ internal static partial class PrRules
     public static bool IsTests(string? tests)
     {
         return tests is null || TestResults.Contains(tests, StringComparer.Ordinal);
+    }
+
+    /// <summary>True for the only base <c>job.py pr fetch</c> takes: <c>main</c> for <c>factory</c>, <c>develop</c>
+    /// for any other project.</summary>
+    public static bool IsBase(string project, string? branch)
+    {
+        return branch == (project == "factory" ? "main" : "develop");
     }
 
     /// <summary>A project name that can be the first part of a <c>runs</c> key.</summary>

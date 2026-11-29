@@ -9,6 +9,10 @@ for the logged-in user) that the GitHub CLI's login works; until both pass, the 
 next poll tries again. The check and the review's git reach GitHub over HTTPS with the login of the GitHub CLI, not
 over SSH: `gh` must be installed and logged in (`gh auth status`).
 
+A review run that ends without a finished review shows as failed, with a short reason. For a trusted author PRWatch
+tries once more on its own; after that, Review again in the PR's row starts another run. PRWatch reviews only pull
+requests into `develop` (`main` for the factory); on any other the row says so and nothing is started.
+
 Measured on 2026-11-29 with the screen locked, from an interactive session's shell with the check's environment:
 `gh auth token` succeeded, and `git ls-remote` of a private repo succeeded with `gh` as git's credential helper and
 failed without it. Nothing is shown yet about a whole review while the screen is locked, or about a locked keychain.

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -114,7 +115,8 @@ internal static class PrWatchApp
     }
 
     /// <summary>Checks the body (<c>400 invalid_request</c>, also without a valid factory root), finds the PR in
-    /// the last poll (<c>404 unknown_pr</c>) with the head the user saw (<c>409 stale_request</c>), writes the
+    /// the last poll (<c>404 unknown_pr</c>) with the head the user saw (<c>409 stale_request</c>) and a base PRWatch reviews
+    /// (<c>409 base_refused</c>, a cancel needs none), writes the
     /// request file (<c>500 write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the
     /// clock's time) in the status and, while
     /// <c>enabled</c> is on, has the watcher poll at once. Only fixed texts go into the response.</summary>
@@ -144,6 +146,11 @@ internal static class PrWatchApp
         if (pr.HeadSha != request.HeadSha)
         {
             return RequestError(context, "stale_request", StatusCodes.Status409Conflict);
+        }
+
+        if (pr.BaseRefused && action != RequestWriter.Cancel)
+        {
+            return RequestError(context, "base_refused", StatusCodes.Status409Conflict);
         }
 
         if (!RequestWriter.Write(root, request))
@@ -179,7 +186,8 @@ internal static class PrWatchApp
     }
 
     /// <summary>The PR list as the web app shows it: <c>{"prs":[…]}</c> ordered by project then number, each PR
-    /// with its round, its last run (from <c>runs[&lt;project&gt;-&lt;n&gt;]</c>, only for a valid key) and the
+    /// with its round, its last run (whether it was for the PR's head, failed, was or will be retried, and its reason;
+    /// from <c>runs[&lt;project&gt;-&lt;n&gt;]</c>, only for a valid key) and the
     /// taps of <see cref="PrActions.For"/>. A run of no listed PR never appears.</summary>
     public static JsonObject PrsView(Status status, Settings settings)
     {
@@ -205,6 +213,7 @@ internal static class PrWatchApp
                 ["request"] = pr.Request,
                 ["requestUnused"] = pr.RequestUnused,
                 ["waiting"] = pr.Waiting,
+                ["baseRefused"] = pr.BaseRefused,
                 ["round"] = pr.Round is { } round
                     ? new JsonObject
                     {
@@ -223,8 +232,13 @@ internal static class PrWatchApp
                         ["endedAt"] = JsonSerializer.SerializeToNode(run.EndedAt, PrWatchJson.Options),
                         ["result"] = run.Result,
                         ["costUsd"] = run.CostUsd,
+                        ["current"] = run.HeadSha == pr.HeadSha,
+                        ["failed"] = RunJudge.IsFailed(pr, run),
+                        ["retried"] = run.Retried,
+                        ["willRetry"] = RunJudge.IsRetry(pr, run, settings),
+                        ["reason"] = RunJudge.IsFailed(pr, run) ? run.Reason : null,
                     },
-                ["actions"] = new JsonArray([.. PrActions.For(pr, settings)
+                ["actions"] = new JsonArray([.. PrActions.For(pr, settings, run)
                     .Select(action => (JsonNode?)JsonValue.Create(action))]),
             });
         }
@@ -333,7 +347,8 @@ internal static class PrWatchApp
         }
     }
 
-    /// <summary>At start, before the watcher, removes a <c>.update.lock</c> that holds PRWatch's marker when the
+    /// <summary>At start, before the watcher, ends the runs no instance is going to end (recorded as <c>stopped</c>,
+    /// unless a run of another instance holds the lock) after it removes a <c>.update.lock</c> that holds PRWatch's marker when the
     /// marker's owner is no longer running (a run that never reached its end; a second instance never removes a
     /// live run's lock) and writes the lock's holder to the status when it changed. Any other
     /// <c>.update.lock</c> is the updater's and stays.</summary>
@@ -343,8 +358,11 @@ internal static class PrWatchApp
 
         private readonly StatusStore status;
 
-        public UpdateLockCleaner(UpdateLock updateLock, StatusStore status)
+        private readonly TimeProvider time;
+
+        public UpdateLockCleaner(UpdateLock updateLock, StatusStore status, TimeProvider time)
         {
+            this.time = time;
             this.updateLock = updateLock;
             this.status = status;
         }
@@ -353,9 +371,23 @@ internal static class PrWatchApp
         {
             updateLock.ReleaseLeftBehind();
             string? holder = updateLock.Holder();
-            if (status.Current.UpdateLock != holder)
+            bool leftOver = holder != UpdateLock.Run
+                && status.Current.Runs.Values.Any(run => run.EndedAt is null);
+            if (status.Current.UpdateLock != holder || leftOver)
             {
-                status.Update(previous => previous with { UpdateLock = holder });
+                DateTimeOffset now = time.GetUtcNow();
+                status.Update(previous => previous with
+                {
+                    UpdateLock = holder,
+                    Runs = leftOver
+                        ? previous.Runs.ToImmutableSortedDictionary(
+                            run => run.Key,
+                            run => run.Value.EndedAt is null
+                                ? run.Value with { EndedAt = now, Result = RunStatus.Stopped }
+                                : run.Value,
+                            StringComparer.Ordinal)
+                        : previous.Runs,
+                });
             }
 
             return Task.CompletedTask;

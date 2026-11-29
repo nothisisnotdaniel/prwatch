@@ -92,6 +92,15 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     is a setting, off by default.
   - **Untrusted text:** PR titles, authors, bodies and `claude` output are shown as text only (`textContent`,
     never `innerHTML`), capped in length, and never put in a URL, a log line, a file name or a command.
+    The only run text stored is a review run's `reason`: the last `result` event's text after `RunReason.Sanitize`
+    (secrets that invisible or non-ASCII characters split are redacted first, then everything but printable ASCII
+    becomes a space, then secrets are redacted (after an `authorization` key, the whole rest of the text), all before
+    the cap of 300 characters; sanitized again on load, the 20 newest,
+    dropped once the run is judged not failed). It is shown with `textContent` and read for no decision; stderr and
+    the text of an `auth` run are never stored, and no reason is logged.
+  - **Reading `factory/prs/<repo>-<n>/state.json`:** read-only, at most 1 MiB, every path component below the root
+    opened no-follow (`FolderHandleWriter.ReadNoFollow`), only to see whether a run stopped on purpose. A missing,
+    linked or invalid file is no evidence; its text is never shown, stored or logged.
   - **Secrets:** the token, the Claude login and any `CLAUDE_CODE_OAUTH_TOKEN` are never logged, shown or cached
     by the service worker. PRWatch does not store a Claude credential; it uses the keychain login.
 - **Watcher rules:** poll every 5 min (setting); start a review only for a PR whose `headSha` has had no new push
@@ -100,6 +109,19 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   factory job of that project is in `spec`, `build`, `review` or `approve` (read-only check of
   `factory/jobs/*/state.json`), and never while the off switch is set or the token brake holds. A run's exit and
   its stream-json `result` events are recorded in the status file.
+- **Failed runs (`RunJudge`):** a round is finished for a head when it is the head's and the poll says `commented`
+  (`current` is not enough). A successful poll judges each review run (request none or `review`; never `merge` or
+  `cancel`) that had ended before it started, while the PR is listed with the run's head: no finished round means
+  `failed: true` (`ok` becomes `no_round`), else `failed: false`. Stops on purpose are `failed: false`, from
+  `state.json` only: a `stale` or `invalid` request recorded during the run, or a round that waits for consent.
+  A failed run of a trusted PR starts once more on its own, under every rule above except the same-head and round
+  rules, with the failed run's `request` (so a leftover request stays used) and `retried: true`, which every later
+  run of that head keeps: never a second time. After that the Review tap (`consent: false`) is the way on. A current
+  unfinished round without a run of its head starts nothing. At start, a run without `endedAt` becomes `stopped`
+  unless a live instance's run holds the update lock.
+- **Refused bases:** a PR whose polled `base` is not exactly `main` (`factory`) or `develop` (any other), as `pr
+  fetch` demands, is `baseRefused`: no check, run or retry (a `cancel` request still runs), only Cancel is offered,
+  and `POST` review or merge answers `409 base_refused`. The base's name is never kept.
 - **Check before a start:** runs outside the status lock and only for the PR that would start next. A failed check
   (`waiting`: `unreachable` or `timeout`) starts nothing and uses neither the ledger, a run entry nor the request;
   the project is not checked again in that poll, the next project's PR is. After a passed check the settings, jobs
@@ -118,7 +140,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   - `src/PRWatch/`: `Program.cs`, `PrWatchApp` (options and routes), the watcher, the `claude` runner, the check
     before a start (`RepositoryCheck`) and the git variables (`GitAccess`), the brake
     (`TokenBrake`, `UsageLedger`), the request writer, the taps of a PR (`PrActions`, served by `GET /api/prs`),
-    settings and status, the update lock (`UpdateLock`, shown as `updateLock` in `/api/status`); `wwwroot/`
+    settings and status, the verdict on a run (`RunJudge`) and its reason (`RunReason`), the update lock (`UpdateLock`, shown as `updateLock` in `/api/status`); `wwwroot/`
     (`index.html`, `room.js`, `app.js`, `prwatch.css`, icons, manifest).
   - `tests/PRWatch.Tests/`: xUnit tests with a temporary factory root and fake `job.py` / `claude` scripts.
     `FakeJobPy` writes a `job.py` that prints `poll-output.json` (exit `poll-exit`, pause `poll-sleep`; while `poll-wait` exists it writes

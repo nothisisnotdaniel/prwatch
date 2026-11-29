@@ -2,7 +2,7 @@ namespace PRWatch.Tests;
 
 /// <summary>A review runner for tests: <see cref="IsBusy"/> and the <see cref="TryStart"/> result are set by the
 /// test, and every call is recorded. Like the real runner, a true result writes the run's <c>headSha</c> and
-/// <c>startedAt</c> and <c>request</c> to <see cref="Status"/> (when set) at <see cref="Clock"/>'s time. It never starts a
+/// <c>startedAt</c>, <c>request</c> and <c>retried</c> to <see cref="Status"/> (when set) at <see cref="Clock"/>'s time. It never starts a
 /// process.</summary>
 internal sealed class FakeReviewRunner : IReviewRunner
 {
@@ -47,6 +47,9 @@ internal sealed class FakeReviewRunner : IReviewRunner
                         HeadSha = pick.HeadSha,
                         StartedAt = now,
                         Request = pick.Request,
+                        Retried = pick.Retry || (previous.Runs.TryGetValue(
+                            PrRules.RunKey(pick.Project, pick.Number), out RunStatus? last)
+                            && last.HeadSha == pick.HeadSha && last.Retried),
                     }),
             });
         }

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -1279,6 +1280,96 @@ public sealed class RunnerTests
     }
 
     /// <summary>Waits until the grandchild of <c>#orphan</c> has written its pid and returns it.</summary>
+    // --- job 504: the reason ------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(null, false, true)]
+    [InlineData("review", false, true)]
+    [InlineData("merge", false, false)]
+    [InlineData("cancel", false, false)]
+    [InlineData(null, true, false)]
+    public async Task Reason_IsTheSanitizedTextOfTheLastResult_OfAReviewRunOnly(string? request, bool auth, bool kept)
+    {
+        const string Planted = "ghp_PLANTEDsecret0123456789abcdefghijkl";
+        const string Stderr = "STDERR-PLANTED";
+        using Rig rig = new();
+        FakeClaude.SetStderr(rig.Claude, Stderr);
+        FakeClaude.SetStream(rig.Claude, Result(text: "first"),
+            Result(text: auth ? "Please run /login " + Planted : "fetch failed\n" + Planted, isError: true));
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Request = request }));
+
+        await rig.WaitForEnd("Alpha-1");
+        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        Assert.Equal(kept ? "fetch failed [redacted]" : null, run.Reason);
+        Assert.Equal(auth ? RunStatus.Auth : RunStatus.Error, run.Result);
+        foreach (string file in Directory.EnumerateFiles(rig.Watch.DataFolder))
+        {
+            string text = File.ReadAllText(file);
+            Assert.DoesNotContain("PLANTED", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Reason_OfAResultThatIsNoValidText_IsNull_AndTheRunEndsAsUsual()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result(text: "first"),
+            Result(text: "PLACEHOLDER").Replace("PLACEHOLDER", "\\ud800", StringComparison.Ordinal));
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        Assert.Null(run.Reason);
+        Assert.Equal(RunStatus.Ok, run.Result);
+    }
+
+    [Fact]
+    public async Task Reason_IsKeptForThe20NewestRunsOnly()
+    {
+        using Rig rig = new();
+        rig.Watch.Status.Update(status => status with
+        {
+            Runs = status.Runs.AddRange(Enumerable.Range(1, 20).Select(number => KeyValuePair.Create(
+                "Alpha-" + (100 + number),
+                new RunStatus { EndedAt = rig.Watch.Clock.GetUtcNow().AddHours(-number), Reason = "r" + number }))),
+        });
+        FakeClaude.SetStream(rig.Claude, Result(text: "newest"));
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        ImmutableSortedDictionary<string, RunStatus> runs = rig.Watch.Status.Current.Runs;
+        Assert.Equal(21, runs.Count);
+        Assert.Equal("newest", runs["Alpha-1"].Reason);
+        Assert.Equal("r19", runs["Alpha-119"].Reason);
+        Assert.Null(runs["Alpha-120"].Reason);
+    }
+
+    [Fact]
+    public async Task Retried_IsSetByARetry_KeptForTheHead_AndGoneForANewHead()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+        List<bool> retried = [];
+
+        foreach (ReviewPick pick in new[]
+        {
+            Alpha1, Alpha1 with { Retry = true, Request = "review" }, Alpha1 with { Request = "review" },
+            Alpha1 with { HeadSha = WatcherRig.ShaB },
+        })
+        {
+            Assert.True(rig.Runner.TryStart(pick));
+            await rig.WaitForEnd("Alpha-1");
+            rig.Watch.Clock.Advance(TimeSpan.FromHours(1));
+            retried.Add(rig.Watch.Status.Current.Runs["Alpha-1"].Retried);
+        }
+
+        Assert.Equal([false, true, true, false], retried);
+        Assert.Null(rig.Watch.Status.Current.Runs["Alpha-1"].Failed);
+    }
+
     private static async Task<int> WaitForTheOrphan(Rig rig)
     {
         await WatcherRig.WaitFor(() => Task.FromResult(FakeClaude.OrphanPid(rig.Claude) is not null),
