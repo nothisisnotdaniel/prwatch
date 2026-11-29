@@ -59,3 +59,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [h] [#56](backlog/056-check-that-a-pr-is-reviewed.md) Check that a PR is reviewed while the Mac is locked
 - [?] [#57](backlog/057-check-the-opened-file-descriptor-when.md) Check the opened file descriptor when reading files without following links
 - [?] [#58](backlog/058-merge-a-release-pull-request-only.md) Merge a release pull request only on a tap (after: factory#112; #49; #54)
+- [?] [#59](backlog/059-prereleases-on-every-develop-commit.md) Prereleases on every develop commit
