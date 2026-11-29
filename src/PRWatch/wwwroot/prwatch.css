@@ -109,6 +109,8 @@ span.pr-link {
 .pr-run,
 .pr-request,
 .pr-waiting,
+.pr-reason,
+.pr-base,
 .pr-sent {
   color: var(--muted);
   font-size: 0.9rem;
@@ -145,6 +147,15 @@ span.pr-link {
 
 .pr-round.good {
   color: var(--pass-fg);
+}
+
+.pr-failed {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--pr-warn-bg);
+  color: var(--pr-warn-fg);
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 
 .pr-actions {

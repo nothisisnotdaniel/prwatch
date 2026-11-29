@@ -637,6 +637,33 @@ public sealed class RequestTests
 
     // --- helpers ---------------------------------------------------------------------------------
 
+    // --- job 504: a refused base -------------------------------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Actions))]
+    public async Task RefusedBase_Is409ForReviewAndMerge_WithNothingWritten_ButNotForCancel(string action)
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 7, Sha);
+        rig.Status.Update(status => status with
+        {
+            Prs = [.. status.Prs.Select(pr => pr with { BaseRefused = true })],
+        });
+
+        using HttpResponseMessage response = await rig.Post(action, Body(action, "Alpha", 7, Sha, consent: false));
+
+        if (action == "cancel")
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        else
+        {
+            await AssertError(response, HttpStatusCode.Conflict, "base_refused");
+            Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs")));
+            Assert.Empty(rig.Status.Current.Taps);
+        }
+    }
+
     private static string Body(string action, string project, int number, string head, bool consent)
     {
         JsonObject body = new() { ["project"] = project, ["number"] = number, ["headSha"] = head };

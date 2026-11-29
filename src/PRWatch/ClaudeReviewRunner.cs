@@ -14,7 +14,9 @@ namespace PRWatch;
 /// <see cref="GitAccess.Variables"/> in its environment; without an executable <c>gh</c> nothing starts. The
 /// <c>claudePath</c> setting is resolved to its final target right before each start and only that target runs.
 /// The stream-json output is read line by line and only figures are kept (cost, token counts, plan usage, the
-/// credential's expiry and fixed codes); no text of the output, stderr or the prompt is stored or logged. A run
+/// credential's expiry and fixed codes), and of a review run the text of the last <c>result</c> event after
+/// <see cref="RunReason.Sanitize"/> (<c>reason</c>, never of an <c>auth</c> run); no other text of the output, stderr
+/// or the prompt is stored, and none is logged. A run
 /// past the timeout (on the <see cref="TimeProvider"/>), with too much output or still going when the app stops
 /// is killed with its process tree. Every run holds the update lock (<see cref="UpdateLock"/>) from before its
 /// process starts to the end of its <c>finally</c>, touched every <see cref="LockTouchInterval"/> on the
@@ -230,6 +232,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                         HeadSha = pick.HeadSha,
                         StartedAt = startedAt,
                         Request = pick.Request,
+                        Retried = pick.Retry || (previous.Runs.TryGetValue(key, out RunStatus? last)
+                            && last.HeadSha == pick.HeadSha && last.Retried),
                     }),
                     LastError = previous.LastError is { } error
                         && StatusError.RunCodes.Contains(error.Code, StringComparer.Ordinal)
@@ -467,6 +471,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 result = RunStatus.Error;
             }
 
+            string? shortReason = result == RunStatus.Auth || figures.AuthInResult
+                ? null
+                : RunReason.Sanitize(figures.ResultText);
             bool? isError = figures.AnyError ? true : figures.Results > 0 ? false : null;
             ledger.End(run.Entry, now, figures.CostUsd);
             IReadOnlyList<LedgerEntry> entries = ledger.Entries;
@@ -494,7 +501,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 login = login with { ExpiresSoon = LoginStatus.IsExpiringSoon(login.CredentialExpiresAt, now) };
                 return previous with
                 {
-                    Runs = previous.Runs.SetItem(run.Key, started with
+                    Runs = RunReason.Trim(previous.Runs.SetItem(run.Key, started with
                     {
                         EndedAt = now,
                         ExitCode = exitCode,
@@ -502,7 +509,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                         CostUsd = figures.CostUsd,
                         IsError = isError,
                         ModelUsage = figures.ModelUsage,
-                    }),
+                        Reason = RunJudge.IsReview(started) ? shortReason : null,
+                    })),
                     Login = login,
                     Brake = TokenBrake.Evaluate(previous.PlanUsage, entries, brakeSettings, now),
                     UpdateLock = updateLock.Holder(),
@@ -625,7 +633,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         figures.Results++;
         bool isError = item.TryGetProperty("is_error", out JsonElement error) && error.ValueKind == JsonValueKind.True;
         figures.AnyError |= isError;
-        if (isError && ReadString(item, "result") is { } text && AuthPattern().IsMatch(text))
+        string? text = ReadText(item, "result");
+        figures.ResultText = text;
+        if (isError && text is not null && AuthPattern().IsMatch(text))
         {
             figures.AuthInResult = true;
         }
@@ -763,6 +773,20 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             : null;
     }
 
+    /// <summary><see cref="ReadString"/>, and <c>null</c> for a string that is no valid text (a lone surrogate), so
+    /// untrusted text never ends a run.</summary>
+    private static string? ReadText(JsonElement item, string name)
+    {
+        try
+        {
+            return ReadString(item, name);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Reads stderr to its end so the child never blocks on a full pipe, keeps at most
     /// <see cref="MaxErrorBytes"/>, and only matches them against the auth pattern; the text is then thrown
     /// away. Once <paramref name="reads"/> is cancelled (the run was ended) it stops and returns <c>false</c>.</summary>
@@ -881,6 +905,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         public bool AuthInResult { get; set; }
 
         public double? CostUsd { get; set; }
+
+        /// <summary>The raw text of the last <c>result</c> event, kept in memory until the run's end.</summary>
+        public string? ResultText { get; set; }
 
         public string? LastSubtype { get; set; }
 

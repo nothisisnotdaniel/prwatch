@@ -87,7 +87,9 @@ internal sealed class StatusStore
     /// <c>prs</c>, <c>skipped</c>, <c>pick</c> or <c>taps</c> content loads as the empty value and the rest still loads, a brake
     /// without a reason from <see cref="TokenBrake.Reasons"/> loads as not holding;
     /// a <c>runs</c> key that is not <c>&lt;repo&gt;-&lt;n&gt;</c> (<see cref="PrRules.IsRunKey"/>) is
-    /// dropped, and so is a run whose <c>request</c> is not one of <see cref="PrRules.Requests"/>.</summary>
+    /// dropped, and so is a run whose <c>request</c> is not one of <see cref="PrRules.Requests"/>; a run's
+    /// <c>reason</c> goes through <see cref="RunReason.Sanitize"/> again, and an unusable one loads as
+    /// <c>null</c>.</summary>
     private static Status Load(string path)
     {
         byte[]? bytes = SafeFileReader.ReadBytes(path, MaxFileBytes);
@@ -107,6 +109,7 @@ internal sealed class StatusStore
             JsonNode? skipped = Detach(top, "skipped");
             JsonNode? pick = Detach(top, "pick");
             JsonNode? taps = Detach(top, "taps");
+            Dictionary<string, string> reasons = DetachReasons(top);
             Status? loaded = top.Deserialize<Status>(PrWatchJson.FileOptions);
             if (loaded is null || !IsValid(loaded))
             {
@@ -118,7 +121,10 @@ internal sealed class StatusStore
                 .ToImmutableSortedDictionary(run => run.Key, run => run.Value, StringComparer.Ordinal);
             return loaded with
             {
-                Runs = runs,
+                Runs = RunReason.Trim(runs.ToImmutableSortedDictionary(
+                    run => run.Key,
+                    run => reasons.TryGetValue(run.Key, out string? reason) ? run.Value with { Reason = reason } : run.Value,
+                    StringComparer.Ordinal)),
                 Brake = loaded.Brake.Reason is { } reason && TokenBrake.Reasons.Contains(reason, StringComparer.Ordinal)
                     ? loaded.Brake
                     : new BrakeStatus(),
@@ -133,8 +139,9 @@ internal sealed class StatusStore
                 Taps = LoadTaps(taps),
             };
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
+            // ArgumentException: a JSON object with a key twice.
             return Status.Initial;
         }
     }
@@ -152,6 +159,42 @@ internal sealed class StatusStore
                 && PrRules.Requests.Contains(tap.Value.Action, StringComparer.Ordinal)
                 && PrRules.IsSha(tap.Value.HeadSha)));
         return (taps ?? []).ToImmutableSortedDictionary(tap => tap.Key, tap => tap.Value, StringComparer.Ordinal);
+    }
+
+    /// <summary>Takes every run's <c>reason</c> out of <paramref name="top"/> and returns the usable ones, sanitized,
+    /// by run key.</summary>
+    private static Dictionary<string, string> DetachReasons(JsonObject top)
+    {
+        Dictionary<string, string> reasons = new(StringComparer.Ordinal);
+        if (top["runs"] is not JsonObject runs)
+        {
+            return reasons;
+        }
+
+        foreach ((string key, JsonNode? node) in runs)
+        {
+            if (node is not JsonObject run || !run.TryGetPropertyValue("reason", out JsonNode? value))
+            {
+                continue;
+            }
+
+            run.Remove("reason");
+            try
+            {
+                if (value is JsonValue text
+                    && text.TryGetValue(out string? raw)
+                    && RunReason.Sanitize(raw) is { } reason)
+                {
+                    reasons[key] = reason;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // A string that is no valid text.
+            }
+        }
+
+        return reasons;
     }
 
     private static JsonNode? Detach(JsonObject top, string name)

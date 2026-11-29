@@ -21,6 +21,7 @@ const PullUrl = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[0-9]+$/;
 const Sha = /^[0-9a-f]{40}$/;
 const MaxTitle = 200;
 const MaxAuthor = 100;
+const MaxReason = 300;
 const ShortSha = 7;
 
 const Texts = {
@@ -56,6 +57,12 @@ const Texts = {
   consent: "Consent",
   merge: "Merge",
   cancel: "Cancel",
+  reviewAgain: "Review again",
+  reviewNow: "Review now",
+  reviewFailed: "Review failed.",
+  retries: " PRWatch tries once more on its own.",
+  waitsForTap: " PRWatch waits for your tap.",
+  reason: "Reason: ",
   confirmConsent: "Tap again to consent to ",
   confirmMerge: "Tap again to merge ",
   by: "by ",
@@ -70,6 +77,7 @@ const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory root in the settings.",
   unknown_pr: "This pull request is no longer open. The list has been reloaded.",
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
+  base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
   write_failed: "PRWatch could not save the request. Try again.",
 };
 
@@ -151,6 +159,7 @@ const RunResults = {
   output_too_large: "printed too much and was stopped",
   auth: "needs a Claude login",
   stopped: "stopped when PRWatch stopped",
+  no_round: "ended without a finished review",
 };
 
 const Stages = {
@@ -179,6 +188,10 @@ const Waitings = {
   unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
   timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
 };
+
+// Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.
+const BaseRefusedFactory = "PRWatch reviews only pull requests into main here. Change the base branch on GitHub.";
+const BaseRefusedProject = "PRWatch reviews only pull requests into develop here. Change the base branch on GitHub.";
 
 const Fallback = "unknown";
 
@@ -347,7 +360,8 @@ function runText(run) {
   return parts.join(" · ");
 }
 
-// Posts a tap to its route: only the rendered row's project, number and head (Consent adds consent: true).
+// Posts a tap to its route: only the rendered row's project, number and head (Consent adds consent: true, Review
+// consent: false).
 function sendRequest(action, body) {
   const options = {
     method: "POST",
@@ -386,6 +400,8 @@ async function tap(action, pr) {
   const body = { project: pr.project, number: pr.number, headSha: pr.headSha };
   if (action === "consent") {
     body.consent = true;
+  } else if (action === "review") {
+    body.consent = false;
   }
   let response;
   try {
@@ -403,6 +419,12 @@ async function tap(action, pr) {
     sent = { project: pr.project, number: pr.number, headSha: pr.headSha };
   }
   await refresh();
+}
+
+// A Review button starts over once this head has a run or a round.
+function reviewLabel(pr) {
+  const again = (pr.run && pr.run.current === true) || (pr.round && pr.round.current === true);
+  return again ? Texts.reviewAgain : Texts.reviewNow;
 }
 
 function actionLabel(action) {
@@ -436,7 +458,7 @@ function disarm() {
 
 function actionButton(action, pr) {
   const head = shortSha(pr.headSha);
-  const label = actionLabel(action);
+  const label = action === "review" ? reviewLabel(pr) : actionLabel(action);
   const button = element("button", "action action-" + action, label + " · " + head);
   button.type = "button";
   const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? Texts.confirmMerge : "";
@@ -451,7 +473,7 @@ function actionButton(action, pr) {
     disarm();
   }
   button.addEventListener("click", () => {
-    // Cancel sends on one tap.
+    // Review and Cancel send on one tap.
     if (confirm === "") {
       button.disabled = true;
       tap(action, pr);
@@ -479,6 +501,14 @@ function actionButton(action, pr) {
     tap(action, pr);
   });
   return button;
+}
+
+// What happens after a failed review: nothing to say while a request waits or the base is refused.
+function failedNext(pr) {
+  if (pr.baseRefused === true || (pr.request && pr.requestUnused !== true)) {
+    return "";
+  }
+  return pr.run.willRetry === true ? Texts.retries : Texts.waitsForTap;
 }
 
 function prRow(pr) {
@@ -516,10 +546,21 @@ function prRow(pr) {
   if (run) {
     row.append(element("p", "pr-run", run));
   }
+  if (pr.run && pr.run.failed === true) {
+    row.append(element("p", "pr-failed", Texts.reviewFailed + failedNext(pr)));
+    if (typeof pr.run.reason === "string") {
+      row.append(element("p", "pr-reason", Texts.reason + capped(pr.run.reason, MaxReason)));
+    }
+  }
+  if (pr.baseRefused === true) {
+    row.append(element("p", "pr-base", pr.project === "factory" ? BaseRefusedFactory : BaseRefusedProject));
+  }
   if (pr.waiting) {
     row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
   }
-  if (pr.request && pr.requestUnused === true) {
+  if (pr.request && pr.baseRefused === true && pr.request !== "cancel") {
+    // The base line says why this request starts nothing.
+  } else if (pr.request && pr.requestUnused === true) {
     row.append(element("p", "pr-request", RequestUnused));
   } else if (pr.request) {
     row.append(element("p", "pr-request", textFor(Requests, pr.request, Fallback)));
@@ -530,7 +571,7 @@ function prRow(pr) {
   const actions = Array.isArray(pr.actions) ? pr.actions : [];
   if (actions.length > 0) {
     const bar = element("div", "pr-actions");
-    for (const action of ["consent", "merge", "cancel"]) {
+    for (const action of ["consent", "review", "merge", "cancel"]) {
       if (actions.includes(action)) {
         bar.append(actionButton(action, pr));
       }

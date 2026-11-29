@@ -170,11 +170,40 @@ internal static class FolderHandleWriter
         }
 
         int folder = Open(folderPath, Flags.ReadOnly | Flags.Directory | Flags.NoFollow | Flags.CloseOnExec, 0);
-        if (folder < 0)
+        return folder < 0 ? null : ReadAndClose(folder, fileName, max);
+    }
+
+    /// <summary>As <see cref="ReadNoFollow(string, string, int)"/> for
+    /// <c>&lt;root&gt;/&lt;folders…&gt;/&lt;fileName&gt;</c>: every folder below the root is opened no-follow relative
+    /// to its parent's descriptor, the root as it is.</summary>
+    public static byte[]? ReadNoFollow(string root, string[] folders, string fileName, int max)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(folders);
+        ArgumentNullException.ThrowIfNull(fileName);
+        if (!Flags.Supported || max < 0)
         {
             return null;
         }
 
+        int folder = Open(root, Flags.ReadOnly | Flags.Directory | Flags.CloseOnExec, 0);
+        foreach (string name in folders)
+        {
+            if (folder < 0)
+            {
+                return null;
+            }
+
+            int next = OpenFolder(folder, name);
+            _ = Close(folder);
+            folder = next;
+        }
+
+        return folder < 0 ? null : ReadAndClose(folder, fileName, max);
+    }
+
+    private static byte[]? ReadAndClose(int folder, string fileName, int max)
+    {
         try
         {
             if (!IsRegular(folder, fileName))

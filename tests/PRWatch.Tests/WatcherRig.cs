@@ -159,7 +159,7 @@ internal sealed class WatcherRig : IDisposable
             ["title"] = "PR " + number,
             ["author"] = "someone",
             ["url"] = "https://github.com/owner/repo/pull/" + number,
-            ["base"] = "develop",
+            ["base"] = project == "factory" ? "main" : "develop",
             ["headSha"] = head,
             ["trusted"] = trusted,
             ["stage"] = null,
@@ -168,7 +168,7 @@ internal sealed class WatcherRig : IDisposable
         };
     }
 
-    public static JsonObject Round(int k, string head, bool current, bool clean = false)
+    public static JsonObject Round(int k, string head, bool current, bool clean = false, bool commented = false)
     {
         return new JsonObject
         {
@@ -177,7 +177,7 @@ internal sealed class WatcherRig : IDisposable
             ["current"] = current,
             ["tests"] = "pass",
             ["mergeable"] = true,
-            ["commented"] = false,
+            ["commented"] = commented,
             ["clean"] = clean,
             ["problems"] = new JsonArray(),
         };
