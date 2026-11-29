@@ -4,10 +4,14 @@ A small app on the Mac that watches the open pull requests of the factory and it
 the factory (`/factory pr --headless`) and shows them in a web app on the Mac and the iPhone. The conventions and
 safety rules are in `CLAUDE.md`.
 
-Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched; until it can, the PR's row
-shows why it waits, and the next poll tries again. Both the check and the review reach GitHub over HTTPS with the
-login of the GitHub CLI, never over SSH, so a locked Mac or a locked 1Password does not stop them: `gh` must be
-installed and logged in (`gh auth status`).
+Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
+for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the
+next poll tries again. The check and the review's git reach GitHub over HTTPS with the login of the GitHub CLI, not
+over SSH: `gh` must be installed and logged in (`gh auth status`).
+
+Measured on 2026-11-29 with the screen locked, from an interactive session's shell with the check's environment:
+`gh auth token` succeeded, and `git ls-remote` of a private repo succeeded with `gh` as git's credential helper and
+failed without it. Nothing is shown yet about a whole review while the screen is locked, or about a locked keychain.
 
 Build and test from this folder with `dotnet test` (after the RoomKit setup below).
 

@@ -1,27 +1,33 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 
 namespace PRWatch;
 
-/// <summary>Checks, before a <c>claude</c> start, that the PR can be fetched (<see cref="RepositoryCheck"/> in
-/// production).</summary>
+/// <summary>Checks, before a <c>claude</c> start, that the PR can be fetched and <c>gh</c>'s login works
+/// (<see cref="RepositoryCheck"/> in production).</summary>
 internal interface IRepositoryCheck
 {
-    /// <summary><c>null</c> when the PR's head can be reached, else one of <see cref="PrWaiting.All"/>. Cancelling
+    /// <summary><c>null</c> when the PR's head can be reached and the login works, else one of <see cref="PrWaiting.All"/>. Cancelling
     /// ends the check and throws <see cref="OperationCanceledException"/>.</summary>
     public Task<string?> CheckAsync(string root, string project, int number, CancellationToken cancellationToken);
 }
 
-/// <summary>Runs <c>git ls-remote --exit-code origin refs/pull/&lt;n&gt;/head</c>: the first <c>git</c> on
-/// <see cref="PollRunner.FixedPath"/>, a fixed <see cref="ProcessStartInfo.ArgumentList"/>, no shell, cwd the
-/// project's repo (the root for <c>factory</c>), stdin closed and only the environment of
-/// <see cref="GitAccess.SetEnvironment"/>. A check over <see cref="Timeout"/> is killed with its process tree. Its
-/// output is read up to <see cref="MaxOutputBytes"/> per stream (more kills it) and thrown away, never stored, shown
-/// or logged.</summary>
+/// <summary>Runs, one after the other and within one <see cref="Timeout"/>:
+/// <c>git ls-remote --exit-code origin refs/pull/&lt;n&gt;/head</c> in the project's repo (the root for
+/// <c>factory</c>), then <c>gh api --hostname github.com --method GET --silent user</c> in the root: an authenticated
+/// request with the credential <c>gh</c> reads from where it keeps it, because <c>ls-remote</c> passes without a login
+/// for a public repo. PRWatch never sees the token: it is in no argument, and <c>--silent</c> prints no body.
+/// Both are the first on <see cref="PollRunner.FixedPath"/>, with a fixed <see cref="ProcessStartInfo.ArgumentList"/>,
+/// no shell, stdin closed and only the environment of <see cref="GitAccess.SetEnvironment"/>. At the timeout the
+/// running one is killed with its process tree. The output is read up to <see cref="MaxOutputBytes"/> per stream (more
+/// kills it) and thrown away, never stored, shown or logged.</summary>
 internal sealed class RepositoryCheck : IRepositoryCheck
 {
     public const int MaxOutputBytes = 64 * 1024;
+
+    private const int MaxHeadBytes = 4096;
 
     public const string FactoryProject = "factory";
 
@@ -50,8 +56,10 @@ internal sealed class RepositoryCheck : IRepositoryCheck
         ArgumentNullException.ThrowIfNull(project);
         cancellationToken.ThrowIfCancellationRequested();
         string? git = ProgramPath.Find("git", searchPath);
+        string? gh = ProgramPath.Find("gh", searchPath);
         IReadOnlyDictionary<string, string>? variables = GitAccess.Variables(searchPath);
         if (git is null
+            || gh is null
             || variables is null
             || !PrRules.IsNumber(number)
             || !PrRules.IsProjectName(project)
@@ -60,24 +68,79 @@ internal sealed class RepositoryCheck : IRepositoryCheck
             return PrWaiting.Unreachable;
         }
 
-        ProcessStartInfo start = new(git)
+        string repository = project == FactoryProject ? root : Path.Combine(root, project);
+        if (project != FactoryProject && !IsRepository(repository))
         {
-            WorkingDirectory = project == FactoryProject ? root : Path.Combine(root, project),
+            return PrWaiting.Unreachable;
+        }
+
+        // The timeout is armed before the start, so it is running by the time the check can do anything.
+        using CancellationTokenSource timeout = new(Timeout, time);
+        string? waiting = await RunAsync(
+            git,
+            ["ls-remote", "--exit-code", "origin", "refs/pull/" + number.ToString(CultureInfo.InvariantCulture) + "/head"],
+            repository, variables, timeout.Token, cancellationToken);
+        return waiting ?? await RunAsync(
+            gh,
+            ["api", "--hostname", "github.com", "--method", "GET", "--silent", "user"],
+            root, variables, timeout.Token, cancellationToken);
+    }
+
+    /// <summary>True when git would take <paramref name="folder"/> itself as the repo: a <c>.git</c> file (git stops
+    /// there, valid or not), or a <c>.git</c> folder that passes git's own test. Otherwise git would search on upwards
+    /// and ask the factory root's <c>origin</c>.</summary>
+    private static bool IsRepository(string folder)
+    {
+        string git = Path.Combine(folder, ".git");
+        if (File.Exists(git))
+        {
+            return true;
+        }
+
+        if (!Directory.Exists(Path.Combine(git, "objects"))
+            || !Directory.Exists(Path.Combine(git, "refs"))
+            || Path.Exists(Path.Combine(git, "commondir")))
+        {
+            return false;
+        }
+
+        byte[]? head = SafeFileReader.ReadBytesAt(git, "HEAD", MaxHeadBytes);
+        if (head is null)
+        {
+            return false;
+        }
+
+        string text = Encoding.UTF8.GetString(head).TrimEnd();
+        return text.StartsWith("ref: refs/", StringComparison.Ordinal)
+            || (text.Length is 40 or 64 && text.All(char.IsAsciiHexDigit));
+    }
+
+    /// <summary>Runs one program; <c>null</c> when it exits 0, else one of <see cref="PrWaiting.All"/>.</summary>
+    private async Task<string?> RunAsync(string program, string[] arguments, string folder,
+        IReadOnlyDictionary<string, string> variables, CancellationToken timeout, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (timeout.IsCancellationRequested)
+        {
+            return PrWaiting.Timeout;
+        }
+
+        ProcessStartInfo start = new(program)
+        {
+            WorkingDirectory = folder,
             UseShellExecute = false,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
-        start.ArgumentList.Add("ls-remote");
-        start.ArgumentList.Add("--exit-code");
-        start.ArgumentList.Add("origin");
-        start.ArgumentList.Add("refs/pull/" + number.ToString(CultureInfo.InvariantCulture) + "/head");
-        GitAccess.SetEnvironment(start, ReadVariable, variables);
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
 
-        // The timeout is armed before the start, so it is running by the time the check can do anything.
-        using CancellationTokenSource timeout = new(Timeout, time);
-        using CancellationTokenSource reads = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        GitAccess.SetEnvironment(start, ReadVariable, variables);
+        using CancellationTokenSource reads = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout);
         using Process process = new() { StartInfo = start };
         try
         {
@@ -92,7 +155,7 @@ internal sealed class RepositoryCheck : IRepositoryCheck
         }
 
         int killedByTimeout = 0;
-        using CancellationTokenRegistration timeoutKiller = timeout.Token.Register(() =>
+        using CancellationTokenRegistration timeoutKiller = timeout.Register(() =>
         {
             if (!HasExited(process))
             {

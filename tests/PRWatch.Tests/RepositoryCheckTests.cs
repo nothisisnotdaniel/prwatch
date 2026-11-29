@@ -34,7 +34,11 @@ public sealed class RepositoryCheckTests : IDisposable
         root = TestFactoryRoot.Create(folder);
         bin = Path.Combine(folder, "git-bin");
         FakeGit.Write(bin);
-        FakeGit.WriteGh(bin);
+        FakeGit.Write(bin, "gh");
+        foreach (string project in new[] { "Alpha", "Beta" })
+        {
+            WriteGitFolder(Path.Combine(root, project, ".git"));
+        }
     }
 
     public void Dispose()
@@ -73,11 +77,139 @@ public sealed class RepositoryCheckTests : IDisposable
     [InlineData(128, "unreachable")]
     public async Task Check_OnlyExitZeroPasses(int exit, string? expected)
     {
-        Set("exit-code", exit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Set("git-exit-code", exit.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         Assert.Equal(expected, await Check("Alpha", 7));
 
         Assert.Single(FakeGit.Calls(bin));
+        Assert.Equal(exit == 0 ? 1 : 0, FakeGit.Calls(bin, "gh").Count);
+    }
+
+    [Theory]
+    [InlineData("Alpha")]
+    [InlineData("factory")]
+    public async Task Check_ExercisesTheLogin_WithTheFixedArgvCwdStdinAndEnvironment(string project)
+    {
+        Assert.Null(await Check(project, 7));
+
+        JsonElement call = Assert.Single(FakeGit.Calls(bin, "gh"));
+        Assert.Equal(["api", "--hostname", "github.com", "--method", "GET", "--silent", "user"],
+            call.GetProperty("argv").EnumerateArray().Select(item => item.GetString()!));
+        Assert.EndsWith(Path.Combine(Path.GetFileName(folder), "root"), call.GetProperty("cwd").GetString()!,
+            StringComparison.Ordinal);
+        Assert.Equal("", call.GetProperty("stdin").GetString());
+        FakeGit.AssertEnvironment(call.GetProperty("env"),
+            new Dictionary<string, string>(FakeGit.ExpectedVariables(Path.Combine(bin, "gh")))
+            {
+                ["HOME"] = "/h-test",
+                ["USER"] = "u-test",
+                ["TMPDIR"] = "/t-test",
+                ["PATH"] = PollRunner.FixedPath,
+            });
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("4")]
+    public async Task PublicRepo_WhoseLsRemotePassesWhileTheLoginFails_StartsNothing(string exit)
+    {
+        Set("gh-exit-code", exit);
+        using WatcherRig rig = new();
+        WriteGitFolder(Path.Combine(rig.Root, "Alpha", ".git"));
+        rig.Output([WatcherRig.Pr("Alpha", 1, request: "review")]);
+        using Watcher watcher = new(rig.Settings, rig.Status, rig.Poller(), NewCheck(), rig.Runner, rig.Ledger, clock);
+
+        await watcher.PollOnceAsync(CancellationToken.None);
+
+        Assert.Single(FakeGit.Calls(bin));
+        Assert.Single(FakeGit.Calls(bin, "gh"));
+        Assert.Empty(rig.Runner.Calls);
+        Assert.Empty(rig.Status.Current.Runs);
+        Assert.Empty(rig.Ledger.Entries);
+        Assert.Equal(PrWaiting.Unreachable, Assert.Single(rig.Status.Current.Prs).Waiting);
+        foreach (string file in Directory.EnumerateFiles(rig.DataFolder, "*", SearchOption.AllDirectories))
+        {
+            Assert.DoesNotContain("MARKER-STD", File.ReadAllText(file), StringComparison.Ordinal);
+        }
+
+        File.Delete(Path.Combine(bin, "gh-exit-code"));
+        await watcher.PollOnceAsync(CancellationToken.None);
+
+        Assert.Equal("review", Assert.Single(rig.Runner.Calls).Request);
+    }
+
+    [Theory]
+    [InlineData("none", false)]
+    [InlineData("empty-folder", false)]
+    [InlineData("no-head", false)]
+    [InlineData("bad-head", false)]
+    [InlineData("no-objects", false)]
+    [InlineData("no-refs", false)]
+    [InlineData("commondir", false)]
+    [InlineData("folder", true)]
+    [InlineData("detached", true)]
+    [InlineData("file", true)]
+    public async Task Check_OfAProjectWithoutItsOwnGit_NeverAsksTheRootsOrigin(string kind, bool passes)
+    {
+        WriteGitFolder(Path.Combine(root, ".git"));
+        string git = Path.Combine(root, "Alpha", ".git");
+        if (kind is "none" or "empty-folder" or "file")
+        {
+            Directory.Delete(git, recursive: true);
+        }
+
+        switch (kind)
+        {
+            case "empty-folder":
+                Directory.CreateDirectory(git);
+                break;
+            case "no-head":
+                File.Delete(Path.Combine(git, "HEAD"));
+                break;
+            case "bad-head":
+                File.WriteAllText(Path.Combine(git, "HEAD"), "junk\n");
+                break;
+            case "no-objects":
+                Directory.Delete(Path.Combine(git, "objects"));
+                break;
+            case "no-refs":
+                Directory.Delete(Path.Combine(git, "refs"));
+                break;
+            case "commondir":
+                File.WriteAllText(Path.Combine(git, "commondir"), "../../.git\n");
+                break;
+            case "detached":
+                File.WriteAllText(Path.Combine(git, "HEAD"), WatcherRig.ShaA + "\n");
+                break;
+            case "file":
+                File.WriteAllText(git, "gitdir: /elsewhere\n");
+                break;
+            default:
+                break;
+        }
+
+        Assert.Equal(passes ? null : PrWaiting.Unreachable, await Check("Alpha", 7));
+
+        Assert.Equal(passes ? 1 : 0, FakeGit.Calls(bin).Count);
+        Assert.Equal(passes ? 1 : 0, FakeGit.Calls(bin, "gh").Count);
+    }
+
+    [Fact]
+    public async Task Check_GitAndLogin_ShareOneLimitOf15Seconds()
+    {
+        Set("gh-hang", "");
+        FakeGit.WriteScript(bin, "git", "#!/bin/sh\n: > '" + bin + "/git-in'\nuntil [ -e '" + bin
+            + "/git-go' ]; do sleep 0.02; done\n");
+        Task<string?> check = Check("Alpha", 7);
+        await WatcherRig.WaitFor(() => Task.FromResult(File.Exists(Path.Combine(bin, "git-in"))), "git to start");
+        clock.Advance(TimeSpan.FromSeconds(14));
+        Set("git-go", "");
+        int[] pids = await WaitForStart("gh");
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(PrWaiting.Timeout, await check.WaitAsync(WatcherRig.Bound));
+        await WaitUntilGone(pids);
     }
 
     [Theory]
@@ -90,12 +222,15 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Equal(PrWaiting.Unreachable, await Check("Alpha", 7));
 
         Assert.Empty(FakeGit.Calls(bin));
+        Assert.Empty(FakeGit.Calls(bin, "gh"));
     }
 
-    [Fact]
-    public async Task Check_WhenTheStartFails_IsUnreachable()
+    [Theory]
+    [InlineData("git")]
+    [InlineData("gh")]
+    public async Task Check_WhenTheStartFails_IsUnreachable(string program)
     {
-        FakeGit.WriteScript(bin, "git", "#!/no/such/interpreter\n");
+        FakeGit.WriteScript(bin, program, "#!/no/such/interpreter\n");
 
         Assert.Equal(PrWaiting.Unreachable, await Check("Alpha", 7));
     }
@@ -114,20 +249,24 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Empty(FakeGit.Calls(bin));
     }
 
-    [Fact]
-    public async Task Check_WithTooMuchOutput_IsKilled_AndUnreachable()
+    [Theory]
+    [InlineData("git")]
+    [InlineData("gh")]
+    public async Task Check_WithTooMuchOutput_IsKilled_AndUnreachable(string program)
     {
-        Set("flood", "");
+        Set(program + "-flood", "");
 
         Assert.Equal(PrWaiting.Unreachable, await Check("Alpha", 7).WaitAsync(WatcherRig.Bound));
     }
 
-    [Fact]
-    public async Task Check_StillRunningAfter15Seconds_IsKilledWithItsTree_AndTimeout()
+    [Theory]
+    [InlineData("git")]
+    [InlineData("gh")]
+    public async Task Check_StillRunningAfter15Seconds_IsKilledWithItsTree_AndTimeout(string program)
     {
-        Set("hang", "");
+        Set(program + "-hang", "");
         Task<string?> check = Check("Alpha", 7);
-        int[] pids = await WaitForStart();
+        int[] pids = await WaitForStart(program);
 
         clock.Advance(TimeSpan.FromSeconds(15) - TimeSpan.FromMilliseconds(1));
         Assert.All(pids, pid => Assert.True(WatcherRig.IsRunning(pid)));
@@ -138,13 +277,15 @@ public sealed class RepositoryCheckTests : IDisposable
         await WaitUntilGone(pids);
     }
 
-    [Fact]
-    public async Task Check_Cancelled_IsKilledWithItsTree_AndThrows()
+    [Theory]
+    [InlineData("git")]
+    [InlineData("gh")]
+    public async Task Check_Cancelled_IsKilledWithItsTree_AndThrows(string program)
     {
-        Set("hang", "");
+        Set(program + "-hang", "");
         using CancellationTokenSource stop = new();
         Task<string?> check = Check("Alpha", 7, stop.Token);
-        int[] pids = await WaitForStart();
+        int[] pids = await WaitForStart(program);
 
         await stop.CancelAsync();
 
@@ -152,10 +293,12 @@ public sealed class RepositoryCheckTests : IDisposable
         await WaitUntilGone(pids);
     }
 
-    [Fact]
-    public async Task Host_StoppedDuringACheck_KillsIt_StartsNothing_AndKeepsNoOutput()
+    [Theory]
+    [InlineData("git")]
+    [InlineData("gh")]
+    public async Task Host_StoppedDuringACheck_KillsIt_StartsNothing_AndKeepsNoOutput(string program)
     {
-        Set("hang", "");
+        Set(program + "-hang", "");
         string data;
         int[] pids;
         FakeReviewRunner runner = new();
@@ -180,7 +323,7 @@ public sealed class RepositoryCheckTests : IDisposable
                 services.AddSingleton<IRepositoryCheck>(NewCheck());
             };
             using HttpClient client = factory.CreateTokenClient();
-            pids = await WaitForStart();
+            pids = await WaitForStart(program);
         }
 
         await WaitUntilGone(pids);
@@ -190,6 +333,13 @@ public sealed class RepositoryCheckTests : IDisposable
         {
             Assert.DoesNotContain("MARKER-STD", File.ReadAllText(file), StringComparison.Ordinal);
         }
+    }
+
+    private static void WriteGitFolder(string git)
+    {
+        Directory.CreateDirectory(Path.Combine(git, "objects"));
+        Directory.CreateDirectory(Path.Combine(git, "refs"));
+        File.WriteAllText(Path.Combine(git, "HEAD"), "ref: refs/heads/develop\n");
     }
 
     private RepositoryCheck NewCheck()
@@ -210,10 +360,10 @@ public sealed class RepositoryCheckTests : IDisposable
         File.WriteAllText(Path.Combine(bin, name), content);
     }
 
-    private async Task<int[]> WaitForStart()
+    private async Task<int[]> WaitForStart(string program)
     {
-        await WatcherRig.WaitFor(() => Task.FromResult(FakeGit.Started(bin) is not null), "the fake git to start");
-        return FakeGit.Started(bin)!;
+        await WatcherRig.WaitFor(() => Task.FromResult(FakeGit.Started(bin, program) is not null), "the fake git to start");
+        return FakeGit.Started(bin, program)!;
     }
 
     private static Task WaitUntilGone(int[] pids)

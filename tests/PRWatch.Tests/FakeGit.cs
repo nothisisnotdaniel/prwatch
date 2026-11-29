@@ -6,11 +6,11 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace PRWatch.Tests;
 
-/// <summary>Writes an executable <c>python3</c> fake <c>git</c> and an empty fake <c>gh</c> in a folder of the test's
-/// own. Run, the fake <c>git</c> appends its argv, cwd, environment and stdin to <c>git-calls.jsonl</c> next to it and
-/// exits with the code in <c>exit-code</c> (0 without it). With the file <c>flood</c> it prints junk until it is
-/// killed. With the file <c>hang</c> it first starts a child process that blocks on a pipe the fake holds, writes
-/// <c>started</c> (both pids, atomically) and blocks (at most 120 s).</summary>
+/// <summary>Writes an executable <c>python3</c> fake <c>git</c> or <c>gh</c>, or a stub <c>gh</c>, in a folder of the
+/// test's own. Run, the fake appends its argv, cwd, environment and stdin to <c>&lt;name&gt;-calls.jsonl</c> next to
+/// it and exits with the code in <c>&lt;name&gt;-exit-code</c> (0 without it). With <c>&lt;name&gt;-flood</c> it prints
+/// junk until it is killed. With <c>&lt;name&gt;-hang</c> it first starts a sleeping child process, writes
+/// <c>&lt;name&gt;-started</c> (both pids, atomically) and sleeps (at most 120 s).</summary>
 internal static class FakeGit
 {
     private const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -19,18 +19,18 @@ internal static class FakeGit
     private static readonly string[] InterpreterVariables =
         ["SDKROOT", "LC_CTYPE", "__CF_USER_TEXT_ENCODING", "CPATH", "LIBRARY_PATH", "MANPATH"];
 
-    /// <summary>Writes <c>&lt;folder&gt;/git</c> and returns its full path.</summary>
-    public static string Write(string folder)
+    /// <summary>Writes the fake as <c>&lt;folder&gt;/&lt;name&gt;</c> and returns its full path.</summary>
+    public static string Write(string folder, string name = "git")
     {
         string python = PollRunner.FindPython() ?? throw new InvalidOperationException("no python3");
-        return WriteScript(folder, "git", $$"""
+        return WriteScript(folder, name, $$"""
             #!{{python}}
             import json, os, subprocess, sys, time
             HERE = os.path.dirname(os.path.abspath(__file__))
             def path(name):
-                return os.path.join(HERE, name)
+                return os.path.join(HERE, os.path.basename(__file__) + "-" + name)
             line = {"argv": sys.argv[1:], "cwd": os.getcwd(), "env": dict(os.environ), "stdin": sys.stdin.read()}
-            with open(path("git-calls.jsonl"), "a", encoding="utf-8") as f:
+            with open(path("calls.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(line) + "\n")
             print("MARKER-STDOUT", flush=True)
             print("MARKER-STDERR", file=sys.stderr, flush=True)
@@ -89,17 +89,17 @@ internal static class FakeGit
     }
 
     /// <summary>The pids of a hanging fake and its child, or <c>null</c> before <c>started</c> exists.</summary>
-    public static int[]? Started(string folder)
+    public static int[]? Started(string folder, string name = "git")
     {
-        string file = Path.Combine(folder, "started");
+        string file = Path.Combine(folder, name + "-started");
         return File.Exists(file)
             ? [.. File.ReadAllText(file).Split(' ').Select(pid => int.Parse(pid, CultureInfo.InvariantCulture))]
             : null;
     }
 
-    public static IReadOnlyList<JsonElement> Calls(string folder)
+    public static IReadOnlyList<JsonElement> Calls(string folder, string name = "git")
     {
-        return FakeJobPy.Calls(Path.Combine(folder, "git-calls.jsonl"));
+        return FakeJobPy.Calls(Path.Combine(folder, name + "-calls.jsonl"));
     }
 
     /// <summary>The git variables for the helper <paramref name="gh"/>, written out on their own.</summary>

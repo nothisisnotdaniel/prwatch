@@ -50,11 +50,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     `factory/prs/<repo>-<n>/request.json` (atomic write: temp file in the same folder, then rename; never through a
     symlink; written relative to no-follow folder handles). It never writes job records, backlogs, reviews, comments
     or any file in a project repo or the factory root.
-  - **Processes:** PRWatch runs exactly three programs, each with a fixed `ProcessStartInfo.ArgumentList`, never
+  - **Processes:** PRWatch runs exactly four programs, each with a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
     project name (matched against the discovered project list):
     1. `python3 factory/tools/job.py pr poll` (cwd the factory root) to read the PRs. Every other git and gh
-       call stays inside `job.py pr`; of these two PRWatch itself runs only program 3, and never `gh`.
+       call stays inside `job.py pr`; PRWatch itself runs only programs 3 and 4.
     2. `claude -p "/factory pr --headless --project <P> <n>"` with the flags measured by factory job 408 and
        narrowed by job 412 (`factory/tools/prwatch_smoke.py`: `claude_argv`, `ALLOWED_TOOLS`,
        `DISALLOWED_TOOLS`, `HEADLESS`): `--model <reviewer mode>`, `--output-format stream-json --verbose`,
@@ -63,19 +63,26 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        `--disallowedTools …`. Keep PRWatch's lists byte-equal to `prwatch_smoke.py`'s; a test pins them. Never
        `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--bare`.
     3. `git ls-remote --exit-code origin refs/pull/<n>/head` (`RepositoryCheck`; the first `git` on `FIXED_PATH`,
-       cwd the project's repo, the factory root for `factory`, stdin closed) before every `claude` start. Only exit 0
-       starts the run. After 15 s, at 64 KiB of output on a stream, or when the app stops, it is killed with its
-       process tree; its output is thrown away, never stored, shown or logged.
+       cwd the project's repo, the factory root for `factory`, stdin closed) before every `claude` start. A project
+       folder without a `.git` of its own (a file, or a folder git accepts as a repo) fails the check unrun, because
+       git would search on upwards to the factory root.
+    4. `gh api --hostname github.com --method GET --silent user` (`RepositoryCheck`; the first `gh` on `FIXED_PATH`,
+       cwd the factory root, stdin closed), after program 3 passed: an authenticated request that makes `gh` read its
+       login from where it keeps it, since `ls-remote` needs no login for a public repo. Never a `gh` command that
+       prints the token.
+    Only when 3 and 4 both exit 0 does the run start. Both together get 15 s; then, at 64 KiB of output on a stream,
+    or when the app stops, the running one is killed with its process tree. Their output is thrown away, never stored,
+    shown or logged, and no token is in an argument, a file, a log or the UI.
   - **Environment of the `claude` run:** only `HOME`, `USER`, `TMPDIR`, `FACTORY_PRS_DIR`,
     `FACTORY_PR_HEADLESS=1`, the git variables below and `PATH` = ControlRoom's `FIXED_PATH`
     (`/usr/local/share/dotnet:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`); cwd the factory
     root. Nothing else from PRWatch's own environment is passed on. The `claude` binary is an absolute path from
     the settings, checked at start (a missing or non-executable file shows "claude not found", no run).
-  - **Git over HTTPS (`GitAccess`):** the `claude` run and the `git` check (which else gets only `HOME`, `USER`,
+  - **Git over HTTPS (`GitAccess`):** the `claude` run and the check's `git` and `gh` (which else get only `HOME`, `USER`,
     `TMPDIR` and `PATH` = `FIXED_PATH`) get `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_COUNT=4` with, in this order,
     `url.https://github.com/.insteadOf` = `git@github.com:` and = `ssh://git@github.com/`, an empty
     `credential.helper` (drops every configured helper) and `credential.https://github.com.helper` =
-    `!'<gh>' auth git-credential`, so a fetch needs no unlocked SSH agent. `<gh>` is the first executable `gh` in
+    `!'<gh>' auth git-credential`, so a fetch needs no SSH agent. `<gh>` is the first executable `gh` in
     `FIXED_PATH`; without one, or with a `'` in its path, nothing starts. `SSH_AUTH_SOCK`, `GH_TOKEN`,
     `GITHUB_TOKEN` and `GIT_SSH_COMMAND` are never passed. The poll gets none of these variables.
   - **Consent and merges:** PRWatch never decides them in code. An untrusted author's tests run only after the

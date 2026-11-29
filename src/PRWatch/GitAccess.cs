@@ -5,7 +5,7 @@ namespace PRWatch;
 
 /// <summary>The environment that lets git reach GitHub over HTTPS with the login <c>gh</c> already uses, shared by the
 /// <c>claude</c> run (<see cref="ClaudeReviewRunner"/>) and the check before it (<see cref="RepositoryCheck"/>). It
-/// needs no SSH agent, key, passphrase or stored token, so it works while the keychain is locked. The variables route
+/// needs no SSH agent, key or passphrase, and PRWatch stores no token. The variables route
 /// git, they don't confine it: any process of the run can override them.</summary>
 internal static class GitAccess
 {
