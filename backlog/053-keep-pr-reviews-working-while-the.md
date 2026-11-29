@@ -1,12 +1,12 @@
 # 053 Keep PR reviews working while the keychain is locked
 
-As the user, I want PRWatch to review pull requests while my Mac is locked, or to wait until it can, so that a locked keychain does not cost a review.
+As the user, I want PRWatch to review pull requests while my Mac is locked, so that a locked keychain does not cost a review.
 
 Category: bug
 
 ## What
 
-The review run fetches the PR over SSH, and SSH can need the key's passphrase from the keychain. Make the fetch work while the keychain is locked. If that is not possible without weakening the key or storing a secret, check before starting claude whether the repository can be reached (with a short timeout and without a prompt), wait while it can't, show why on the PR row, and try again on a later poll. A head that was only waited for is not recorded as reviewed, and waiting costs no tokens. Never store a passphrase or token, and never weaken the key or the keychain settings.
+The review run fetches the PR over SSH, and SSH can need the key's passphrase from the keychain. Make the whole review, from fetch to comment, work while the screen and keychain are locked; only waiting until the Mac is unlocked does not meet this story. For the cases that still can't work (for example the agent holds no key), check before starting claude whether the repository can be reached (with a short timeout and without a prompt), wait while it can't, show why on the PR row, and try again on a later poll. A head that was only waited for is not recorded as reviewed, and waiting costs no tokens. Never store a passphrase or token, and never weaken the key or the keychain settings.
 
 ## Why
 
