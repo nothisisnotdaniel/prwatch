@@ -36,7 +36,8 @@
 # - The release holds prwatch-<version>-osx-arm64.tar.gz (one top folder prwatch-<version>-osx-arm64/ with the
 #   self-contained publish output, wwwroot/ included, plus updater.sh once scripts/updater.sh exists) and
 #   SHA256SUMS, plus a build-provenance attestation for the tarball (check it with:
-#   gh attestation verify <tarball> --repo nothisisnotdaniel/prwatch).
+#   gh attestation verify <tarball> --repo nothisisnotdaniel/prwatch --source-ref refs/heads/main; a prerelease's
+#   source ref is refs/heads/develop, so without --source-ref the check accepts a prerelease too).
 # - The builds are only ad-hoc signed (no signing certificate yet).
 # macos-tests, macos and verify have only contents: read and packages: read; the GITHUB_TOKEN reaches dotnet only
 # on their Restore steps (NuGetPackageSourceCredentials_github), and gh only on "Check the RoomKit package", which
@@ -44,7 +45,8 @@
 # before any build imports the package.
 # Refs, the run number, PR fields, job outputs and the token reach the shell only through environment variables
 # (GITHUB_REF, GITHUB_SHA, GITHUB_RUN_NUMBER and env: blocks), never through ${{ }} inside a run: script.
-# Actions are pinned to full commit SHAs (the tag each one had is in the trailing comment), so a moved tag cannot run new code with the contents: write token.
+# Actions are pinned to full commit SHAs (the tag each one had is in the trailing comment), so a moved tag cannot
+# run new code with the contents: write token.
 name: Release
 
 on:
