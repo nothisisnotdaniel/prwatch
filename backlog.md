@@ -51,7 +51,7 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#46](backlog/046-compare-the-full-file-mode-in.md) Compare the full file mode in the release tarball check
 - [ ] [#48](backlog/048-say-when-restore-sh-can-t.md) Say when restore.sh can't reach the keychain, not only that the prompt was denied
 - [ ] [#49](backlog/049-show-factory-job-pull-requests-with.md) Show factory job pull requests with their job and reused reviews (after: factory#77)
-- [?] [#51](backlog/051-watch-more-than-one-factory-root.md) Watch more than one factory root
+- [ ] [#51](backlog/051-watch-more-than-one-factory-root.md) Watch more than one factory root
 - [x] [#52](backlog/052-count-a-review-run-without-a.md) Count a review run without a finished round as failed and allow Review again → 504-failed-review-runs.00fba8c60fbc4907ae5762a32bb84226
 - [x] [#53](backlog/053-keep-pr-reviews-working-while-the.md) Keep PR reviews working while the keychain is locked → 497-review-while-locked.11e81b4c16f8443099b5b6ea6f24dae6
 - [ ] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges
