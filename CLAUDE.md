@@ -202,3 +202,4 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - When a check trusts a path, check the type of every component, not just the last: links and special files pass a plain exists check.
 - Check a file's type on the opened descriptor (fstat), not on its path before the open.
 - In scripts and workflows, capture a command's output and check its exit status before using it: a pipe or an empty result hides a failure.
+- Wrap comment and doc lines at the file's usual width before committing.
