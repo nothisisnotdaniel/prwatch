@@ -61,3 +61,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#58](backlog/058-merge-a-release-pull-request-only.md) Merge a release pull request only on a tap (after: factory#112; #49; #54)
 - [x] [#59](backlog/059-prereleases-on-every-develop-commit.md) Prereleases on every develop commit → 509-develop-prereleases.9e5dff63fa10493b87132aa4f9787e84
 - [h] [#60](backlog/060-add-a-signing-certificate-for-prwatch.md) Add a signing certificate for PRWatch releases and prereleases
+- [h] [#61](backlog/061-run-the-attestation-check-from-release.md) Run the attestation check from release.yml's header on a release and on a develop prerelease
