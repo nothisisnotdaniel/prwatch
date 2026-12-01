@@ -115,7 +115,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string step = Step(version, "Version");
         Assert.Contains("id: version", step, StringComparison.Ordinal);
         Assert.Contains(
-            "if ! RELEASE_VERSION=\"$(git tag --list 'v*' | sh .github/scripts/release-version.sh \"$PR_TITLE\")\"; then",
+            "if ! RELEASE_VERSION=\"$(printf '%s\\n' \"$TAGS\" | sh .github/scripts/release-version.sh \"$PR_TITLE\")\"; then",
             step,
             StringComparison.Ordinal);
         Assert.Contains("RELEASE_TARGET=\"$MERGE_SHA\"", step, StringComparison.Ordinal);
@@ -763,6 +763,35 @@ public sealed class ReleaseWorkflowTests : IDisposable
     }
 
     [Theory]
+    [InlineData("push", "0", "RELEASE_VERSION=0.0.1-develop.7\n")]
+    [InlineData("pull_request", "0", "RELEASE_VERSION=0.2.0\n")]
+    [InlineData("push", "128", "")]
+    [InlineData("pull_request", "128", "")]
+    public void VersionStep_WithoutTagsWorks_ButFailsWhenGitFails(string eventName, string gitExit, string version)
+    {
+        string target = "RELEASE_TARGET=" + Target + "\n";
+        foreach (string tags in gitExit == "0" ? new[] { "" } : ["", "v0.1.0\\n"])
+        {
+            string output = Path.Combine(folder, "github-output");
+            File.WriteAllText(output, "");
+            Dictionary<string, string> env = EventEnv(Target);
+            env["GITHUB_EVENT_NAME"] = eventName;
+            env["GITHUB_SHA"] = Target;
+            env["GITHUB_RUN_NUMBER"] = "7";
+            env["PR_TITLE"] = "release v0.2.0";
+            env["GITHUB_OUTPUT"] = output;
+            env["FAKE_TAGS"] = tags;
+            env["FAKE_TAG_EXIT"] = gitExit;
+
+            (int code, _, string error) = RunStep("version", "Version", env);
+
+            Assert.Equal(gitExit == "0" ? 0 : 1, code);
+            Assert.Equal(gitExit == "0" ? version + target : "", File.ReadAllText(output));
+            Assert.Equal(gitExit != "0", error.Contains("Could not list the tags", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
     [InlineData(DevelopScriptPath, "# Prints the version of a PRWatch develop build")]
     [InlineData(OldPrereleasesPath, "# Prints the PRWatch develop prereleases that a release makes old")]
     public void PrereleaseScripts_AreControlRoomsCopiesWithOnlyTheNameChanged(string path, string header)
@@ -852,6 +881,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
     [InlineData("0.2.1", "", 0, "v0.2.1-develop.7 v0.1.9-develop.12 v0.2.0-develop.1")]
     [InlineData("0.2.1", "v0.2.1-develop.7", 0, "v0.2.1-develop.7 v0.1.9-develop.12 v0.2.0-develop.1")]
     [InlineData("0.2.1", "list", 1, "")]
+    [InlineData("0.2.1", "list-after-tags", 1, "")]
     [InlineData("0.2.1-develop.7", "", 0, null)]
     [InlineData("1.0.0-rc.1", "", 0, null)]
     public void PruneStep_DeletesExactlyTheOldPrereleases(string version, string fails, int exit, string? deleted)
@@ -863,7 +893,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         WriteProgram(
             "gh",
             "for arg in \"$@\"; do printf '%s|' \"$arg\"; done >> \"$GH_LOG\"\necho >> \"$GH_LOG\"\n" +
-            "if [ \"$2\" = list ]; then\n  [ \"$GH_FAILS\" != list ] || exit 1\n  cat \"$GH_TAGS\"\nelse\n  [ \"$3\" != \"$GH_FAILS\" ] || exit 1\nfi\n");
+            "if [ \"$2\" = list ]; then\n  [ \"$GH_FAILS\" != list ] || exit 1\n  cat \"$GH_TAGS\"\n  [ \"$GH_FAILS\" != list-after-tags ] || exit 1\nelse\n  [ \"$3\" != \"$GH_FAILS\" ] || exit 1\nfi\n");
         Dictionary<string, string> env = new()
         {
             ["RELEASE_VERSION"] = version,
@@ -948,13 +978,15 @@ public sealed class ReleaseWorkflowTests : IDisposable
             "case \"$*\" in\n" +
             "  'rev-parse HEAD') printf '%s\\n' \"$FAKE_HEAD\" ;;\n" +
             "  'merge-base --is-ancestor '*' origin/main') exit \"$FAKE_ON_MAIN\" ;;\n" +
-            "  'tag --list v*') printf 'v0.1.0\\nv0.2.0\\n' ;;\n" +
+            "  'tag --list v*') printf \"$FAKE_TAGS\"; exit \"$FAKE_TAG_EXIT\" ;;\n" +
             "  *) exit 2 ;;\nesac\n");
         return new Dictionary<string, string>
         {
             ["FAKE_ARCH"] = "arm64",
             ["FAKE_HEAD"] = head,
             ["FAKE_ON_MAIN"] = "0",
+            ["FAKE_TAGS"] = "v0.1.0\\nv0.2.0\\n",
+            ["FAKE_TAG_EXIT"] = "0",
             ["GITHUB_REPOSITORY"] = "nothisisnotdaniel/prwatch",
             ["PR_MERGED"] = "true",
             ["PR_HEAD_REF"] = "develop",
