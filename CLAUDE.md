@@ -7,8 +7,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   (no tokens while idle), starts one headless `claude -p "/factory pr --headless --project <P> <n>"` run per new or
   changed PR, merges clean rounds of trusted authors (write access) through that run, and shows everything in a
   web app (Mac browser and iPhone home-screen PWA) with the Consent and Merge taps for untrusted authors. It
-  starts at login. It is the **only** program in the factory allowed to start `claude` on its own, and only for
-  `/factory pr` reviews (the user's rule of 22 Nov 2026): never add any other kind of run, schedule or job.
+  starts at login. It is the **only** program in either factory allowed to start `claude` on its own, and only for
+  pull request reviews: `/factory pr` in the Claude workspace and `/game pr` in GameFactory, as the list under
+  "Roots" says (the user's rule of 22 Nov 2026, extended to GameFactory on 1 Dec 2026). Never add any other kind of
+  run, schedule, job or root.
 - **Stack:** .NET 10 ASP.NET Core minimal API on the **RoomKit core only** (the `RoomKit` NuGet package from the
   `nothisisnotdaniel/roomkit` repo, restored from GitHub Packages, source `github` =
   `https://nuget.pkg.github.com/nothisisnotdaniel/index.json` in `nuget.config`, which maps only `RoomKit` there and
@@ -41,33 +43,52 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   `/api/` path (token in `~/Library/Application Support/PRWatch/access-token`), reached from the iPhone through
   `tailscale serve` (`--TailnetHost`). Never listen on `0.0.0.0` or a LAN address.
 - **Safety rules** (reviewers enforce these; a change to any of them is high risk):
+  - **Roots:** this fixed list in the code is complete; only the user adds a row. Below, "the root" is the root of the PR.
+
+    | Kind | Review command | Branch PRs must target |
+    |---|---|---|
+    | `claude` | `/factory pr --headless --project <P> <n>` | `main` for `factory`, `develop` for any other project |
+    | `game` | `/game pr --headless --project <P> <n>` | `develop` |
+
+    - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
+      Every root is validated as `factoryRoot` is today; an unknown kind or an invalid root starts nothing.
+    - PRs, status, picks, requests and taps are keyed by kind and project (both roots have a project `factory`).
+      A request, consent or tap for one root never counts for the other, and a project name is matched only against its own root's list.
+    - A root that fails to poll shows an error and starts nothing; the other root goes on.
+    - Shared by all roots: one `claude` run at a time, the token brake, the off switch, "needs login" and the update lock.
+    - Per root: auto-review and auto-merge. Auto-merge is off for a newly added root; the existing root keeps its settings.
+    - A PR of a project without CI never merges on its own, whatever the settings say; unknown counts as no CI.
+    - The `game` row starts nothing until GameFactory#14 is released to its `main` and its argv is measured and
+      pinned (program 2).
   - **What PRWatch writes:** only its own files in `~/Library/Application Support/PRWatch/` (settings, status,
     usage ledger, logs, and the update lock `.update.lock/prwatch-run` for the whole of every `claude` run: a
     folder made with libc `mkdir`, touched every 10 min, deleted only while it holds PRWatch's marker and never
     through a symlink; a lock without the marker is the updater's and is never changed; the marker names its owner
     (PID and start time); a lock is removed at start only when that owner is gone, and a run's end removes only the
     lock whose marker names the current process) and the request files
-    `factory/prs/<repo>-<n>/request.json` (atomic write: temp file in the same folder, then rename; never through a
+    `factory/prs/<repo>-<n>/request.json` of the root (atomic write: temp file in the same folder, then rename; never through a
     symlink; written relative to no-follow folder handles). It never writes job records, backlogs, reviews, comments
-    or any file in a project repo or the factory root.
+    or any file in a project repo or a root, the request files aside.
   - **Processes:** PRWatch runs exactly four programs, each with a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
     project name (matched against the discovered project list):
-    1. `python3 factory/tools/job.py pr poll` (cwd the factory root) to read the PRs. Every other git and gh
+    1. `python3 factory/tools/job.py pr poll` (cwd the root), once per root, to read its PRs. Every other git and gh
        call stays inside `job.py pr`; PRWatch itself runs only programs 3 and 4.
-    2. `claude -p "/factory pr --headless --project <P> <n>"` with the flags measured by factory job 408 and
+    2. `claude -p "<the review command of the root's kind>"` (the `Roots` list, nothing else) with, for `claude`, the flags measured by factory job 408 and
        narrowed by job 412 (`factory/tools/prwatch_smoke.py`: `claude_argv`, `ALLOWED_TOOLS`,
        `DISALLOWED_TOOLS`, `HEADLESS`): `--model <reviewer mode>`, `--output-format stream-json --verbose`,
        `--no-session-persistence`, `--permission-mode dontAsk`, `--permission-prompts none`,
        `--max-budget-usd <cap>`, `--append-system-prompt <HEADLESS>`, `--add-dir <prs dir>`, `--allowedTools …`,
-       `--disallowedTools …`. Keep PRWatch's lists byte-equal to `prwatch_smoke.py`'s; a test pins them. Never
+       `--disallowedTools …`. Keep PRWatch's lists byte-equal to `prwatch_smoke.py`'s; a test pins them. `game` gets
+       its own lists, measured the same way and kept byte-equal to a file in GameFactory that a test pins; they
+       name only paths in the GameFactory root and its PR folder. Neither kind ever falls back to the other's lists. Never
        `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--bare`.
     3. `git ls-remote --exit-code origin refs/pull/<n>/head` (`RepositoryCheck`; the first `git` on `FIXED_PATH`,
-       cwd the project's repo, the factory root for `factory`, stdin closed) before every `claude` start. A project
+       cwd the project's repo, the root for `factory`, stdin closed) before every `claude` start. A project
        folder without a `.git` of its own (a file, or a folder git accepts as a repo) fails the check unrun, because
        git would search on upwards to the factory root.
     4. `gh api --hostname github.com --method GET --silent user` (`RepositoryCheck`; the first `gh` on `FIXED_PATH`,
-       cwd the factory root, stdin closed), after program 3 passed: an authenticated request that makes `gh` read its
+       cwd the root, stdin closed), after program 3 passed: an authenticated request that makes `gh` read its
        login from where it keeps it, since `ls-remote` needs no login for a public repo. Never a `gh` command that
        prints the token.
     Only when 3 and 4 both exit 0 does the run start. Both together get 15 s; then, at 64 KiB of output on a stream,
@@ -75,8 +96,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     shown or logged, and no token is in an argument, a file, a log or the UI.
   - **Environment of the `claude` run:** only `HOME`, `USER`, `TMPDIR`, `FACTORY_PRS_DIR`,
     `FACTORY_PR_HEADLESS=1`, the git variables below and `PATH` = ControlRoom's `FIXED_PATH`
-    (`/usr/local/share/dotnet:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`); cwd the factory
-    root. Nothing else from PRWatch's own environment is passed on. The `claude` binary is an absolute path from
+    (`/usr/local/share/dotnet:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`); cwd the
+    root; `FACTORY_PRS_DIR` is the root's own. Nothing else from PRWatch's own environment is passed on. The `claude` binary is an absolute path from
     the settings, checked at start (a missing or non-executable file shows "claude not found", no run).
   - **Git over HTTPS (`GitAccess`):** the `claude` run and the check's `git` and `gh` (which else get only `HOME`, `USER`,
     `TMPDIR` and `PATH` = `FIXED_PATH`) get `GIT_TERMINAL_PROMPT=0` and `GIT_CONFIG_COUNT=4` with, in this order,
@@ -89,7 +110,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     user taps Consent (a `review` request with `consent: true` for the current `headSha`); an untrusted clean
     round merges only after a Merge tap (a `merge` request for that head). Every request names the `headSha` the
     user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). Auto-merge for trusted authors
-    is a setting, off by default.
+    is a setting per root, off by default.
   - **Untrusted text:** PR titles, authors, bodies and `claude` output are shown as text only (`textContent`,
     never `innerHTML`), capped in length, and never put in a URL, a log line, a file name or a command.
     The only run text stored is a review run's `reason`: the last `result` event's text after `RunReason.Sanitize`
@@ -107,7 +128,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   for 10 min (setting) and whose round is missing or not `current` (a `review`, `merge` or `cancel` request from
   `POST /api/prs/<action>`, written by `RequestWriter`, skips the round, trust and same-head rules, but only once per tap: a request counts as no request and shows as `requestUnused` when the PR's last tap (`taps` in the status) named another head, or when its last run was handed a request and there is no tap or that run was for the same head and started no earlier than the tap); one run at a time in total, never while a
   factory job of that project is in `spec`, `build`, `review` or `approve` (read-only check of
-  `factory/jobs/*/state.json`), and never while the off switch is set or the token brake holds. A run's exit and
+  the root's `factory/jobs/*/state.json`), and never while the off switch is set or the token brake holds. A run's exit and
   its stream-json `result` events are recorded in the status file.
 - **Failed runs (`RunJudge`):** a round is finished for a head when it is the head's and the poll says `commented`
   (`current` is not enough). A successful poll judges each review run (request none or `review`; never `merge` or
