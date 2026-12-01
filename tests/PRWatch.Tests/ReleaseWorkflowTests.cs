@@ -13,6 +13,10 @@ public sealed class ReleaseWorkflowTests : IDisposable
 {
     private const string WorkflowPath = ".github/workflows/release.yml";
     private const string ScriptPath = ".github/scripts/release-version.sh";
+    private const string DevelopScriptPath = ".github/scripts/develop-version.sh";
+    private const string OldPrereleasesPath = ".github/scripts/old-prereleases.sh";
+    private const string MergedPrCondition =
+        "github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository";
     private const string Target = "0123456789abcdef0123456789abcdef01234567";
     private static readonly TimeSpan ProcessLimit = TimeSpan.FromSeconds(10);
 
@@ -24,21 +28,22 @@ public sealed class ReleaseWorkflowTests : IDisposable
     }
 
     [Fact]
-    public void Trigger_IsOnlyAMergedPrClosedIntoMain()
+    public void Trigger_IsOnlyAPushToDevelopOrAPrClosedIntoMain()
     {
         string workflow = Workflow();
 
         Assert.Contains(
-            "\non:\n  pull_request:\n    types:\n      - \"closed\"\n    branches:\n      - \"main\"\n\npermissions: {}\n",
+            "\non:\n  push:\n    branches:\n      - \"develop\"\n    paths-ignore:\n      - \"backlog.md\"\n      - \"backlog/**\"\n  pull_request:\n    types:\n      - \"closed\"\n    branches:\n      - \"main\"\n\npermissions: {}\n",
             workflow,
             StringComparison.Ordinal);
-        Assert.DoesNotContain("\n  push:", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n    tags:", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("pull_request_target", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("workflow_dispatch", workflow, StringComparison.Ordinal);
-        Assert.Equal(["version", "macos-tests", "macos", "verify", "release"], JobNames(workflow));
+        Assert.Equal(["version", "macos-tests", "macos", "verify", "release", "prune"], JobNames(workflow));
     }
 
     [Fact]
-    public void Permissions_OnlyReleaseCanWrite_AndOnlyTheBuildJobsReadPackages()
+    public void Permissions_OnlyReleaseAndPruneCanWrite_AndOnlyTheBuildJobsReadPackages()
     {
         string workflow = Workflow();
 
@@ -48,8 +53,12 @@ public sealed class ReleaseWorkflowTests : IDisposable
         Assert.Equal(["contents: read", "packages: read"], Permissions(Job(workflow, "verify")));
         Assert.Equal(
             ["contents: write", "id-token: write", "attestations: write"], Permissions(Job(workflow, "release")));
+        Assert.Equal(["contents: write"], Permissions(Job(workflow, "prune")));
+        Assert.Equal(1, Count(workflow, "      id-token: write\n"));
+        Assert.Equal(1, Count(workflow, "      attestations: write\n"));
+        Assert.Equal(2, Count(workflow, "      contents: write\n"));
         int permissionLines = workflow.Split('\n').Count(line => line.TrimStart().StartsWith("permissions:", StringComparison.Ordinal));
-        Assert.Equal(6, permissionLines);
+        Assert.Equal(7, permissionLines);
         foreach (string job in new[] { "version", "macos-tests", "macos", "verify" })
         {
             Assert.DoesNotContain("write", string.Join('\n', Permissions(Job(workflow, job))), StringComparison.Ordinal);
@@ -65,7 +74,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string version = Job(Workflow(), "version");
 
         Assert.Contains(
-            "    if: github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository\n",
+            "    if: github.event_name == 'push' || (" + MergedPrCondition + ")\n",
             version,
             StringComparison.Ordinal);
         string checkout = Step(version, "Check out");
@@ -608,6 +617,8 @@ public sealed class ReleaseWorkflowTests : IDisposable
     [Theory]
     [InlineData("0.1.0", "v0.1.0|dist/prwatch-0.1.0-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.1.0|--generate-notes|--target|" + Target + "|")]
     [InlineData("1.2.0-rc.1", "v1.2.0-rc.1|dist/prwatch-1.2.0-rc.1-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 1.2.0-rc.1|--generate-notes|--target|" + Target + "|--prerelease|")]
+    [InlineData("0.2.1", "v0.2.1|dist/prwatch-0.2.1-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.2.1|--generate-notes|--target|" + Target + "|")]
+    [InlineData("0.2.1-develop.7", "v0.2.1-develop.7|dist/prwatch-0.2.1-develop.7-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.2.1-develop.7|--generate-notes|--target|" + Target + "|--prerelease|")]
     public void Release_CreateStep_AddsPrereleaseOnlyForAHyphenVersion(string version, string expected)
     {
         string create = RunScript(Step(Job(Workflow(), "release"), "Create GitHub release"));
@@ -640,7 +651,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string workflow = Workflow();
 
         List<string> runs = RunBlocks(workflow);
-        Assert.Equal(22, runs.Count);
+        Assert.Equal(23, runs.Count);
         foreach (string run in runs)
         {
             Assert.DoesNotContain("${{", run, StringComparison.Ordinal);
@@ -649,7 +660,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string[] uses = [.. workflow.Split('\n')
             .Where(line => line.TrimStart().StartsWith("uses:", StringComparison.Ordinal) ||
                 line.TrimStart().StartsWith("- uses:", StringComparison.Ordinal))];
-        Assert.Equal(11, uses.Length);
+        Assert.Equal(12, uses.Length);
         foreach (string line in uses)
         {
             Assert.Matches(@"uses: [\w.-]+/[\w.-]+@[0-9a-f]{40}( #.*)?$", line);
@@ -672,8 +683,313 @@ public sealed class ReleaseWorkflowTests : IDisposable
         Assert.Equal(3, Count(workflow, "Password=${{ secrets.GITHUB_TOKEN }}\n"));
         Assert.DoesNotContain("pull_request_target", workflow, StringComparison.Ordinal);
         int checkouts = Count(workflow, "uses: actions/checkout@");
-        Assert.Equal(4, checkouts);
+        Assert.Equal(5, checkouts);
         Assert.Equal(checkouts, Count(workflow, "persist-credentials: false"));
+    }
+
+    [Theory]
+    [InlineData("push", "refs/heads/develop", Target, Target, 0, "")]
+    [InlineData("push", "refs/heads/main", Target, Target, 1, "only for pushes to develop")]
+    [InlineData("push", "refs/tags/v0.2.0", Target, Target, 1, "only for pushes to develop")]
+    [InlineData("push", "refs/heads/develop", "0123456789ABCDEF0123456789ABCDEF01234567", "0123456789ABCDEF0123456789ABCDEF01234567", 1, "not a lowercase hex")]
+    [InlineData("push", "refs/heads/develop", "", "", 1, "not a lowercase hex")]
+    [InlineData("push", "refs/heads/develop", "0123456789abcdef", "0123456789abcdef", 1, "not 40 characters")]
+    [InlineData("push", "refs/heads/develop", Target, "1123456789abcdef0123456789abcdef01234567", 1, "not the pushed commit")]
+    [InlineData("workflow_dispatch", "refs/heads/develop", Target, Target, 1, "Only a push to develop or a merged release")]
+    [InlineData("pull_request_target", "refs/heads/develop", Target, Target, 1, "Only a push to develop or a merged release")]
+    public void CheckTheEvent_AcceptsOnlyAPushOfTheCheckedOutDevelopCommit(
+        string eventName, string gitRef, string sha, string head, int exit, string message)
+    {
+        // Valid PR fields, so a refusal can only come from the event and push checks.
+        Dictionary<string, string> env = EventEnv(head);
+        env["GITHUB_EVENT_NAME"] = eventName;
+        env["GITHUB_REF"] = gitRef;
+        env["GITHUB_SHA"] = sha;
+
+        (int code, _, string error) = RunStep("version", "Check the event", env);
+
+        Assert.Equal(exit, code);
+        Assert.Contains(message, error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", "", 0, "")]
+    [InlineData("PR_MERGED", "false", 1, "not merged")]
+    [InlineData("PR_HEAD_REF", "feature", 1, "must come from develop")]
+    [InlineData("PR_HEAD_REPO", "someone/prwatch", 1, "must come from this repository")]
+    [InlineData("MERGE_SHA", "xyz", 1, "not a lowercase hex")]
+    [InlineData("MERGE_SHA", "0123456789abcdef", 1, "not 40 characters")]
+    [InlineData("FAKE_HEAD", "1123456789abcdef0123456789abcdef01234567", 1, "not the merge commit")]
+    [InlineData("FAKE_ON_MAIN", "1", 1, "not on main")]
+    [InlineData("FAKE_ARCH", "x86_64", 1, "not arm64")]
+    public void CheckTheEvent_AcceptsAMergedReleasePr_AndRefusesAnyChange(string name, string value, int exit, string message)
+    {
+        Dictionary<string, string> env = EventEnv(Target);
+        env["GITHUB_EVENT_NAME"] = "pull_request";
+        if (name.Length > 0)
+        {
+            env[name] = value;
+        }
+
+        (int code, _, string error) = RunStep("version", "Check the event", env);
+
+        Assert.Equal(exit, code);
+        Assert.Contains(message, error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("push", "7", "", 0, "RELEASE_VERSION=0.2.1-develop.7\nRELEASE_TARGET=" + Target + "\n")]
+    [InlineData("push", "0", "release v0.3.0", 1, "")]
+    [InlineData("push", "", "release v0.3.0", 1, "")]
+    [InlineData("pull_request", "7", "release v0.3.0", 0, "RELEASE_VERSION=0.3.0\nRELEASE_TARGET=1123456789abcdef0123456789abcdef01234567\n")]
+    [InlineData("pull_request", "7", "release v0.2.0", 1, "")]
+    public void VersionStep_OutputsTheVersionOfItsEvent_OrNothing(
+        string eventName, string runNumber, string title, int exit, string expected)
+    {
+        string output = Path.Combine(folder, "github-output");
+        File.WriteAllText(output, "");
+        Dictionary<string, string> env = EventEnv(Target);
+        env["GITHUB_EVENT_NAME"] = eventName;
+        env["GITHUB_SHA"] = Target;
+        env["GITHUB_RUN_NUMBER"] = runNumber;
+        env["PR_TITLE"] = title;
+        env["MERGE_SHA"] = "1123456789abcdef0123456789abcdef01234567";
+        env["GITHUB_OUTPUT"] = output;
+
+        (int code, _, _) = RunStep("version", "Version", env);
+
+        Assert.Equal(exit, code);
+        Assert.Equal(expected, File.ReadAllText(output));
+    }
+
+    [Theory]
+    [InlineData(DevelopScriptPath, "# Prints the version of a PRWatch develop build")]
+    [InlineData(OldPrereleasesPath, "# Prints the PRWatch develop prereleases that a release makes old")]
+    public void PrereleaseScripts_AreControlRoomsCopiesWithOnlyTheNameChanged(string path, string header)
+    {
+        string script = RepoFiles.Read(path);
+
+        Assert.StartsWith("#!/bin/sh\n" + header, script, StringComparison.Ordinal);
+        Assert.DoesNotContain("ControlRoom", script, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("v0.1.0\nv0.2.0\n", "7", "0.2.1-develop.7\n")]
+    [InlineData("v0.2.0\nv0.1.0", "7", "0.2.1-develop.7\n")]
+    [InlineData("", "7", "0.0.1-develop.7\n")]
+    [InlineData("v0.1.0\nv0.9.0-develop.3\n", "7", "0.1.1-develop.7\n")]
+    [InlineData("v0.1.0\nv9\nv9.9\nv09.0.0\n9.0.0\nxv9.0.0\nv9.0.0+b\nv9.0.0 \n", "7", "0.1.1-develop.7\n")]
+    [InlineData("v0.10.0\nv0.9.0\n", "7", "0.10.1-develop.7\n")]
+    [InlineData("v0.9.0\nv0.10.0\n", "12", "0.10.1-develop.12\n")]
+    [InlineData("v1.0.9\nv1.0.10\n", "7", "1.0.11-develop.7\n")]
+    [InlineData("v9.0.0\nv10.0.0\n", "7", "10.0.1-develop.7\n")]
+    public void DevelopVersion_IsThePatchAfterTheHighestRelease(string tags, string runNumber, string stdout)
+    {
+        (int code, string output, _) = Run(["/bin/sh", RepoFiles.PathOf(DevelopScriptPath), runNumber], tags, []);
+
+        Assert.Equal(0, code);
+        Assert.Equal(stdout, output);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData("07")]
+    [InlineData("x")]
+    public void DevelopVersion_RefusesABadRunNumber(string runNumber)
+    {
+        (int code, string output, _) = Run(["/bin/sh", RepoFiles.PathOf(DevelopScriptPath), runNumber], "", []);
+
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+    }
+
+    [Fact]
+    public void OldPrereleases_PrintsOnlyDevelopTagsAtOrBelowTheRelease_InInputOrder()
+    {
+        (int code, string output, _) = Run(["/bin/sh", RepoFiles.PathOf(OldPrereleasesPath), "0.2.1"], PrereleaseTags, []);
+
+        Assert.Equal(0, code);
+        Assert.Equal("v0.2.1-develop.7\nv0.1.9-develop.12\nv0.2.0-develop.1\n", output);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("v0.2.1")]
+    [InlineData("0.2")]
+    [InlineData("00.2.1")]
+    [InlineData("0.2.1-develop.7")]
+    [InlineData("0.2.1-rc.1")]
+    [InlineData("0.2.1\n0.2.2")]
+    public void OldPrereleases_RefusesAnArgumentThatIsNotAPlainVersion(string release)
+    {
+        (int code, string output, _) = Run(
+            ["/bin/sh", RepoFiles.PathOf(OldPrereleasesPath), release], "v0.0.1-develop.1\n", []);
+
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+    }
+
+    [Fact]
+    public void Prune_IsTheLastJob_ChecksOutTheReleaseCommit_AndHasTheTokenOnlyOnItsStep()
+    {
+        string prune = Job(Workflow(), "prune");
+
+        Assert.Contains("    needs: [version, release]\n", prune, StringComparison.Ordinal);
+        Assert.Contains("    continue-on-error: true\n", prune, StringComparison.Ordinal);
+        Assert.Contains("      RELEASE_VERSION: ${{ needs.version.outputs.release_version }}\n", prune, StringComparison.Ordinal);
+        Assert.Equal(["Check out the release commit", "Prune old prereleases"], StepNames(prune));
+        string checkout = Step(prune, "Check out the release commit");
+        Assert.Contains("          ref: ${{ needs.version.outputs.release_target }}\n", checkout, StringComparison.Ordinal);
+        Assert.Contains("          persist-credentials: false\n", checkout, StringComparison.Ordinal);
+        Assert.Equal(1, Count(prune, "GH_TOKEN"));
+        Assert.Equal(1, Count(prune, "github.token"));
+        Assert.Contains("          GH_TOKEN: ${{ github.token }}\n", Step(prune, "Prune old prereleases"), StringComparison.Ordinal);
+        Assert.DoesNotContain("secrets.", prune, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("0.2.1", "", 0, "v0.2.1-develop.7 v0.1.9-develop.12 v0.2.0-develop.1")]
+    [InlineData("0.2.1", "v0.2.1-develop.7", 0, "v0.2.1-develop.7 v0.1.9-develop.12 v0.2.0-develop.1")]
+    [InlineData("0.2.1", "list", 1, "")]
+    [InlineData("0.2.1-develop.7", "", 0, null)]
+    [InlineData("1.0.0-rc.1", "", 0, null)]
+    public void PruneStep_DeletesExactlyTheOldPrereleases(string version, string fails, int exit, string? deleted)
+    {
+        string log = Path.Combine(folder, "gh-args");
+        string tags = Path.Combine(folder, "gh-tags");
+        File.WriteAllText(log, "");
+        File.WriteAllText(tags, PrereleaseTags);
+        WriteProgram(
+            "gh",
+            "for arg in \"$@\"; do printf '%s|' \"$arg\"; done >> \"$GH_LOG\"\necho >> \"$GH_LOG\"\n" +
+            "if [ \"$2\" = list ]; then\n  [ \"$GH_FAILS\" != list ] || exit 1\n  cat \"$GH_TAGS\"\nelse\n  [ \"$3\" != \"$GH_FAILS\" ] || exit 1\nfi\n");
+        Dictionary<string, string> env = new()
+        {
+            ["RELEASE_VERSION"] = version,
+            ["GH_LOG"] = log,
+            ["GH_TAGS"] = tags,
+            ["GH_FAILS"] = fails,
+        };
+
+        (int code, string output, _) = RunStep("prune", "Prune old prereleases", env);
+
+        Assert.Equal(exit, code);
+        string list = "release|list|--limit|1000|--json|tagName,isPrerelease|--jq|.[] | select(.isPrerelease) | .tagName|\n";
+        IEnumerable<string> deletes = (deleted ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(tag => "release|delete|" + tag + "|--cleanup-tag|--yes|\n");
+        Assert.Equal(deleted is null ? "" : list + string.Concat(deletes), File.ReadAllText(log));
+        bool warned = output.Contains("::warning::Could not delete prerelease v0.2.1-develop.7", StringComparison.Ordinal);
+        Assert.Equal(fails == "v0.2.1-develop.7", warned);
+    }
+
+    [Fact]
+    public void Jobs_AfterVersionHaveNoIf_SoAFailedTestPublishesNothing()
+    {
+        string workflow = Workflow();
+        string[] jobs = ["macos-tests", "macos", "verify", "release", "prune"];
+
+        foreach (string job in jobs)
+        {
+            Assert.DoesNotMatch(@"(?m)^\s+(- )?if:", Job(workflow, job));
+        }
+
+        foreach (string job in jobs.Take(4))
+        {
+            Assert.DoesNotContain("continue-on-error", Job(workflow, job), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Updater_OnTheStableChannel_NeverTakesAPrerelease()
+    {
+        string updater = RepoFiles.Read("scripts/updater.sh");
+
+        string latest = updater[updater.IndexOf("\nlatest_tag() {\n", StringComparison.Ordinal)..];
+        latest = latest[..latest.IndexOf("\n}\n", StringComparison.Ordinal)];
+        Assert.Contains("\"$RELEASES/latest\" && printf x", latest, StringComparison.Ordinal);
+        string choice =
+            "if [ \"$CHANNEL\" = develop ]; then\n    develop_tag\nelse\n    latest_tag\n    case $TAG in\n" +
+            "        *-*) finish current ;;\n    esac\nfi\n";
+        int choiceAt = updater.IndexOf(choice, StringComparison.Ordinal);
+        int downloadAt = updater.IndexOf("\ndownload \"", StringComparison.Ordinal);
+        Assert.True(choiceAt > 0 && downloadAt > choiceAt);
+    }
+
+    [Fact]
+    public void Docs_NameThePrereleasesAndTheirRules()
+    {
+        string header = Workflow().Split("\nname: Release\n")[0];
+        Assert.DoesNotContain("stable-only", header, StringComparison.Ordinal);
+        Assert.DoesNotContain("Only this job has write permissions", header, StringComparison.Ordinal);
+        Assert.Contains("-develop.<run number>", header, StringComparison.Ordinal);
+        foreach (string file in new[] { "CLAUDE.md", "README.md" })
+        {
+            string text = RepoFiles.Read(file).Replace("\n", " ", StringComparison.Ordinal);
+            foreach (string part in new[] { "vX.Y.Z-develop.", "only `backlog.md`", "prune", "stable update channel ignores prereleases" })
+            {
+                Assert.Contains(part, file == "README.md" ? text.Replace("pruning", "prune", StringComparison.Ordinal) : text, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>For the release 0.2.1: three old develop prereleases, and tags that must all stay.</summary>
+    private const string PrereleaseTags =
+        "v0.2.1-develop.7\nv0.2.1\nv0.2.1-rc.1\nv0.2.2-develop.1\nv0.1.9-develop.12\nv0.10.0-develop.1\nv1.0.0-develop.1\n" +
+        "v0.2.0-develop.1\nv0.1.0-develop.0\nv0.1.0-develop.01\nv0.1.0-develop.1x\nv0.1.0-develop\n0.1.0-develop.1\n" +
+        "v0.1-develop.1\nv0.1.0-develop.1; echo v0.1.0-develop.2\n";
+
+    /// <summary>The environment of a version-job step: a valid merged release PR, with a fake git and uname.</summary>
+    private Dictionary<string, string> EventEnv(string head)
+    {
+        WriteProgram("uname", "printf '%s\\n' \"$FAKE_ARCH\"\n");
+        WriteProgram(
+            "git",
+            "case \"$*\" in\n" +
+            "  'rev-parse HEAD') printf '%s\\n' \"$FAKE_HEAD\" ;;\n" +
+            "  'merge-base --is-ancestor '*' origin/main') exit \"$FAKE_ON_MAIN\" ;;\n" +
+            "  'tag --list v*') printf 'v0.1.0\\nv0.2.0\\n' ;;\n" +
+            "  *) exit 2 ;;\nesac\n");
+        return new Dictionary<string, string>
+        {
+            ["FAKE_ARCH"] = "arm64",
+            ["FAKE_HEAD"] = head,
+            ["FAKE_ON_MAIN"] = "0",
+            ["GITHUB_REPOSITORY"] = "nothisisnotdaniel/prwatch",
+            ["PR_MERGED"] = "true",
+            ["PR_HEAD_REF"] = "develop",
+            ["PR_HEAD_REPO"] = "nothisisnotdaniel/prwatch",
+            ["MERGE_SHA"] = Target,
+        };
+    }
+
+    /// <summary>Writes a fake program into the test's own <c>bin</c> folder, which <see cref="RunStep"/> puts first.</summary>
+    private void WriteProgram(string name, string body)
+    {
+        string bin = Path.Combine(folder, "bin");
+        Directory.CreateDirectory(bin);
+        string path = Path.Combine(bin, name);
+        File.WriteAllText(path, "#!/bin/sh\n" + body);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    /// <summary>Runs one step's script as the runner does, with the fakes first on the PATH and copies of the
+    /// repository's scripts in a work folder of the test.</summary>
+    private (int Code, string Stdout, string Stderr) RunStep(string job, string step, Dictionary<string, string> env)
+    {
+        string work = Path.Combine(folder, "checkout");
+        string scripts = Path.Combine(work, ".github", "scripts");
+        Directory.CreateDirectory(scripts);
+        foreach (string path in new[] { ScriptPath, DevelopScriptPath, OldPrereleasesPath })
+        {
+            File.WriteAllText(Path.Combine(scripts, Path.GetFileName(path)), RepoFiles.Read(path));
+        }
+
+        env["PATH"] = Path.Combine(folder, "bin") + ":/usr/bin:/bin";
+        return Run(["/bin/bash", "-e", WriteScript(RunScript(Step(Job(Workflow(), job), step)))], "", env, work);
     }
 
     private static string Workflow()
@@ -839,8 +1155,16 @@ public sealed class ReleaseWorkflowTests : IDisposable
         using Process process = Process.Start(start)!;
         Task<string> stdout = process.StandardOutput.ReadToEndAsync();
         Task<string> stderr = process.StandardError.ReadToEndAsync();
-        process.StandardInput.Write(stdin);
-        process.StandardInput.Close();
+        try
+        {
+            process.StandardInput.Write(stdin);
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // A script that refuses its argument exits without reading stdin.
+        }
+
         if (!process.WaitForExit(ProcessLimit))
         {
             process.Kill(entireProcessTree: true);
