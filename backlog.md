@@ -21,6 +21,9 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#50](backlog/050-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85)
 - [ ] [#42](backlog/042-keep-the-login-state-after-an.md) Keep the login state after an error run that had an auth result
 - [h] [#11](backlog/011-test-prwatch-end-to-end-with.md) Test PRWatch end to end with a real PR (after: #9)
+- [h] [#61](backlog/061-run-the-attestation-check-from-release.md) Run the attestation check from release.yml's header on a release and on a develop prerelease
+- [h] [#60](backlog/060-add-a-signing-certificate-for-prwatch.md) Add a signing certificate for PRWatch releases and prereleases
+- [h] [#56](backlog/056-check-that-a-pr-is-reviewed.md) Check that a PR is reviewed while the Mac is locked
 - [x] [#12](backlog/012-verify-the-roomkit-package-signature-in.md) Verify the RoomKit package signature in CI (after: #1) → 430-roomkit-signature-ci.0c91bd8ba359453e94f1e4c8273d544b
 - [x] [#13](backlog/013-build-the-headless-allow-list-per.md) Build the headless allow-list per PR
 - [x] [#14](backlog/014-decide-whether-the-projects-setting-filters.md) Decide whether the projects setting filters factory PRs (after: #3) → 433-projects-filter-factory-prs.89a797ae58af4ecbbdfe5ffee4d07514
@@ -56,9 +59,6 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [x] [#53](backlog/053-keep-pr-reviews-working-while-the.md) Keep PR reviews working while the keychain is locked → 497-review-while-locked.11e81b4c16f8443099b5b6ea6f24dae6
 - [ ] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges
 - [ ] [#55](backlog/055-say-when-gh-s-login-failed.md) Say when gh's login failed instead of that the repository can't be reached
-- [h] [#56](backlog/056-check-that-a-pr-is-reviewed.md) Check that a PR is reviewed while the Mac is locked
 - [?] [#57](backlog/057-check-the-opened-file-descriptor-when.md) Check the opened file descriptor when reading files without following links
 - [ ] [#58](backlog/058-merge-a-release-pull-request-only.md) Merge a release pull request only on a tap (after: factory#112; #49; #54)
 - [x] [#59](backlog/059-prereleases-on-every-develop-commit.md) Prereleases on every develop commit → 509-develop-prereleases.9e5dff63fa10493b87132aa4f9787e84
-- [h] [#60](backlog/060-add-a-signing-certificate-for-prwatch.md) Add a signing certificate for PRWatch releases and prereleases
-- [h] [#61](backlog/061-run-the-attestation-check-from-release.md) Run the attestation check from release.yml's header on a release and on a develop prerelease
