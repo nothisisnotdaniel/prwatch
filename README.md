@@ -64,3 +64,13 @@ is built.
 The version is pinned exactly in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`). A version bump changes the
 csproj and `roomkit.sha256` in the same commit, and refreshes `scripts/launch-agent.sh` and `scripts/updater.sh`
 from the new package (only the block between `# roomkit:app-begin` and `# roomkit:app-end` is PRWatch's).
+
+## Releases and prereleases
+
+A merged pull request from `develop` into `main` titled `release vX.Y.Z` makes the release `vX.Y.Z`. Every push to
+`develop` whose tests pass makes a GitHub prerelease `vX.Y.Z-develop.N`, where `X.Y.Z` is the next patch after the
+highest release and `N` the number of the Release run; a push that changes only `backlog.md` or files in `backlog/`
+makes none. The stable update channel ignores prereleases. After a release `vX.Y.Z` the prereleases at or below it are
+deleted with their tags (pruning); if that fails, the release still counts.
+
+Prereleases are built like releases: ad-hoc signed, with `SHA256SUMS` and a build-provenance attestation for the tarball.

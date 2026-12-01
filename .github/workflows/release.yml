@@ -1,5 +1,5 @@
-# Builds PRWatch for macOS on Apple silicon from one release commit, in five jobs (a macOS-only, stable-only
-# subset of ControlRoom's release.yml):
+# Builds PRWatch for macOS on Apple silicon from one release commit, in six jobs (a macOS-only subset of
+# ControlRoom's release.yml):
 # - version checks the event and works out the release version and commit.
 # - macos-tests needs version: it restores (RoomKit from GitHub Packages), checks the RoomKit package, builds with
 #   -warnaserror and runs every test on the release commit (the normal build, version "dev").
@@ -16,30 +16,46 @@
 #   differ). It fails, and nothing is released, unless the downloaded tarball holds what verify built itself.
 # - release needs version, macos and verify. It downloads the artifact, checks that dist/ holds exactly the
 #   tarball and that its hash is both the one macos reported and the one verify computed, then sums, attests and
-#   publishes it. Only this job has write permissions; it builds nothing itself and has no checkout (gh names the
-#   repository through GH_REPO). So the attested bytes no longer rest only on a hash from the job that built them:
-#   a compromised macos job cannot get bytes attested that verify did not rebuild.
+#   publishes it. Only this job may attest (id-token and attestations: write), and only it and prune have
+#   contents: write; it builds nothing itself and has no checkout (gh names the repository through GH_REPO). So
+#   the attested bytes no longer rest only on a hash from the job that built them: a compromised macos job cannot
+#   get bytes attested that verify did not rebuild.
+# - prune needs version and release: after a proper release vX.Y.Z it deletes every -develop prerelease at or below
+#   X.Y.Z with its tag (.github/scripts/old-prereleases.sh). It is a job of its own because it checks out the
+#   release commit, which release must not. A failed prune only warns (continue-on-error); the release counts.
 # - The limit that remains: verify shares the runner image, the .NET SDK and the pinned RoomKit package with
 #   macos, so a fault in any of them is in both builds; and the Last-Modified strings in endpoints.json are
 #   checked only for their HTTP-date form, not for their values.
+# - A push to develop makes a prerelease vX.Y.(Z+1)-develop.<run number>, one patch above the highest release tag
+#   (.github/scripts/develop-version.sh), on the pushed commit, through the same jobs. A push that changes only
+#   backlog.md or backlog/ is skipped (paths-ignore), so it makes no prerelease. The stable channel of
+#   scripts/updater.sh ignores prereleases.
 # - A merged pull request from develop into main, titled "release vX.Y.Z", makes a release: vX.Y.Z (and its tag)
 #   on the merge commit (.github/scripts/release-version.sh). Closed-unmerged PRs, PRs from other branches and
 #   fork PRs are skipped by the version job's if:, and its first step checks the same again.
 # - The release holds prwatch-<version>-osx-arm64.tar.gz (one top folder prwatch-<version>-osx-arm64/ with the
 #   self-contained publish output, wwwroot/ included, plus updater.sh once scripts/updater.sh exists) and
 #   SHA256SUMS, plus a build-provenance attestation for the tarball (check it with:
-#   gh attestation verify <tarball> --repo nothisisnotdaniel/prwatch).
+#   gh attestation verify <tarball> --repo nothisisnotdaniel/prwatch --source-ref refs/heads/main; a prerelease's
+#   source ref is refs/heads/develop, so without --source-ref the check accepts a prerelease too).
 # - The builds are only ad-hoc signed (no signing certificate yet).
 # macos-tests, macos and verify have only contents: read and packages: read; the GITHUB_TOKEN reaches dotnet only
 # on their Restore steps (NuGetPackageSourceCredentials_github), and gh only on "Check the RoomKit package", which
 # pins the restored package's bytes (roomkit.sha256) and checks its attestation from roomkit's release.yml on main
 # before any build imports the package.
-# PR fields, job outputs and the token reach the shell only through env: blocks, never through ${{ }} inside a
-# run: script. Actions are pinned to full commit SHAs (the tag each one had is in the trailing comment), so a
-# moved tag cannot run new code with the contents: write token.
+# Refs, the run number, PR fields, job outputs and the token reach the shell only through environment variables
+# (GITHUB_REF, GITHUB_SHA, GITHUB_RUN_NUMBER and env: blocks), never through ${{ }} inside a run: script.
+# Actions are pinned to full commit SHAs (the tag each one had is in the trailing comment), so a moved tag cannot
+# run new code with the contents: write token.
 name: Release
 
 on:
+  push:
+    branches:
+      - "develop"
+    paths-ignore:
+      - "backlog.md"
+      - "backlog/**"
   pull_request:
     types:
       - "closed"
@@ -50,8 +66,8 @@ permissions: {}
 
 jobs:
   version:
-    # Runs only for a merged PR from develop in this repository.
-    if: github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository
+    # Runs only for a push to develop or a merged PR from develop in this repository.
+    if: github.event_name == 'push' || (github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository)
     # macos-15 is an Apple silicon (arm64) runner; the first step checks it.
     runs-on: macos-15
     permissions:
@@ -71,9 +87,10 @@ jobs:
         with:
           # No later step needs git credentials, so no token is left in .git/config.
           persist-credentials: false
-          # All history and tags: the tags are read by release-version.sh, and the merge commit is checked
-          # against origin/main.
+          # All history and tags: the tags are read by develop-version.sh and release-version.sh, and
+          # the merge commit is checked against origin/main.
           fetch-depth: 0
+          # A release PR builds its merge commit; empty for a push, which keeps the pushed commit.
           ref: ${{ github.event.pull_request.merge_commit_sha }}
 
       - name: Check the event
@@ -82,49 +99,83 @@ jobs:
             echo "The runner is not arm64" >&2
             exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
-            echo "Only a merged release pull request makes a release" >&2
-            exit 1
-          fi
-          if [ "$PR_MERGED" != "true" ]; then
-            echo "Pull request is not merged; nothing to release" >&2
-            exit 1
-          fi
-          if [ "$PR_HEAD_REF" != "develop" ]; then
-            echo "Release pull requests must come from develop" >&2
-            exit 1
-          fi
-          if [ "$PR_HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
-            echo "Release pull requests must come from this repository" >&2
-            exit 1
-          fi
-          case "$MERGE_SHA" in
-            '' | *[!0-9a-f]*)
-              echo "The merge commit is not a lowercase hex commit id" >&2
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/develop" ]; then
+              echo "Prereleases are made only for pushes to develop" >&2
               exit 1
-              ;;
-          esac
-          if [ "${#MERGE_SHA}" -ne 40 ]; then
-            echo "The merge commit is not 40 characters long" >&2
-            exit 1
-          fi
-          if [ "$(git rev-parse HEAD)" != "$MERGE_SHA" ]; then
-            echo "The checked-out commit is not the merge commit" >&2
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor "$MERGE_SHA" origin/main; then
-            echo "The merge commit is not on main" >&2
+            fi
+            case "$GITHUB_SHA" in
+              '' | *[!0-9a-f]*)
+                echo "The pushed commit is not a lowercase hex commit id" >&2
+                exit 1
+                ;;
+            esac
+            if [ "${#GITHUB_SHA}" -ne 40 ]; then
+              echo "The pushed commit is not 40 characters long" >&2
+              exit 1
+            fi
+            if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+              echo "The checked-out commit is not the pushed commit" >&2
+              exit 1
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            if [ "$PR_MERGED" != "true" ]; then
+              echo "Pull request is not merged; nothing to release" >&2
+              exit 1
+            fi
+            if [ "$PR_HEAD_REF" != "develop" ]; then
+              echo "Release pull requests must come from develop" >&2
+              exit 1
+            fi
+            if [ "$PR_HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+              echo "Release pull requests must come from this repository" >&2
+              exit 1
+            fi
+            case "$MERGE_SHA" in
+              '' | *[!0-9a-f]*)
+                echo "The merge commit is not a lowercase hex commit id" >&2
+                exit 1
+                ;;
+            esac
+            if [ "${#MERGE_SHA}" -ne 40 ]; then
+              echo "The merge commit is not 40 characters long" >&2
+              exit 1
+            fi
+            if [ "$(git rev-parse HEAD)" != "$MERGE_SHA" ]; then
+              echo "The checked-out commit is not the merge commit" >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$MERGE_SHA" origin/main; then
+              echo "The merge commit is not on main" >&2
+              exit 1
+            fi
+          else
+            echo "Only a push to develop or a merged release pull request makes a release" >&2
             exit 1
           fi
 
       - name: Version
         id: version
         run: |
-          if ! RELEASE_VERSION="$(git tag --list 'v*' | sh .github/scripts/release-version.sh "$PR_TITLE")"; then
-            echo "The release pull request title must be exactly 'release vX.Y.Z' for a new version" >&2
+          # Read before the pipes: without pipefail a failing git in a pipe would look like a repository without tags.
+          if ! TAGS="$(git tag --list 'v*')"; then
+            echo "Could not list the tags" >&2
             exit 1
           fi
-          RELEASE_TARGET="$MERGE_SHA"
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            # Push to develop: one patch above the highest release tag, as a prerelease.
+            if ! RELEASE_VERSION="$(printf '%s\n' "$TAGS" | sh .github/scripts/develop-version.sh "$GITHUB_RUN_NUMBER")"; then
+              echo "The run number does not make a develop version" >&2
+              exit 1
+            fi
+            RELEASE_TARGET="$GITHUB_SHA"
+          else
+            if ! RELEASE_VERSION="$(printf '%s\n' "$TAGS" | sh .github/scripts/release-version.sh "$PR_TITLE")"; then
+              echo "The release pull request title must be exactly 'release vX.Y.Z' for a new version" >&2
+              exit 1
+            fi
+            RELEASE_TARGET="$MERGE_SHA"
+          fi
           echo "RELEASE_VERSION=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
           echo "RELEASE_TARGET=$RELEASE_TARGET" >> "$GITHUB_OUTPUT"
 
@@ -460,7 +511,7 @@ jobs:
   release:
     needs: [version, macos, verify]
     # Builds nothing: it checks, sums, attests and publishes the tarball the macos job made and verify matched. It
-    # has no checkout, so no repository files sit on the runner of the one job with write permissions.
+    # has no checkout, so no repository files sit on the runner of the one job that can attest.
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -556,3 +607,46 @@ jobs:
             *-*) PRERELEASE="--prerelease" ;;
           esac
           gh release create "v$RELEASE_VERSION" "dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" dist/SHA256SUMS --title "PRWatch $RELEASE_VERSION" --generate-notes --target "$RELEASE_TARGET" $PRERELEASE
+
+  prune:
+    # Housekeeping after a proper release: deletes the -develop prereleases (and their tags) at or below the release.
+    # It runs only after the release was created, so continue-on-error cannot hide a failed release.
+    needs: [version, release]
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.release_version }}
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.release_target }}
+          persist-credentials: false
+
+      - name: Prune old prereleases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$RELEASE_VERSION" in
+            *-*)
+              echo "Version $RELEASE_VERSION is a prerelease; nothing to prune"
+              exit 0
+              ;;
+          esac
+          # The whole listing first: a listing that fails, even after printing tags, deletes nothing.
+          if ! TAGS="$(gh release list --limit 1000 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName')"; then
+            echo "Could not list the prereleases" >&2
+            exit 1
+          fi
+          # run: is bash -e without pipefail: a failed filter must fail the step (a warning).
+          set -o pipefail
+          # Tag names are external text: they reach the shell only as data, and only exact
+          # v<X.Y.Z>-develop.<n> tags at or below the release come out of the filter.
+          printf '%s\n' "$TAGS" |
+            sh .github/scripts/old-prereleases.sh "$RELEASE_VERSION" |
+            while IFS= read -r tag; do
+              echo "Deleting prerelease $tag"
+              gh release delete "$tag" --cleanup-tag --yes || echo "::warning::Could not delete prerelease $tag"
+            done

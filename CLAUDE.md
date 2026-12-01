@@ -186,7 +186,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     the block between `# roomkit:app-begin` and `# roomkit:app-end` (`ScriptTests` pins both). Install at login
     with auto-update, from `PRWatch/`: `scripts/launch-agent.sh install --release [--tailnet-host <host>]`. The
     updater ends `busy` while a review run holds `.update.lock`.
-  - `.github/workflows/`: CI on every push and PR, release on a merged `release vX.Y.Z` PR into `main` (a read-only
+  - `.github/workflows/`: CI on every push and PR, release (`release.yml`) on a merged `release vX.Y.Z` PR into
+    `main` and a prerelease `vX.Y.Z-develop.<run number>` (next patch after the highest release) on a push to
+    `develop`, except one that changes only `backlog.md` or `backlog/`. The stable update channel ignores prereleases;
+    after a release the `prune` job deletes the prereleases at or below it, with their tags. In both (a read-only
     `verify` job rebuilds the release commit and compares its tarball with `.github/scripts/compare-release.py`,
     `CompareReleaseTests`; `release` attests only bytes whose hash `verify` computed).
 - **Style:** C# like ControlRoom: file-scoped namespaces, `internal sealed` unless a type must be public, no
