@@ -62,3 +62,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [?] [#57](backlog/057-check-the-opened-file-descriptor-when.md) Check the opened file descriptor when reading files without following links
 - [ ] [#58](backlog/058-merge-a-release-pull-request-only.md) Merge a release pull request only on a tap (after: factory#112; #49; #54)
 - [x] [#59](backlog/059-prereleases-on-every-develop-commit.md) Prereleases on every develop commit → 509-develop-prereleases.9e5dff63fa10493b87132aa4f9787e84
+- [ ] [#62](backlog/062-let-a-headless-review-read-its.md) Let a headless review read its job records for review reuse (after: factory#77)
