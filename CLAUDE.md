@@ -193,9 +193,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     `release vX.Y.Z` PR into `main` and a prerelease `vX.Y.Z-develop.<run number>` (next patch after the highest
     release) on a push to `develop`, except one that changes only `backlog.md` or `backlog/`.
     The stable update channel ignores prereleases; after a release the `prune` job deletes the prereleases at or
-    below it, with their tags. In both (a read-only `verify` job rebuilds the release commit and compares its tarball with
-    `.github/scripts/compare-release.py`, `CompareReleaseTests`; `release` attests only bytes whose hash `verify`
-    computed).
+    below it, with their tags. In both (a read-only `verify` job rebuilds the release commit and compares its
+    tarball with `.github/scripts/compare-release.py`, `CompareReleaseTests`; `release` attests only bytes whose
+    hash `verify` computed).
 - **Style:** C# like ControlRoom: file-scoped namespaces, `internal sealed` unless a type must be public, no
   primary constructors, no `var`, braces on every body, camelCase private fields without `_`; 0 warnings. The web
   app is mobile first (iPhone width), works in light and dark mode and shows fixed error texts, never exception
