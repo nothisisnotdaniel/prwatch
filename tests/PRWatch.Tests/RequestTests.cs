@@ -637,6 +637,135 @@ public sealed class RequestTests
 
     // --- helpers ---------------------------------------------------------------------------------
 
+    // --- job 504: a refused base -------------------------------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Actions))]
+    public async Task RefusedBase_Is409ForReviewAndMerge_WithNothingWritten_ButNotForCancel(string action)
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 7, Sha);
+        rig.Status.Update(status => status with
+        {
+            Prs = [.. status.Prs.Select(pr => pr with { BaseRefused = true })],
+        });
+
+        using HttpResponseMessage response = await rig.Post(action, Body(action, "Alpha", 7, Sha, consent: false));
+
+        if (action == "cancel")
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        else
+        {
+            await AssertError(response, HttpStatusCode.Conflict, "base_refused");
+            Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs")));
+            Assert.Empty(rig.Status.Current.Taps);
+        }
+    }
+
+    // --- job 560: a release PR merges only on a Merge tap for the head the user saw --------------------
+
+    [Fact]
+    public async Task ReleaseMerge_WithTheShownHead_WritesAMergeRequestForThatHead()
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 7, Sha);
+        rig.Status.Update(status => status with { Prs = [.. status.Prs.Select(pr => pr with { Release = true })] });
+
+        using HttpResponseMessage response = await rig.Post("merge", Body("merge", "Alpha", 7, Sha, consent: false));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertRequestFile(Path.Combine(rig.Root, "factory", "prs", "Alpha-7", "request.json"), "merge", Sha, false);
+        Assert.Equal("merge", Assert.Single(rig.Status.Current.Prs).Request);
+    }
+
+    [Fact]
+    public async Task ReleaseMerge_WithAnotherHead_Is409StaleRequest_AndWritesNothing()
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 7, Sha);
+        rig.Status.Update(status => status with { Prs = [.. status.Prs.Select(pr => pr with { Release = true })] });
+
+        using HttpResponseMessage response = await rig.Post(
+            "merge", Body("merge", "Alpha", 7, WatcherRig.ShaB, consent: false));
+
+        await AssertError(response, HttpStatusCode.Conflict, "stale_request");
+        Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs")));
+        Assert.Empty(rig.Status.Current.Taps);
+        Assert.Null(Assert.Single(rig.Status.Current.Prs).Request);
+    }
+
+    [Fact]
+    public async Task ReleaseMerge_TappedForHeadA_AfterAPushToB_OffersNoMerge_UntilACleanRoundForB_AndStartsNoRun()
+    {
+        JsonObject Release(string head, JsonObject? round, string? request)
+        {
+            JsonObject pr = WatcherRig.Pr("Alpha", 1, head: head, request: request, round: round);
+            pr["base"] = "main";
+            pr["release"] = true;
+            pr["title"] = Title;
+            pr["author"] = Author;
+            return pr;
+        }
+
+        const string B = WatcherRig.ShaB;
+        JsonObject settings = new()
+        {
+            ["quietMinutes"] = 0,
+            ["autoReviewTrusted"] = false,
+            ["autoMergeTrusted"] = true,
+        };
+        using Rig rig = await Rig.Start(enabled: true, settings: settings,
+            poll: Release(Sha, WatcherRig.Round(1, Sha, current: true, clean: true, commented: true), null));
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Status.Current.LastPoll is not null), "the first poll");
+        Assert.Equal(["merge"], TapsOf(await rig.Client.GetStringAsync("/api/prs")));
+
+        // The author pushes B; the next poll shows B with the merge request of the tap for A still in the folder.
+        FakeJobPy.SetOutput(rig.Root, "{\"prs\":["
+            + Release(B, WatcherRig.Round(1, Sha, current: false, clean: true, commented: true), "merge").ToJsonString()
+            + "],\"skipped\":[]}");
+        using (HttpResponseMessage response = await rig.Post("merge", Body("merge", "Alpha", 1, Sha, consent: false)))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        await WatcherRig.WaitFor(
+            () => Task.FromResult(rig.Status.Current.Prs is [{ HeadSha: var head }] && head == B), "the poll of head B");
+        Assert.Equal(new TapStatus { Action = "merge", HeadSha = Sha, At = rig.Factory.Clock.GetUtcNow() },
+            rig.Status.Current.Taps["Alpha-1"]);
+        string view = await rig.Client.GetStringAsync("/api/prs");
+        using (JsonDocument document = JsonDocument.Parse(view))
+        {
+            JsonElement pr = Assert.Single(document.RootElement.GetProperty("prs").EnumerateArray());
+            Assert.True(pr.GetProperty("release").GetBoolean());
+            Assert.True(pr.GetProperty("requestUnused").GetBoolean());
+        }
+
+        Assert.DoesNotContain("merge", TapsOf(view));
+        Assert.Empty(rig.Runner.Calls);
+
+        // A current clean round for B offers Merge again.
+        int polls = FakeJobPy.Calls(rig.CallsFile).Count;
+        FakeJobPy.SetOutput(rig.Root, "{\"prs\":["
+            + Release(B, WatcherRig.Round(2, B, current: true, clean: true, commented: true), "merge").ToJsonString()
+            + "],\"skipped\":[]}");
+        rig.Factory.Services.GetRequiredService<Watcher>().PollSoon();
+        await WatcherRig.WaitFor(
+            () => Task.FromResult(rig.Status.Current.Prs is [{ Round.HeadSha: var round }] && round == B),
+            "the poll of B's round");
+        Assert.True(FakeJobPy.Calls(rig.CallsFile).Count > polls);
+        Assert.Equal(["merge"], TapsOf(await rig.Client.GetStringAsync("/api/prs")));
+        Assert.Empty(rig.Runner.Calls);
+    }
+
+    private static string[] TapsOf(string view)
+    {
+        using JsonDocument document = JsonDocument.Parse(view);
+        return [.. Assert.Single(document.RootElement.GetProperty("prs").EnumerateArray())
+            .GetProperty("actions").EnumerateArray().Select(action => action.GetString()!)];
+    }
+
     private static string Body(string action, string project, int number, string head, bool consent)
     {
         JsonObject body = new() { ["project"] = project, ["number"] = number, ["headSha"] = head };
@@ -695,14 +824,18 @@ public sealed class RequestTests
 
         public StatusStore Status => Factory.Services.GetRequiredService<StatusStore>();
 
+        public FakeReviewRunner Runner { get; } = new();
+
+        /// <param name="settings">Adds to or overrides the settings written while <paramref name="enabled"/>.</param>
+        /// <param name="poll">The fake poll's first PR (else PR Alpha-1 at <see cref="Sha"/>).</param>
         public static async Task<Rig> Start(bool withRoot = true, bool enabled = false, string? folder = null,
-            string? root = null)
+            string? root = null, JsonObject? settings = null, JsonObject? poll = null)
         {
             PrWatchFactory factory = folder is null ? new PrWatchFactory() : new PrWatchFactory(folder, ownsFolder: false);
             string factoryRoot = root ?? TestFactoryRoot.Create(factory.TempFolder);
             string calls = Path.Combine(factory.TempFolder, "poll-calls.jsonl");
             FakeJobPy.Write(factoryRoot, calls);
-            JsonObject pr = WatcherRig.Pr("Alpha", 1);
+            JsonObject pr = poll ?? WatcherRig.Pr("Alpha", 1);
             pr["title"] = Title;
             pr["author"] = Author;
             FakeJobPy.SetOutput(factoryRoot, "{\"prs\":[" + pr.ToJsonString() + "],\"skipped\":[]}");
@@ -714,18 +847,23 @@ public sealed class RequestTests
 
             if (enabled)
             {
-                JsonObject settings = new()
+                JsonObject written = new()
                 {
                     ["enabled"] = true,
                     ["factoryRoot"] = factoryRoot,
                     ["claudePath"] = TestFactoryRoot.FakeClaude(factory.TempFolder),
                 };
-                File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName), settings.ToJsonString());
+                foreach (KeyValuePair<string, JsonNode?> setting in settings ?? [])
+                {
+                    written[setting.Key] = setting.Value?.DeepClone();
+                }
+
+                File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName), written.ToJsonString());
             }
 
             factory.TestServices = services =>
             {
-                services.AddSingleton<IReviewRunner>(new FakeReviewRunner());
+                services.AddSingleton<IReviewRunner>(rig.Runner);
                 services.AddSingleton<ILoggerProvider>(rig.Log);
             };
             rig.Client = factory.CreateTokenClient();

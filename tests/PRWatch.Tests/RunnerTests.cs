@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -28,10 +29,11 @@ public sealed class RunnerTests
     // --- AC-3: the process -----------------------------------------------------------------------
 
     [Theory]
-    [InlineData(null, "sonnet")]
-    [InlineData("cheap", "haiku")]
+    [InlineData(null, "sonnet", false)]
+    [InlineData("cheap", "haiku", false)]
+    [InlineData(null, "sonnet", true)]
     public async Task Start_RunsTheResolvedClaude_WithTheArgvCwdStdinAndOnlyTheFixedEnvironment(string? mode,
-        string model)
+        string model, bool autoMerge)
     {
         Dictionary<string, string> variables = new(StringComparer.Ordinal)
         {
@@ -52,6 +54,7 @@ public sealed class RunnerTests
         }
 
         rig.Watch.Change("{\"maxBudgetUsd\":0.5}");
+        rig.Watch.Change("{\"autoMergeTrusted\":" + (autoMerge ? "true" : "false") + "}");
         FakeClaude.SetStream(rig.Claude, Result());
 
         Assert.True(rig.Runner.TryStart(Alpha1));
@@ -75,7 +78,7 @@ public sealed class RunnerTests
         Assert.Equal(prs, env.GetProperty("FACTORY_PRS_DIR").GetString());
         Assert.Equal("1", env.GetProperty("FACTORY_PR_HEADLESS").GetString());
         Assert.Equal(PollRunner.FixedPath, env.GetProperty("PATH").GetString());
-        FakeGit.AssertEnvironment(env, new Dictionary<string, string>(FakeGit.ExpectedVariables(rig.Gh))
+        Dictionary<string, string> expected = new(FakeGit.ExpectedVariables(rig.Gh))
         {
             ["HOME"] = "/h-test",
             ["USER"] = "u-test",
@@ -83,7 +86,13 @@ public sealed class RunnerTests
             ["PATH"] = PollRunner.FixedPath,
             ["FACTORY_PRS_DIR"] = prs,
             ["FACTORY_PR_HEADLESS"] = "1",
-        });
+        };
+        if (autoMerge)
+        {
+            expected["FACTORY_PR_AUTOMERGE"] = "1";
+        }
+
+        FakeGit.AssertEnvironment(env, expected);
         Assert.False(env.TryGetProperty(Secret, out _));
         Assert.False(env.TryGetProperty("PRWATCH_TEST_SECRET", out _));
         Assert.False(Directory.Exists(prs));
@@ -138,13 +147,244 @@ public sealed class RunnerTests
     /// variables.</summary>
     private static void AssertOnlyTheFixedEnvironment(JsonElement env)
     {
-        string[] allowed = ["HOME", "USER", "TMPDIR", "FACTORY_PRS_DIR", "FACTORY_PR_HEADLESS", "PATH"];
+        string[] allowed =
+            ["HOME", "USER", "TMPDIR", "FACTORY_PRS_DIR", "FACTORY_PR_HEADLESS", "FACTORY_PR_AUTOMERGE", "PATH"];
         foreach (JsonProperty property in env.EnumerateObject())
         {
             Assert.True(allowed.Contains(property.Name) || FakeGit.ExpectedVariables("").ContainsKey(property.Name)
                 || InterpreterVariables.Contains(property.Name),
                 "passed on: " + property.Name);
         }
+    }
+
+    // --- job 556: FACTORY_PR_AUTOMERGE follows the autoMergeTrusted setting ---------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Start_PassesAutoMerge_OnlyWhileTheSettingIsOn(bool autoMerge)
+    {
+        using Rig rig = new();
+        if (autoMerge)
+        {
+            rig.Watch.Change("{\"autoMergeTrusted\":true}");
+        }
+
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        if (autoMerge)
+        {
+            Assert.Equal("1", env.GetProperty(ClaudeReviewRunner.AutoMergeVariable).GetString());
+        }
+        else
+        {
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        }
+
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    [Fact]
+    public async Task Start_WithTheSettingOff_PassesNoAutoMerge_ThoughPrWatchsOwnEnvironmentHoldsIt()
+    {
+        using Rig rig = new(readVariable: name => name == "FACTORY_PR_AUTOMERGE" ? "1" : null);
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        Assert.False(env.TryGetProperty("FACTORY_PR_AUTOMERGE", out _));
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    [Fact]
+    public async Task Start_TakesAutoMergeFromTheSettingAtTheStart_NotFromALaterChange()
+    {
+        using Rig rig = new();
+        rig.Watch.Change("{\"autoMergeTrusted\":true}");
+        FakeClaude.SetStream(rig.Claude, "#wait", Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Calls().Count == 1), "the first run to start");
+        rig.Watch.Change("{\"autoMergeTrusted\":false}");
+        FakeClaude.Release(rig.Claude);
+        await rig.WaitForEnd("Alpha-1");
+
+        FakeClaude.SetStream(rig.Claude, Result());
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
+        await rig.WaitForEnd("Alpha-2");
+
+        IReadOnlyList<JsonElement> calls = rig.Calls();
+        Assert.Equal(2, calls.Count);
+        Assert.Equal("1", calls[0].GetProperty("env").GetProperty("FACTORY_PR_AUTOMERGE").GetString());
+        Assert.False(calls[1].GetProperty("env").TryGetProperty("FACTORY_PR_AUTOMERGE", out _));
+    }
+
+    // --- job 560: a release PR's run never gets FACTORY_PR_AUTOMERGE ------------------------------
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    public async Task Start_WithAutoMergeOn_PassesNoAutoMerge_ForAReleasePickOrAStoredReleasePr(bool pickRelease,
+        bool storedRelease, bool expected)
+    {
+        using Rig rig = new();
+        rig.Watch.Change("{\"autoMergeTrusted\":true}");
+        rig.Watch.Status.Update(status => status with
+        {
+            Prs =
+            [
+                new PrStatus
+                {
+                    Project = "Alpha", Number = 1, Title = "t", Author = "a", HeadSha = Alpha1.HeadSha,
+                    HeadSeenAt = rig.Watch.Clock.GetUtcNow(), Trusted = true, Release = storedRelease,
+                },
+            ],
+        });
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Release = pickRelease }));
+
+        await rig.WaitForEnd("Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        if (expected)
+        {
+            Assert.Equal("1", env.GetProperty(ClaudeReviewRunner.AutoMergeVariable).GetString());
+        }
+        else
+        {
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        }
+
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    /// <summary>AC-5: a new instance on a data folder whose status holds a release PR shows it as a release with
+    /// Merge before any poll, and its first run (here a pick that does not say release, while the poll is held)
+    /// gets no <c>FACTORY_PR_AUTOMERGE</c> though <c>autoMergeTrusted</c> is on.</summary>
+    [Fact]
+    public async Task Restart_WithAStoredReleasePr_ShowsMergeAndItsFirstRunGetsNoAutoMerge()
+    {
+        using PrWatchFactory factory = new();
+        string root = TestFactoryRoot.Create(factory.TempFolder);
+        FakeJobPy.Write(root, Path.Combine(factory.TempFolder, "poll-calls.jsonl"));
+        FakeJobPy.SetOutput(root, "{\"prs\":[],\"skipped\":[]}");
+        FakeJobPy.Hold(root);
+        try
+        {
+            string calls = Path.Combine(factory.TempFolder, "claude-calls.jsonl");
+            string claude = FakeClaude.Write(Path.Combine(factory.TempFolder, "claude-bin"), calls);
+            FakeClaude.SetStream(claude, Result());
+            FakeGit.UseGh(factory, Path.Combine(factory.TempFolder, "gh-bin"));
+            factory.FactoryRoot = root;
+            string data = factory.CreateDataFolder();
+            RoundStatus round = new() { K = 1, HeadSha = Sha, Current = true, Clean = true, Commented = true, Tests = "pass" };
+            Status stored = Status.Initial with
+            {
+                Prs =
+                [
+                    new PrStatus
+                    {
+                        Project = "Alpha", Number = 1, Title = "release v1.2.0", Author = "dev", HeadSha = Sha,
+                        HeadSeenAt = FakeClock.DefaultNow.AddHours(-1), Trusted = true, Round = round, Release = true,
+                    },
+                ],
+            };
+            File.WriteAllBytes(Path.Combine(data, StatusStore.FileName),
+                JsonSerializer.SerializeToUtf8Bytes(stored, PrWatchJson.FileOptions));
+            JsonObject settings = new()
+            {
+                ["enabled"] = false,
+                ["factoryRoot"] = root,
+                ["claudePath"] = claude,
+                ["autoMergeTrusted"] = true,
+            };
+            File.WriteAllText(Path.Combine(data, SettingsStore.FileName), settings.ToJsonString());
+            using HttpClient client = factory.CreateTokenClient();
+
+            using (JsonDocument view = JsonDocument.Parse(await client.GetStringAsync("/api/prs").WaitAsync(WatcherRig.Bound)))
+            {
+                JsonElement pr = Assert.Single(view.RootElement.GetProperty("prs").EnumerateArray());
+                Assert.True(pr.GetProperty("release").GetBoolean());
+                Assert.Equal("[\"merge\"]", pr.GetProperty("actions").GetRawText());
+            }
+
+            using (HttpResponseMessage posted = await client.PostAsync("/api/settings",
+                new StringContent("{\"enabled\":true}", Encoding.UTF8, "application/json")).WaitAsync(WatcherRig.Bound))
+            {
+                Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+            }
+
+            await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(root)), "the held poll");
+            StatusStore status = factory.Services.GetRequiredService<StatusStore>();
+            Assert.Null(status.Current.LastPoll);
+            Assert.True(factory.Services.GetRequiredService<IReviewRunner>().TryStart(Alpha1));
+            await WatcherRig.WaitFor(() => Task.FromResult(
+                status.Current.Runs.TryGetValue("Alpha-1", out RunStatus? run) && run.EndedAt is not null), "the run's end");
+
+            JsonElement env = Assert.Single(FakeJobPy.Calls(calls)).GetProperty("env");
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+            Assert.Null(status.Current.LastPoll);
+        }
+        finally
+        {
+            // Released before the factory is disposed, on every path, so the held poll never outlives the test.
+            FakeJobPy.Release(root);
+        }
+    }
+
+    // --- job 552: the job's Read rule follows the pick's polled job -------------------------------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("123-demo-job")]
+    [InlineData("552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9")]
+    public async Task Start_AddsTheJobReadRule_AsTheLastAllowedTool_OnlyForAPickWithAJob(string? job)
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Job = job }));
+
+        await rig.WaitForEnd("Alpha-1");
+        string[] argv = [.. Assert.Single(rig.Calls()).GetProperty("argv").EnumerateArray()
+            .Select(item => item.GetString()!)];
+        // --allowedTools takes the rules as separate arguments, up to --disallowedTools.
+        int from = Array.IndexOf(argv, "--allowedTools");
+        int to = Array.IndexOf(argv, "--disallowedTools");
+        string[] allowed = argv[(from + 1)..to];
+        string[] expected =
+        [
+            "Bash(python3 factory/tools/job.py pr *)",
+            "Read(factory/prs/**)",
+            "Write(factory/prs/Alpha-1/round-*/*)",
+            "Edit(factory/prs/Alpha-1/round-*/*)",
+            "Agent",
+        ];
+        Assert.Equal(job is null ? expected : [.. expected, "Read(factory/jobs/" + job + "/**)"], allowed);
+        Assert.Equal(ClaudeArgs.DisallowedTools, argv[(to + 1)..]);
+        Assert.Single(argv, item => item == "--allowedTools");
+        Assert.DoesNotContain(argv, item => item.StartsWith("Read(factory/jobs/", StringComparison.Ordinal)
+            && job is null);
+    }
+
+    [Fact]
+    public void Start_WithAJobThatIsNoJobId_StartsNothing()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.False(rig.Runner.TryStart(Alpha1 with { Job = "../x" }));
+
+        Assert.Equal(StatusError.RunFailed, rig.Watch.Status.Current.LastError?.Code);
+        Assert.Empty(rig.Calls());
     }
 
     // --- job 497: the git variables need a gh ---------------------------------------------------
@@ -1279,6 +1519,96 @@ public sealed class RunnerTests
     }
 
     /// <summary>Waits until the grandchild of <c>#orphan</c> has written its pid and returns it.</summary>
+    // --- job 504: the reason ------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(null, false, true)]
+    [InlineData("review", false, true)]
+    [InlineData("merge", false, false)]
+    [InlineData("cancel", false, false)]
+    [InlineData(null, true, false)]
+    public async Task Reason_IsTheSanitizedTextOfTheLastResult_OfAReviewRunOnly(string? request, bool auth, bool kept)
+    {
+        const string Planted = "ghp_PLANTEDsecret0123456789abcdefghijkl";
+        const string Stderr = "STDERR-PLANTED";
+        using Rig rig = new();
+        FakeClaude.SetStderr(rig.Claude, Stderr);
+        FakeClaude.SetStream(rig.Claude, Result(text: "first"),
+            Result(text: auth ? "Please run /login " + Planted : "fetch failed\n" + Planted, isError: true));
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Request = request }));
+
+        await rig.WaitForEnd("Alpha-1");
+        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        Assert.Equal(kept ? "fetch failed [redacted]" : null, run.Reason);
+        Assert.Equal(auth ? RunStatus.Auth : RunStatus.Error, run.Result);
+        foreach (string file in Directory.EnumerateFiles(rig.Watch.DataFolder))
+        {
+            string text = File.ReadAllText(file);
+            Assert.DoesNotContain("PLANTED", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Reason_OfAResultThatIsNoValidText_IsNull_AndTheRunEndsAsUsual()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result(text: "first"),
+            Result(text: "PLACEHOLDER").Replace("PLACEHOLDER", "\\ud800", StringComparison.Ordinal));
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        Assert.Null(run.Reason);
+        Assert.Equal(RunStatus.Ok, run.Result);
+    }
+
+    [Fact]
+    public async Task Reason_IsKeptForThe20NewestRunsOnly()
+    {
+        using Rig rig = new();
+        rig.Watch.Status.Update(status => status with
+        {
+            Runs = status.Runs.AddRange(Enumerable.Range(1, 20).Select(number => KeyValuePair.Create(
+                "Alpha-" + (100 + number),
+                new RunStatus { EndedAt = rig.Watch.Clock.GetUtcNow().AddHours(-number), Reason = "r" + number }))),
+        });
+        FakeClaude.SetStream(rig.Claude, Result(text: "newest"));
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        ImmutableSortedDictionary<string, RunStatus> runs = rig.Watch.Status.Current.Runs;
+        Assert.Equal(21, runs.Count);
+        Assert.Equal("newest", runs["Alpha-1"].Reason);
+        Assert.Equal("r19", runs["Alpha-119"].Reason);
+        Assert.Null(runs["Alpha-120"].Reason);
+    }
+
+    [Fact]
+    public async Task Retried_IsSetByARetry_KeptForTheHead_AndGoneForANewHead()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+        List<bool> retried = [];
+
+        foreach (ReviewPick pick in new[]
+        {
+            Alpha1, Alpha1 with { Retry = true, Request = "review" }, Alpha1 with { Request = "review" },
+            Alpha1 with { HeadSha = WatcherRig.ShaB },
+        })
+        {
+            Assert.True(rig.Runner.TryStart(pick));
+            await rig.WaitForEnd("Alpha-1");
+            rig.Watch.Clock.Advance(TimeSpan.FromHours(1));
+            retried.Add(rig.Watch.Status.Current.Runs["Alpha-1"].Retried);
+        }
+
+        Assert.Equal([false, true, true, false], retried);
+        Assert.Null(rig.Watch.Status.Current.Runs["Alpha-1"].Failed);
+    }
+
     private static async Task<int> WaitForTheOrphan(Rig rig)
     {
         await WatcherRig.WaitFor(() => Task.FromResult(FakeClaude.OrphanPid(rig.Claude) is not null),

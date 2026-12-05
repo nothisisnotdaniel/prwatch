@@ -99,7 +99,7 @@ public sealed partial class WebAppTests
         Assert.Contains("const TokenKey = \"prwatch-token\";", room, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"const PushAppTexts = \{[^}]*\bhomeScreen: ""[^""]+"",[^}]*\bdenied: ""[^""]+"","), room);
         Assert.Matches(new Regex(@"const CacheVersion = ""v\d+"";"), room);
-        Assert.Contains("const CacheVersion = \"v3\";", room, StringComparison.Ordinal);
+        Assert.Contains("const CacheVersion = \"v4\";", room, StringComparison.Ordinal);
         Assert.Contains("const CacheName = \"prwatch-shell-\" + CacheVersion;", room, StringComparison.Ordinal);
         Assert.Contains("const Shell = [", room, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"const PushAppTitles = \{[^}]*\bupdated: ""[^""]+"","), room);
@@ -262,7 +262,7 @@ public sealed partial class WebAppTests
         Assert.Contains("return sha.slice(0, ShortSha);", app, StringComparison.Ordinal);
         Assert.Contains("label + \" · \" + head", app, StringComparison.Ordinal);
         Assert.Contains(
-            "const confirm = action === \"consent\" ? Texts.confirmConsent : action === \"merge\" ? Texts.confirmMerge : \"\";",
+            "const confirm = action === \"consent\" ? Texts.confirmConsent : action === \"merge\" ? confirmMerge(pr.release) : \"\";",
             app, StringComparison.Ordinal);
         Assert.Contains("if (!armedFor(action, pr)) {", app, StringComparison.Ordinal);
         Assert.Contains("button.textContent = confirm + head;", app, StringComparison.Ordinal);
@@ -282,7 +282,7 @@ public sealed partial class WebAppTests
         Assert.Single(Regex.Matches(app, @"let armed = null;"));
         Assert.Matches(new Regex(
             @"disarm\(\);\s*armed = \{ project: pr\.project, number: pr\.number, action: action, headSha: pr\.headSha,"
-            + @"\s*until: Date\.now\(\) \+ ArmSeconds \* 1000 \};"), button);
+            + @"\s*release: pr\.release === true, until: Date\.now\(\) \+ ArmSeconds \* 1000 \};"), button);
 
         // AC-2: a timer of ArmSeconds disarms, and the disarm draws the button unarmed.
         Assert.Contains("armTimer = setTimeout(disarm, ArmSeconds * 1000);", button, StringComparison.Ordinal);
@@ -330,7 +330,7 @@ public sealed partial class WebAppTests
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
-        AssertMapHas(app, "RequestErrors", ["invalid_request", "unknown_pr", "stale_request", "write_failed"]);
+        AssertMapHas(app, "RequestErrors", ["invalid_request", "unknown_pr", "stale_request", "base_refused", "write_failed"]);
         AssertMapHas(app, "SettingsErrors", ["invalid_settings", "save_failed"]);
         AssertMapHas(app, "SettingsFieldErrors", [.. SettingsRules.FieldNames, SettingsRules.UnknownKey]);
         Assert.Matches(new Regex(@"const NetworkError = ""[^""]+"";"), app);
@@ -356,7 +356,7 @@ public sealed partial class WebAppTests
             "const RequestUnused = \"The last run did not use this request. Tap again to send it once more.\";",
             app, StringComparison.Ordinal);
         Assert.Contains(
-            "  if (pr.request && pr.requestUnused === true) {\n"
+            "  } else if (pr.request && pr.requestUnused === true) {\n"
             + "    row.append(element(\"p\", \"pr-request\", RequestUnused));\n"
             + "  } else if (pr.request) {\n"
             + "    row.append(element(\"p\", \"pr-request\", textFor(Requests, pr.request, Fallback)));\n"
@@ -364,6 +364,66 @@ public sealed partial class WebAppTests
             app, StringComparison.Ordinal);
         // element() sets its text through textContent only.
         Assert.Contains("node.textContent = text;", app, StringComparison.Ordinal);
+    }
+
+    // --- job 504 -----------------------------------------------------------------------------------
+
+    [Fact]
+    public void AppJs_ShowsAFailedReview_WithItsReason_ThroughTextContent()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        foreach (string line in new[]
+        {
+            "reviewFailed: \"Review failed.\"",
+            "no_round: \"ended without a finished review\"",
+            "retries: \" PRWatch tries once more on its own.\"",
+            "waitsForTap: \" PRWatch waits for your tap.\"",
+            "reason: \"Reason: \"",
+            "row.append(element(\"p\", \"pr-failed\", Texts.reviewFailed + failedNext(pr)));",
+            "row.append(element(\"p\", \"pr-reason\", Texts.reason + capped(pr.run.reason, MaxReason)));",
+            "return pr.run.willRetry === true ? Texts.retries : Texts.waitsForTap;",
+        })
+        {
+            Assert.Contains(line, app, StringComparison.Ordinal);
+        }
+
+        // A long reason wraps within the row.
+        Assert.Contains("overflow-wrap: anywhere", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_OffersReviewAgain_OnOneTap_WithoutConsent()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        foreach (string line in new[]
+        {
+            "reviewAgain: \"Review again\"",
+            "reviewNow: \"Review now\"",
+            "return again ? Texts.reviewAgain : Texts.reviewNow;",
+            "const label = action === \"review\" ? reviewLabel(pr) : actionLabel(action, pr.release);",
+            "  } else if (action === \"review\") {\n    body.consent = false;\n  }",
+            "for (const action of [\"consent\", \"review\", \"merge\", \"cancel\"])",
+        })
+        {
+            Assert.Contains(line, app, StringComparison.Ordinal);
+        }
+
+        Assert.Single(app.Split("consent = true").Skip(1));
+    }
+
+    [Fact]
+    public void AppJs_ShowsAFixedTextForARefusedBase()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        Assert.Contains("\"PRWatch reviews only pull requests into main here.", app, StringComparison.Ordinal);
+        Assert.Contains("\"PRWatch reviews only pull requests into develop here.", app, StringComparison.Ordinal);
+        Assert.Contains(
+            "row.append(element(\"p\", \"pr-base\", pr.project === \"factory\" ? BaseRefusedFactory : BaseRefusedProject));",
+            app, StringComparison.Ordinal);
+        Assert.DoesNotContain("pr.base)", app, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -494,6 +554,149 @@ public sealed partial class WebAppTests
             Assert.True(constant.Success, arg);
             Assert.StartsWith("/api/", constant.Groups["path"].Value, StringComparison.Ordinal);
         }
+    }
+
+    // --- job 552: job line, outcome label, release label, rework command and Copy -----------------
+
+    [Fact]
+    public void AppJs_HasFixedTextsForTheJobOutcomeReleaseAndCopy()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        foreach (string line in new[]
+        {
+            "  job: \"job \",",
+            "  release: \"release\",",
+            "  needsRework: \"needs rework\",",
+            "  reviewsReused: \"reviews reused\",",
+            "  fullReview: \"full review\",",
+            "  copy: \"Copy\",",
+            "  copied: \"Copied\",",
+            "  copyFailed: \"Copy failed\",",
+        })
+        {
+            Assert.Contains(line, Body(app, "const Texts ="), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void AppJs_NamesMergeOnAReleasePr_MergeRelease_AlsoWhenDisarmed()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        // Scope (app.js): Merge on a release PR reads the fixed text "Merge release", in the button and after a disarm.
+        Assert.Contains("  mergeRelease: \"Merge release\",", Body(app, "const Texts ="), StringComparison.Ordinal);
+        string label = Body(app, "function actionLabel(action, release)");
+        Assert.Contains("if (action === \"merge\") {\n    return release === true ? Texts.mergeRelease : Texts.merge;",
+            label, StringComparison.Ordinal);
+        Assert.Contains("const label = actionLabel(armed.action, armed.release);", Body(app, "function disarm()"),
+            StringComparison.Ordinal);
+        Assert.Contains("actionLabel(action, pr.release)", Body(app, "function actionButton(action, pr)"),
+            StringComparison.Ordinal);
+        Assert.Contains("  confirmMergeRelease: \"Tap again to merge release \",", Body(app, "const Texts ="),
+            StringComparison.Ordinal);
+        Assert.Contains("return release === true ? Texts.confirmMergeRelease : Texts.confirmMerge;",
+            Body(app, "function confirmMerge(release)"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsTheJobLine_OnlyForAValidJobId_ThroughTextContent()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        string row = Body(app, "function prRow(pr)");
+
+        Assert.Contains(
+            "const JobId = /^[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\\.[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})?$/;",
+            app, StringComparison.Ordinal);
+        Assert.Contains("return typeof value === \"string\" && JobId.test(value) ? value : null;",
+            Body(app, "function jobId(value)"), StringComparison.Ordinal);
+        Assert.Contains("const job = jobId(pr.job);", row, StringComparison.Ordinal);
+        Assert.Contains("row.append(element(\"p\", \"pr-job\", Texts.job + job));", row, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsReleaseNextToTheRoundText()
+    {
+        string row = Body(RepoFiles.Read("src/PRWatch/wwwroot/app.js"), "function prRow(pr)");
+
+        int roundText = row.IndexOf("round.append(element(\"span\", \"\", roundText(pr.round)));", StringComparison.Ordinal);
+        int release = row.IndexOf("if (pr.release === true) {", StringComparison.Ordinal);
+        int chip = row.IndexOf("round.append(element(\"span\", \"chip chip-release\", Texts.release));",
+            StringComparison.Ordinal);
+        Assert.True(roundText > 0 && roundText < release && release < chip, "release follows the round text");
+        Assert.Contains("row.append(...outcomeNodes(pr));", row, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsAtMostOneOutcome_NeedsReworkFirst_ThenReuseOnlyForACurrentRound()
+    {
+        string outcome = Body(RepoFiles.Read("src/PRWatch/wwwroot/app.js"), "function outcomeNodes(pr)");
+
+        string[] order =
+        [
+            "const command = reworkCommand(pr.rework);",
+            "if (command !== null) {",
+            "box.append(element(\"p\", \"chip chip-rework\", Texts.needsRework));",
+            "line.append(element(\"code\", \"\", command));",
+            "return [box];",
+            "if (!round || round.current !== true || !round.reuse || typeof round.reuse !== \"object\") {",
+            "if (round.reuse.reused === true) {",
+            "return [element(\"p\", \"pr-outcome chip chip-reused\", Texts.reviewsReused)];",
+            "if (round.reuse.reused === false) {",
+            "box.append(element(\"p\", \"chip chip-full\", Texts.fullReview));",
+            "for (const reason of reasons.slice(0, MaxReuseReasons)) {",
+            "box.append(element(\"p\", \"pr-reuse-reason\", capped(reason, MaxReason)));",
+        ];
+        int at = 0;
+        foreach (string step in order)
+        {
+            int found = outcome.IndexOf(step, at, StringComparison.Ordinal);
+            Assert.True(found >= 0, step);
+            at = found + step.Length;
+        }
+
+        // Each branch returns at most one outcome node: three labels, else nothing.
+        Assert.DoesNotContain("textContent =", outcome, StringComparison.Ordinal);
+        Assert.Equal(3, Regex.Matches(outcome, @"return \[(box|element\()").Count);
+        Assert.Equal(5, Regex.Matches(outcome, @"return \[").Count);
+    }
+
+    [Fact]
+    public void AppJs_CopiesOnlyTheRebuiltReworkCommand_AndShowsCopyOnlyWithAClipboard()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        string rework = Body(app, "function reworkCommand(rework)");
+        string copy = Body(app, "function copyButton(command)");
+        string outcome = Body(app, "function outcomeNodes(pr)");
+
+        Assert.Contains("const job = jobId(rework.job);", rework, StringComparison.Ordinal);
+        Assert.Contains("const command = \"/factory rework \" + job + \" --from-pr\";", rework, StringComparison.Ordinal);
+        Assert.Contains("return rework.command === command ? command : null;", rework, StringComparison.Ordinal);
+
+        Assert.Contains(
+            "if (!navigator.clipboard || typeof navigator.clipboard.writeText !== \"function\") {\n    return null;\n  }",
+            copy, StringComparison.Ordinal);
+        Assert.Contains("const button = element(\"button\", \"action action-copy\", Texts.copy);", copy,
+            StringComparison.Ordinal);
+        Assert.Contains("navigator.clipboard.writeText(command)", copy, StringComparison.Ordinal);
+        Assert.DoesNotContain("fetch", copy, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(app, @"clipboard\.writeText\("));
+        Assert.Contains("const copy = copyButton(command);\n    if (copy !== null) {\n      line.append(copy);",
+            outcome, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PrWatchCss_StylesTheNewLabels_WithColoursFromTheThemeVariables()
+    {
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+
+        foreach (string rule in new[] { ".chip-reused {", ".chip-rework,\n.chip-full {", ".pr-command {", ".pr-job," })
+        {
+            Assert.Contains(rule, css, StringComparison.Ordinal);
+        }
+
+        // The Copy button is an .action button: 44 px high.
+        Assert.Contains(".pr-command code {", css, StringComparison.Ordinal);
     }
 
     private static void AssertMapHas(string app, string name, IEnumerable<string> codes)

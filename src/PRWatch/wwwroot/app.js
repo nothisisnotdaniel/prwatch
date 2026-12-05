@@ -21,7 +21,12 @@ const PullUrl = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[0-9]+$/;
 const Sha = /^[0-9a-f]{40}$/;
 const MaxTitle = 200;
 const MaxAuthor = 100;
+const MaxReason = 300;
 const ShortSha = 7;
+
+// job.py's JOB_ID, matched in full: the only job ids the page shows or puts in a rework command.
+const JobId = /^[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\.[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})?$/;
+const MaxReuseReasons = 5;
 
 const Texts = {
   sent: "Sent",
@@ -55,14 +60,30 @@ const Texts = {
   running: "Running since ",
   consent: "Consent",
   merge: "Merge",
+  mergeRelease: "Merge release",
   cancel: "Cancel",
+  reviewAgain: "Review again",
+  reviewNow: "Review now",
+  reviewFailed: "Review failed.",
+  retries: " PRWatch tries once more on its own.",
+  waitsForTap: " PRWatch waits for your tap.",
+  reason: "Reason: ",
   confirmConsent: "Tap again to consent to ",
   confirmMerge: "Tap again to merge ",
+  confirmMergeRelease: "Tap again to merge release ",
   by: "by ",
   saved: "Saved.",
   noChanges: "Nothing changed.",
   defaultMode: "Default mode",
   effectiveMode: "Reviews run in mode ",
+  job: "job ",
+  release: "release",
+  needsRework: "needs rework",
+  reviewsReused: "reviews reused",
+  fullReview: "full review",
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Copy failed",
 };
 
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
@@ -70,6 +91,7 @@ const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory root in the settings.",
   unknown_pr: "This pull request is no longer open. The list has been reloaded.",
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
+  base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
   write_failed: "PRWatch could not save the request. Try again.",
 };
 
@@ -151,6 +173,7 @@ const RunResults = {
   output_too_large: "printed too much and was stopped",
   auth: "needs a Claude login",
   stopped: "stopped when PRWatch stopped",
+  no_round: "ended without a finished review",
 };
 
 const Stages = {
@@ -179,6 +202,10 @@ const Waitings = {
   unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
   timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
 };
+
+// Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.
+const BaseRefusedFactory = "PRWatch reviews only pull requests into main here. Change the base branch on GitHub.";
+const BaseRefusedProject = "PRWatch reviews only pull requests into develop here. Change the base branch on GitHub.";
 
 const Fallback = "unknown";
 
@@ -347,7 +374,8 @@ function runText(run) {
   return parts.join(" · ");
 }
 
-// Posts a tap to its route: only the rendered row's project, number and head (Consent adds consent: true).
+// Posts a tap to its route: only the rendered row's project, number and head (Consent adds consent: true, Review
+// consent: false).
 function sendRequest(action, body) {
   const options = {
     method: "POST",
@@ -386,6 +414,8 @@ async function tap(action, pr) {
   const body = { project: pr.project, number: pr.number, headSha: pr.headSha };
   if (action === "consent") {
     body.consent = true;
+  } else if (action === "review") {
+    body.consent = false;
   }
   let response;
   try {
@@ -405,8 +435,23 @@ async function tap(action, pr) {
   await refresh();
 }
 
-function actionLabel(action) {
-  return action === "consent" ? Texts.consent : action === "merge" ? Texts.merge : Texts.cancel;
+// A Review button starts over once this head has a run or a round.
+function reviewLabel(pr) {
+  const again = (pr.run && pr.run.current === true) || (pr.round && pr.round.current === true);
+  return again ? Texts.reviewAgain : Texts.reviewNow;
+}
+
+// Merge on a release PR names the release, so the tap that ships it is never mistaken for an ordinary merge.
+function actionLabel(action, release) {
+  if (action === "merge") {
+    return release === true ? Texts.mergeRelease : Texts.merge;
+  }
+  return action === "consent" ? Texts.consent : Texts.cancel;
+}
+
+// The second Merge tap on a release names the release too.
+function confirmMerge(release) {
+  return release === true ? Texts.confirmMergeRelease : Texts.confirmMerge;
 }
 
 function armedForPr(action, pr) {
@@ -424,7 +469,7 @@ function disarm() {
     armTimer = null;
   }
   if (armed !== null && armedButton !== null && armedButton.isConnected) {
-    const label = actionLabel(armed.action);
+    const label = actionLabel(armed.action, armed.release);
     const head = shortSha(armed.headSha);
     armedButton.classList.remove("armed");
     delete armedButton.dataset.armed;
@@ -436,10 +481,10 @@ function disarm() {
 
 function actionButton(action, pr) {
   const head = shortSha(pr.headSha);
-  const label = actionLabel(action);
+  const label = action === "review" ? reviewLabel(pr) : actionLabel(action, pr.release);
   const button = element("button", "action action-" + action, label + " · " + head);
   button.type = "button";
-  const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? Texts.confirmMerge : "";
+  const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? confirmMerge(pr.release) : "";
   if (confirm && armedFor(action, pr)) {
     // A refresh inside the armed window draws the button armed again.
     button.dataset.armed = "yes";
@@ -451,7 +496,7 @@ function actionButton(action, pr) {
     disarm();
   }
   button.addEventListener("click", () => {
-    // Cancel sends on one tap.
+    // Review and Cancel send on one tap.
     if (confirm === "") {
       button.disabled = true;
       tap(action, pr);
@@ -461,7 +506,7 @@ function actionButton(action, pr) {
     if (!armedFor(action, pr)) {
       disarm();
       armed = { project: pr.project, number: pr.number, action: action, headSha: pr.headSha,
-        until: Date.now() + ArmSeconds * 1000 };
+        release: pr.release === true, until: Date.now() + ArmSeconds * 1000 };
       armedButton = button;
       button.dataset.armed = "yes";
       button.classList.add("armed");
@@ -479,6 +524,86 @@ function actionButton(action, pr) {
     tap(action, pr);
   });
   return button;
+}
+
+// A valid job id, else null.
+function jobId(value) {
+  return typeof value === "string" && JobId.test(value) ? value : null;
+}
+
+// The rework command, rebuilt from the job id and compared with the server's: never free text.
+function reworkCommand(rework) {
+  if (!rework || typeof rework !== "object") {
+    return null;
+  }
+  const job = jobId(rework.job);
+  if (job === null) {
+    return null;
+  }
+  const command = "/factory rework " + job + " --from-pr";
+  return rework.command === command ? command : null;
+}
+
+// The Copy button: shown only when the browser has a clipboard; it copies the rework command and nothing else.
+function copyButton(command) {
+  if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+    return null;
+  }
+  const button = element("button", "action action-copy", Texts.copy);
+  button.type = "button";
+  // "Copied" or "Copy failed" is read out by screen readers.
+  button.ariaLive = "polite";
+  button.addEventListener("click", () => {
+    navigator.clipboard.writeText(command).then(
+      () => { button.textContent = Texts.copied; },
+      () => { button.textContent = Texts.copyFailed; });
+  });
+  return button;
+}
+
+// At most one outcome label: needs rework, else (only for a current round) reviews reused or full review with
+// each reason on its own line.
+function outcomeNodes(pr) {
+  const command = reworkCommand(pr.rework);
+  if (command !== null) {
+    const box = element("div", "pr-outcome pr-rework");
+    box.append(element("p", "chip chip-rework", Texts.needsRework));
+    const line = element("p", "pr-command");
+    line.append(element("code", "", command));
+    const copy = copyButton(command);
+    if (copy !== null) {
+      line.append(copy);
+    }
+    box.append(line);
+    return [box];
+  }
+  const round = pr.round;
+  if (!round || round.current !== true || !round.reuse || typeof round.reuse !== "object") {
+    return [];
+  }
+  if (round.reuse.reused === true) {
+    return [element("p", "pr-outcome chip chip-reused", Texts.reviewsReused)];
+  }
+  if (round.reuse.reused === false) {
+    const box = element("div", "pr-outcome");
+    box.append(element("p", "chip chip-full", Texts.fullReview));
+    const reasons = Array.isArray(round.reuse.reasons) ? round.reuse.reasons : [];
+    for (const reason of reasons.slice(0, MaxReuseReasons)) {
+      if (typeof reason === "string") {
+        box.append(element("p", "pr-reuse-reason", capped(reason, MaxReason)));
+      }
+    }
+    return [box];
+  }
+  return [];
+}
+
+// What happens after a failed review: nothing to say while a request waits or the base is refused.
+function failedNext(pr) {
+  if (pr.baseRefused === true || (pr.request && pr.requestUnused !== true)) {
+    return "";
+  }
+  return pr.run.willRetry === true ? Texts.retries : Texts.waitsForTap;
 }
 
 function prRow(pr) {
@@ -506,20 +631,41 @@ function prRow(pr) {
   }
   row.append(meta);
 
-  const round = element("p", "pr-round", roundText(pr.round));
+  const job = jobId(pr.job);
+  if (job !== null) {
+    row.append(element("p", "pr-job", Texts.job + job));
+  }
+
+  const round = element("p", "pr-round");
+  round.append(element("span", "", roundText(pr.round)));
+  if (pr.release === true) {
+    round.append(element("span", "chip chip-release", Texts.release));
+  }
   if (pr.round && pr.round.clean === true && pr.round.current === true) {
     round.classList.add("good");
   }
   row.append(round);
+  row.append(...outcomeNodes(pr));
 
   const run = runText(pr.run);
   if (run) {
     row.append(element("p", "pr-run", run));
   }
+  if (pr.run && pr.run.failed === true) {
+    row.append(element("p", "pr-failed", Texts.reviewFailed + failedNext(pr)));
+    if (typeof pr.run.reason === "string") {
+      row.append(element("p", "pr-reason", Texts.reason + capped(pr.run.reason, MaxReason)));
+    }
+  }
+  if (pr.baseRefused === true) {
+    row.append(element("p", "pr-base", pr.project === "factory" ? BaseRefusedFactory : BaseRefusedProject));
+  }
   if (pr.waiting) {
     row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
   }
-  if (pr.request && pr.requestUnused === true) {
+  if (pr.request && pr.baseRefused === true && pr.request !== "cancel") {
+    // The base line says why this request starts nothing.
+  } else if (pr.request && pr.requestUnused === true) {
     row.append(element("p", "pr-request", RequestUnused));
   } else if (pr.request) {
     row.append(element("p", "pr-request", textFor(Requests, pr.request, Fallback)));
@@ -530,7 +676,7 @@ function prRow(pr) {
   const actions = Array.isArray(pr.actions) ? pr.actions : [];
   if (actions.length > 0) {
     const bar = element("div", "pr-actions");
-    for (const action of ["consent", "merge", "cancel"]) {
+    for (const action of ["consent", "review", "merge", "cancel"]) {
       if (actions.includes(action)) {
         bar.append(actionButton(action, pr));
       }

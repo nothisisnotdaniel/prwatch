@@ -3,7 +3,7 @@ using System.Globalization;
 namespace PRWatch.Tests;
 
 /// <summary>The headless argument list (backlog item 4, AC-1 and AC-2). Every list below is a literal copied byte
-/// for byte from <c>factory/tools/prwatch_smoke.py</c> at factory commit <c>d19cb9e</c> (<c>claude_argv</c>,
+/// for byte from <c>factory/tools/prwatch_smoke.py</c> at factory commit <c>2c54b80</c> (<c>claude_argv</c>,
 /// <c>allowed_tools</c>, <c>DISALLOWED_TOOLS</c>, <c>HEADLESS</c>, <c>FORBIDDEN</c>); a drift in PRWatch fails
 /// here.</summary>
 public sealed class ClaudeArgsTests
@@ -26,10 +26,23 @@ public sealed class ClaudeArgsTests
         "Agent",
     ];
 
+    // allowed_tools("Demo", 1, "123-demo-job") at 2c54b80.
+    private static readonly string[] AllowedDemo1Job =
+    [
+        "Bash(python3 factory/tools/job.py pr *)",
+        "Read(factory/prs/**)",
+        "Write(factory/prs/Demo-1/round-*/*)",
+        "Edit(factory/prs/Demo-1/round-*/*)",
+        "Agent",
+        "Read(factory/jobs/123-demo-job/**)",
+    ];
+
     private static readonly string[] Disallowed =
     [
         "Bash(*--trusted-by-user*)",
         "Bash(*FACTORY_PR_HEADLESS*)",
+        "Bash(*FACTORY_PR_AUTOMERGE*)",
+        "Bash(*--go*)",
     ];
 
     private static readonly string[] Forbidden =
@@ -144,5 +157,83 @@ public sealed class ClaudeArgsTests
     public void AllowedTools_ThrowsForANumberBelowOne(int number)
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => ClaudeArgs.AllowedTools("Demo", number));
+    }
+
+    // --- job 552: the job's Read rule ------------------------------------------------------------
+
+    [Fact]
+    public void AllowedTools_WithAJob_AppendsExactlyItsReadRule()
+    {
+        Assert.Equal(AllowedDemo1, ClaudeArgs.AllowedTools("Demo", 1));
+        Assert.Equal(AllowedDemo1, ClaudeArgs.AllowedTools("Demo", 1, null));
+        Assert.Equal(AllowedDemo1Job, ClaudeArgs.AllowedTools("Demo", 1, "123-demo-job"));
+        Assert.Equal(
+            [.. AllowedDemo1, "Read(factory/jobs/552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9/**)"],
+            ClaudeArgs.AllowedTools("Demo", 1, "552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9"));
+    }
+
+    [Fact]
+    public void Argv_WithAJob_HasTheJobRuleLastBeforeDisallowedTools_AndIsElseUnchanged()
+    {
+        string[] expected =
+        [
+            "/x/claude", "-p", "/factory pr --headless --project Demo 1", "--model", "sonnet",
+            "--output-format", "stream-json", "--verbose",
+            "--no-session-persistence", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+            "--max-budget-usd", "2", "--append-system-prompt", Headless,
+            "--add-dir", "D", "--allowedTools", .. AllowedDemo1Job, "--disallowedTools", .. Disallowed,
+        ];
+
+        Assert.Equal(expected, ClaudeArgs.Argv("/x/claude", "Demo", 1, "sonnet", 2, "D", "123-demo-job"));
+        Assert.Equal(ClaudeArgs.Argv("/x/claude", "Demo", 1, "sonnet", 2, "D"),
+            ClaudeArgs.Argv("/x/claude", "Demo", 1, "sonnet", 2, "D", null));
+        Assert.Equal(Disallowed, ClaudeArgs.DisallowedTools);
+        Assert.Equal(Forbidden, ClaudeArgs.ForbiddenFlags);
+        Assert.Equal(Headless, ClaudeArgs.Headless);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("..")]
+    [InlineData("*")]
+    [InlineData("/")]
+    [InlineData("123-demo/..")]
+    [InlineData("123-demo/x")]
+    [InlineData("../123-demo")]
+    [InlineData("123-demo*")]
+    [InlineData("123-demo)")]
+    [InlineData("123-Demo")]
+    [InlineData("12-demo")]
+    [InlineData("123-")]
+    [InlineData("123-demo-")]
+    [InlineData("123-a-b-c-d-e-f")]
+    [InlineData("123-demo.")]
+    [InlineData("123-demo.331CA0A7492D496A9C7AE9616C6A52E9")]
+    [InlineData("123-demo.331ca0a7492d396a9c7ae9616c6a52e9")]
+    [InlineData("123-demo.331ca0a7492d496a9c7ae9616c6a52")]
+    [InlineData("123-demo.331ca0a7492d496a9c7ae9616c6a52e9a")]
+    [InlineData("123-demo.331ca0a7492d496a9c7ae9616c6a52e")]
+    [InlineData("123-demo.331ca0a7492d496a9g7ae9616c6a52e9")]
+    [InlineData("123-demo.331ca0a7492d496acc7ae9616c6a52e9")]
+    [InlineData("123-demo\n")]
+    [InlineData("123-demo\\x")]
+    [InlineData(" 123-demo")]
+    [InlineData("１２３-demo")]
+    public void AllowedTools_ThrowsForAJobThatIsNoJobId(string job)
+    {
+        Assert.False(PrRules.IsJobId(job));
+        Assert.Throws<ArgumentException>(() => ClaudeArgs.AllowedTools("Demo", 1, job));
+        Assert.Throws<ArgumentException>(() => ClaudeArgs.Argv("/x/claude", "Demo", 1, "sonnet", 2, "D", job));
+    }
+
+    [Theory]
+    [InlineData("123-demo")]
+    [InlineData("000-a")]
+    [InlineData("1234567-a1-b2-c3-d4-e5")]
+    [InlineData("552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9")]
+    [InlineData("123-demo.331ca0a7492d4a6a9c7ae9616c6a52e9")]
+    public void IsJobId_AcceptsJobPysJobIds(string job)
+    {
+        Assert.True(PrRules.IsJobId(job));
     }
 }

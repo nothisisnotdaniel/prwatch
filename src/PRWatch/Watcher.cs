@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 
 namespace PRWatch;
@@ -7,7 +8,8 @@ namespace PRWatch;
 /// Each poll (<see cref="PollOnceAsync"/>) stores the valid open PRs and the skipped projects of the allowed
 /// projects (<see cref="AllowedProjects"/>: <c>factory</c> is an ordinary choice there) in the status and hands
 /// at most one PR that needs a review to the <see cref="IReviewRunner"/>. The factory root is only read here:
-/// <c>job.py pr poll</c> and the <c>factory/jobs/*/state.json</c> files.</summary>
+/// <c>job.py pr poll</c>, the <c>factory/jobs/*/state.json</c> files and, for a run without a finished round,
+/// <c>factory/prs/*/state.json</c> (<see cref="RunJudge"/>).</summary>
 internal sealed class Watcher : BackgroundService
 {
     public const long MaxStateBytes = 64 * 1024;
@@ -61,7 +63,8 @@ internal sealed class Watcher : BackgroundService
         settings.Changed += OnSettingsChanged;
     }
 
-    /// <summary>Polls once, stores the PRs, the skipped projects, the token brake (<see cref="TokenBrake.Evaluate"/>
+    /// <summary>Polls once, judges the review runs that had ended before (<see cref="RunJudge"/>), stores the PRs,
+    /// the skipped projects, the token brake (<see cref="TokenBrake.Evaluate"/>
     /// on the plan usage and the usage ledger, before the pick) and <c>login.expiresSoon</c>, then checks and hands
     /// on at most one PR (<see cref="StartNextAsync"/>).
     /// A failed poll records its code and keeps <c>prs</c> and <c>lastPoll</c>; nothing is picked then, and the
@@ -77,6 +80,7 @@ internal sealed class Watcher : BackgroundService
         }
 
         long pollStart = NotedSequence();
+        ImmutableSortedDictionary<string, RunStatus> before = status.Current.Runs;
         using PollOutcome outcome = await poll.RunAsync(root, cancellationToken);
         if (outcome.Output is null)
         {
@@ -94,6 +98,10 @@ internal sealed class Watcher : BackgroundService
         HashSet<string> polledSkips = new(skipped.Select(skip => skip.Project), StringComparer.Ordinal);
         skipped.AddRange(active.Select(name => new SkipStatus { Project = name, Reason = SkipStatus.JobActive }));
         IReadOnlyList<LedgerEntry> entries = ledger.Entries;
+        IReadOnlyDictionary<string, bool> verdicts = RunJudge.Judge(
+            root,
+            ReadPrs(top.GetProperty("prs"), allowed, [], now).Where(pr => !polledSkips.Contains(pr.Project)),
+            before);
         status.Update(previous =>
         {
             List<PrStatus> prs = ApplyNoted(ReadPrs(top.GetProperty("prs"), allowed, previous.Prs, now), pollStart);
@@ -111,8 +119,11 @@ internal sealed class Watcher : BackgroundService
                 Prs = prs,
                 Skipped = skipped,
                 Brake = TokenBrake.Evaluate(previous.PlanUsage, entries, current, now),
-                Runs = previous.Runs.RemoveRange(
-                    previous.Runs.Keys.Where(key => !known.Contains(PrRules.RunKeyProject(key))).ToList()),
+                Runs = RunJudge.Apply(
+                    previous.Runs.RemoveRange(
+                        previous.Runs.Keys.Where(key => !known.Contains(PrRules.RunKeyProject(key))).ToList()),
+                    before,
+                    verdicts),
                 Taps = previous.Taps.RemoveRange(
                     previous.Taps.Keys.Where(key => !known.Contains(PrRules.RunKeyProject(key))
                         || (read.Contains(PrRules.RunKeyProject(key)) && !listed.Contains(key))).ToList()),
@@ -126,7 +137,7 @@ internal sealed class Watcher : BackgroundService
                 Prs = [.. next.Prs.Select(pr => pr with
                 {
                     RequestUnused = IsRequestUsed(next, pr),
-                    Waiting = IsDue(next, pr, current, active, now, out _) ? pr.Waiting : null,
+                    Waiting = IsDue(next, pr, current, active, now, out _, out _) ? pr.Waiting : null,
                 })],
                 Pick = null,
             };
@@ -236,7 +247,8 @@ internal sealed class Watcher : BackgroundService
     /// holds or the login is needed). A PR with a <c>review</c>, <c>merge</c> or <c>cancel</c> request is picked
     /// past the round, trust and same-head rules, but never during the quiet time or while a job of its project is
     /// active. A request a run already used (<see cref="IsRequestUsed"/>) skips no rule: the PR is judged, and
-    /// handed on, as if it had no request.</summary>
+    /// handed on, as if it had no request. A failed run is started once more (<see cref="RunJudge.IsRetry"/>) with the
+    /// request of the failed one.</summary>
     public static ReviewPick? Choose(Status status, Settings settings, IReadOnlySet<string> activeProjects,
         DateTimeOffset now)
     {
@@ -250,9 +262,11 @@ internal sealed class Watcher : BackgroundService
 
         foreach (PrStatus pr in status.Prs)
         {
-            if (IsDue(status, pr, settings, activeProjects, now, out bool requested))
+            if (IsDue(status, pr, settings, activeProjects, now, out bool requested, out RunStatus? failed))
             {
-                return new ReviewPick(pr.Project, pr.Number, pr.HeadSha, pr.Trusted, requested ? pr.Request : null);
+                string? request = requested ? pr.Request : failed?.Request;
+                return new ReviewPick(
+                    pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request, failed is not null, pr.Job, pr.Release);
             }
         }
 
@@ -260,10 +274,12 @@ internal sealed class Watcher : BackgroundService
     }
 
     /// <summary>The rules of <see cref="Choose"/> for one PR, without the brake and the login:
-    /// <paramref name="requested"/> tells whether its request counts.</summary>
+    /// <paramref name="requested"/> tells whether its request counts, <paramref name="failed"/> is the run
+    /// a retry repeats.</summary>
     private static bool IsDue(Status status, PrStatus pr, Settings settings, IReadOnlySet<string> activeProjects,
-        DateTimeOffset now, out bool requested)
+        DateTimeOffset now, out bool requested, out RunStatus? failed)
     {
+        failed = null;
         // A request is the user's tap for this head: it is handed to the run even when the round is current,
         // the author is untrusted, auto-review is off or a run already ran for this head.
         // Each tap starts at most one run: once a run used the request, or the author pushed past the tapped
@@ -277,16 +293,26 @@ internal sealed class Watcher : BackgroundService
             return false;
         }
 
+        // `pr fetch` refuses this base, so a run would only cost tokens; a cancel fetches nothing.
+        if (pr.BaseRefused)
+        {
+            return requested && pr.Request == RequestWriter.Cancel;
+        }
+
         if (requested)
         {
             return true;
         }
 
-        return pr.Round is not { Current: true }
-            && pr.Trusted
-            && settings.AutoReviewTrusted
-            && !(status.Runs.TryGetValue(PrRules.RunKey(pr.Project, pr.Number), out RunStatus? run)
-                && run.HeadSha == pr.HeadSha);
+        if (status.Runs.TryGetValue(PrRules.RunKey(pr.Project, pr.Number), out RunStatus? run)
+            && run.HeadSha == pr.HeadSha)
+        {
+            failed = RunJudge.IsRetry(pr, run, settings) ? run : null;
+            return failed is not null;
+        }
+
+        // A current round without a run of this head may be a person's review that is still going.
+        return pr.Round is not { Current: true } && pr.Trusted && settings.AutoReviewTrusted;
     }
 
     /// <summary>True when <paramref name="pr"/>'s request counts for nothing (it is judged as no request): the
@@ -652,7 +678,11 @@ internal sealed class Watcher : BackgroundService
             Trusted = trusted,
             Request = request,
             Round = round,
+            BaseRefused = !PrRules.IsBase(project, ReadString(item, "base")),
             Stage = ReadString(item, "stage") is { } stage && PrRules.IsStage(stage) ? stage : null,
+            Job = PrRules.ReadJob(item),
+            Release = PrRules.IsRelease(ReadString(item, "base"), PrRules.ReadRelease(item)),
+            Rework = PrRules.ReadRework(item),
         };
     }
 
@@ -707,6 +737,8 @@ internal sealed class Watcher : BackgroundService
             Clean = clean,
             Tests = tests is not null && PrRules.IsTests(tests) ? tests : null,
             Mergeable = ReadBool(value, "mergeable"),
+            Commented = ReadBool(value, "commented") ?? false,
+            Reuse = PrRules.ReadReuse(value),
         };
         return true;
     }

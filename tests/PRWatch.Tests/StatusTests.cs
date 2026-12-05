@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace PRWatch.Tests;
@@ -57,7 +58,8 @@ public sealed class StatusTests
         Assert.Equal(
             "{\"lastPoll\":\"2026-11-26T10:00:00.000Z\",\"runs\":{\"Alpha-12\":{\"headSha\":\"abc123\","
             + "\"startedAt\":\"2026-11-26T09:57:00.000Z\",\"request\":null,\"endedAt\":\"2026-11-26T10:00:00.000Z\",\"exitCode\":0,"
-            + "\"result\":\"clean\",\"costUsd\":null,\"isError\":null,\"modelUsage\":null}},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,\"brake\":{\"holding\":true,\"reason\":\"runs_per_hour\","
+            + "\"result\":\"clean\",\"costUsd\":null,\"isError\":null,\"modelUsage\":null,"
+            + "\"failed\":null,\"retried\":false,\"reason\":null}},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,\"brake\":{\"holding\":true,\"reason\":\"runs_per_hour\","
             + "\"until\":\"2026-11-26T11:00:00.000Z\"},\"login\":{\"state\":\"ok\","
             + "\"credentialExpiresAt\":\"2026-12-26T10:00:00.000Z\",\"expiresSoon\":false},\"planUsage\":null,"
             + "\"updateLock\":null,\"lastError\":null}",
@@ -489,6 +491,157 @@ public sealed class StatusTests
         Assert.Throws<InvalidOperationException>(() => store.Update(status => status with { LastPoll = FakeClock.DefaultNow }));
         Assert.Same(before, store.Current);
         Assert.Null(store.Current.LastError);
+    }
+
+    // --- job 560: release PRs into main are accepted, and either signal makes a release -------------
+
+    [Theory]
+    [InlineData("Alpha", "develop", true)]
+    [InlineData("Alpha", "main", true)]
+    [InlineData("Alpha", "feature", false)]
+    [InlineData("Alpha", "Main", false)]
+    [InlineData("Alpha", "main ", false)]
+    [InlineData("Alpha", "", false)]
+    [InlineData("Alpha", null, false)]
+    [InlineData("factory", "main", true)]
+    [InlineData("factory", "develop", false)]
+    [InlineData("factory", "feature", false)]
+    public void IsBase_AcceptsMainForEveryProject_AndDevelopForAllButFactory(string project, string? branch,
+        bool expected)
+    {
+        Assert.Equal(expected, PrRules.IsBase(project, branch));
+    }
+
+    [Theory]
+    [InlineData("main", false, true)]
+    [InlineData("main", true, true)]
+    [InlineData("develop", true, true)]
+    [InlineData("feature", true, true)]
+    [InlineData(null, true, true)]
+    [InlineData("develop", false, false)]
+    [InlineData("feature", false, false)]
+    [InlineData("Main", false, false)]
+    [InlineData(null, false, false)]
+    public void IsRelease_IsBaseMainOrThePolledRelease(string? branch, bool polled, bool expected)
+    {
+        Assert.Equal(expected, PrRules.IsRelease(branch, polled));
+    }
+
+    // --- job 552: job, release, rework and reuse survive a restart, re-checked -------------------
+
+    [Fact]
+    public void JobReleaseReworkAndReuse_SurviveARestart()
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        StatusStore store = new(folder.Path, new FakeClock(FakeClock.DefaultNow));
+        PrStatus pr = new()
+        {
+            Project = "Alpha",
+            Number = 4,
+            Title = "T",
+            Author = "a",
+            HeadSha = head,
+            HeadSeenAt = FakeClock.DefaultNow,
+            Trusted = true,
+            Job = "123-demo-job",
+            Release = true,
+            Rework = new ReworkStatus { Job = "123-demo-job", Command = "/factory rework 123-demo-job --from-pr" },
+            Round = new RoundStatus
+            {
+                K = 1,
+                HeadSha = head,
+                Current = true,
+                Clean = false,
+                Reuse = new ReuseStatus { Reused = false, Reasons = ["the base moved"] },
+            },
+        };
+        store.Update(status => status with { Prs = [pr] });
+
+        PrStatus loaded = Assert.Single(new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current.Prs);
+
+        Assert.Equal("123-demo-job", loaded.Job);
+        Assert.True(loaded.Release);
+        Assert.Equal(pr.Rework, loaded.Rework);
+        Assert.False(loaded.Round!.Reuse!.Reused);
+        Assert.Equal(["the base moved"], loaded.Round.Reuse.Reasons);
+    }
+
+    [Theory]
+    [InlineData("\"job\":\"../etc\",", null, null)]
+    [InlineData("\"job\":\"123-Demo\",", null, null)]
+    [InlineData("\"job\":5,", null, null)]
+    [InlineData("\"job\":{\"x\":1},", null, null)]
+    [InlineData("\"rework\":{\"job\":\"123-demo-job\",\"command\":\"rm -rf ~\"},", null, null)]
+    [InlineData("\"rework\":{\"job\":\"../x\",\"command\":\"/factory rework ../x --from-pr\"},", null, null)]
+    [InlineData("\"rework\":\"/factory rework 123-demo-job --from-pr\",", null, null)]
+    [InlineData("\"release\":\"yes\",", null, null)]
+    [InlineData("", "\"reuse\":{\"reused\":\"no\"}", null)]
+    [InlineData("", "\"reuse\":{\"reused\":false,\"reasons\":\"x\"}", null)]
+    [InlineData("", "\"reuse\":[1]", null)]
+    [InlineData("", "\"reuse\":{\"reused\":true,\"reasons\":null}", true)]
+    [InlineData("", "\"reuse\":{\"reused\":false,\"reasons\":[\"a\",2,\"b\",\"c\",\"d\",\"e\",\"f\"]}", false)]
+    public void InvalidJobReworkOrReuse_LoadsAsNull_AndThePrStays(string prPart, string? roundPart, bool? reused)
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        File.WriteAllText(Path.Combine(folder.Path, "status.json"),
+            "{\"lastPoll\":\"2026-11-26T09:00:00.000Z\",\"prs\":[{\"project\":\"Alpha\",\"number\":4,"
+            + "\"title\":\"T\",\"author\":\"a\",\"url\":null,\"headSha\":\"" + head + "\","
+            + "\"headSeenAt\":\"2026-11-26T08:00:00.000Z\",\"trusted\":false,\"request\":null," + prPart
+            + "\"round\":{\"k\":1,\"headSha\":\"" + head + "\",\"current\":true,\"clean\":false"
+            + (roundPart is null ? "" : "," + roundPart) + "}}]}");
+
+        Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
+
+        PrStatus pr = Assert.Single(loaded.Prs);
+        Assert.Equal(4, pr.Number);
+        Assert.Null(pr.Job);
+        Assert.False(pr.Release);
+        Assert.Null(pr.Rework);
+        Assert.NotNull(pr.Round);
+        Assert.Equal(reused, pr.Round.Reuse?.Reused);
+        if (reused == false)
+        {
+            Assert.Equal(["a", "b", "c", "d", "e"], pr.Round.Reuse!.Reasons);
+        }
+    }
+
+    [Fact]
+    public void StoredReuseReasons_AreSanitizedAgainOnLoad()
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        string reason = "token=" + new string('s', 40) + " " + new string('x', 600);
+        JsonObject file = new()
+        {
+            ["prs"] = new JsonArray(new JsonObject
+            {
+                ["project"] = "Alpha",
+                ["number"] = 4,
+                ["title"] = "T",
+                ["author"] = "a",
+                ["headSha"] = head,
+                ["headSeenAt"] = "2026-11-26T08:00:00.000Z",
+                ["trusted"] = true,
+                ["round"] = new JsonObject
+                {
+                    ["k"] = 1,
+                    ["headSha"] = head,
+                    ["current"] = true,
+                    ["clean"] = false,
+                    ["reuse"] = new JsonObject { ["reused"] = false, ["reasons"] = new JsonArray(reason) },
+                },
+            }),
+        };
+        File.WriteAllText(Path.Combine(folder.Path, "status.json"), file.ToJsonString());
+
+        PrStatus pr = Assert.Single(new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current.Prs);
+
+        string kept = Assert.Single(pr.Round!.Reuse!.Reasons);
+        Assert.Equal(RunReason.Sanitize(reason), kept);
+        Assert.True(kept.Length <= RunReason.MaxLength);
+        Assert.DoesNotContain(new string('s', 40), kept, StringComparison.Ordinal);
     }
 
     private static async Task<HttpClient> Start(PrWatchFactory factory)

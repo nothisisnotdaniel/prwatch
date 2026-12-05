@@ -10,11 +10,15 @@ namespace PRWatch;
 /// <summary>The real review runner: one headless <c>claude -p "/factory pr --headless --project &lt;P&gt; &lt;n&gt;"</c>
 /// run at a time with <see cref="ClaudeArgs.Argv"/> as its <see cref="ProcessStartInfo.ArgumentList"/> (no shell),
 /// cwd the factory root, stdin closed and only <c>HOME</c>, <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c>,
-/// <c>FACTORY_PR_HEADLESS=1</c>, <c>PATH</c> (= <see cref="PollRunner.FixedPath"/>) and the git variables of
-/// <see cref="GitAccess.Variables"/> in its environment; without an executable <c>gh</c> nothing starts. The
+/// <c>FACTORY_PR_HEADLESS=1</c>, <c>FACTORY_PR_AUTOMERGE=1</c> (only while the <c>autoMergeTrusted</c> setting is
+/// on at the start and the PR is no release; else left out, never read from PRWatch's own environment), <c>PATH</c>
+/// (= <see cref="PollRunner.FixedPath"/>) and the git variables of <see cref="GitAccess.Variables"/> in its
+/// environment; without an executable <c>gh</c> nothing starts. The
 /// <c>claudePath</c> setting is resolved to its final target right before each start and only that target runs.
 /// The stream-json output is read line by line and only figures are kept (cost, token counts, plan usage, the
-/// credential's expiry and fixed codes); no text of the output, stderr or the prompt is stored or logged. A run
+/// credential's expiry and fixed codes), and of a review run the text of the last <c>result</c> event after
+/// <see cref="RunReason.Sanitize"/> (<c>reason</c>, never of an <c>auth</c> run); no other text of the output, stderr
+/// or the prompt is stored, and none is logged. A run
 /// past the timeout (on the <see cref="TimeProvider"/>), with too much output or still going when the app stops
 /// is killed with its process tree. Every run holds the update lock (<see cref="UpdateLock"/>) from before its
 /// process starts to the end of its <c>finally</c>, touched every <see cref="LockTouchInterval"/> on the
@@ -32,6 +36,11 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     public const string PrsDirVariable = "FACTORY_PRS_DIR";
 
     public const string HeadlessVariable = "FACTORY_PR_HEADLESS";
+
+    /// <summary>Set to <c>1</c> only while the <c>autoMergeTrusted</c> setting is on at the run's start and the PR
+    /// is no release (<see cref="ReviewPick.Release"/>): then
+    /// <c>job.py pr merge</c> merges a trusted author's clean round headless without a merge request.</summary>
+    public const string AutoMergeVariable = "FACTORY_PR_AUTOMERGE";
 
     public const string BudgetSubtype = "error_max_budget_usd";
 
@@ -179,7 +188,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             IReadOnlyList<string> argv;
             try
             {
-                argv = ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, now.MaxBudgetUsd, prs);
+                argv = ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, now.MaxBudgetUsd, prs, pick.Job);
             }
             catch (ArgumentException)
             {
@@ -200,7 +209,10 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Process? process = Start(argv, root, prs, git);
+            // A release merges only on the user's Merge tap: neither the pick nor the stored PR may be a release.
+            bool release = pick.Release || status.Current.Prs.Any(pr =>
+                pr.Project == pick.Project && pr.Number == pick.Number && pr.Release);
+            Process? process = Start(argv, root, prs, git, now.AutoMergeTrusted && !release);
             if (process is null)
             {
                 updateLock.Release();
@@ -230,6 +242,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                         HeadSha = pick.HeadSha,
                         StartedAt = startedAt,
                         Request = pick.Request,
+                        Retried = pick.Retry || (previous.Runs.TryGetValue(key, out RunStatus? last)
+                            && last.HeadSha == pick.HeadSha && last.Retried),
                     }),
                     LastError = previous.LastError is { } error
                         && StatusError.RunCodes.Contains(error.Code, StringComparer.Ordinal)
@@ -347,7 +361,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     }
 
     private Process? Start(IReadOnlyList<string> argv, string root, string prs,
-        IReadOnlyDictionary<string, string> git)
+        IReadOnlyDictionary<string, string> git, bool autoMerge)
     {
         ProcessStartInfo start = new(argv[0])
         {
@@ -366,6 +380,14 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         GitAccess.SetEnvironment(start, ReadVariable, git);
         start.Environment[PrsDirVariable] = prs;
         start.Environment[HeadlessVariable] = "1";
+        if (autoMerge)
+        {
+            start.Environment[AutoMergeVariable] = "1";
+        }
+        else
+        {
+            start.Environment.Remove(AutoMergeVariable);
+        }
         Process process = new() { StartInfo = start };
         try
         {
@@ -467,6 +489,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 result = RunStatus.Error;
             }
 
+            string? shortReason = result == RunStatus.Auth || figures.AuthInResult
+                ? null
+                : RunReason.Sanitize(figures.ResultText);
             bool? isError = figures.AnyError ? true : figures.Results > 0 ? false : null;
             ledger.End(run.Entry, now, figures.CostUsd);
             IReadOnlyList<LedgerEntry> entries = ledger.Entries;
@@ -494,7 +519,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 login = login with { ExpiresSoon = LoginStatus.IsExpiringSoon(login.CredentialExpiresAt, now) };
                 return previous with
                 {
-                    Runs = previous.Runs.SetItem(run.Key, started with
+                    Runs = RunReason.Trim(previous.Runs.SetItem(run.Key, started with
                     {
                         EndedAt = now,
                         ExitCode = exitCode,
@@ -502,7 +527,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                         CostUsd = figures.CostUsd,
                         IsError = isError,
                         ModelUsage = figures.ModelUsage,
-                    }),
+                        Reason = RunJudge.IsReview(started) ? shortReason : null,
+                    })),
                     Login = login,
                     Brake = TokenBrake.Evaluate(previous.PlanUsage, entries, brakeSettings, now),
                     UpdateLock = updateLock.Holder(),
@@ -625,7 +651,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         figures.Results++;
         bool isError = item.TryGetProperty("is_error", out JsonElement error) && error.ValueKind == JsonValueKind.True;
         figures.AnyError |= isError;
-        if (isError && ReadString(item, "result") is { } text && AuthPattern().IsMatch(text))
+        string? text = ReadText(item, "result");
+        figures.ResultText = text;
+        if (isError && text is not null && AuthPattern().IsMatch(text))
         {
             figures.AuthInResult = true;
         }
@@ -763,6 +791,20 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             : null;
     }
 
+    /// <summary><see cref="ReadString"/>, and <c>null</c> for a string that is no valid text (a lone surrogate), so
+    /// untrusted text never ends a run.</summary>
+    private static string? ReadText(JsonElement item, string name)
+    {
+        try
+        {
+            return ReadString(item, name);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Reads stderr to its end so the child never blocks on a full pipe, keeps at most
     /// <see cref="MaxErrorBytes"/>, and only matches them against the auth pattern; the text is then thrown
     /// away. Once <paramref name="reads"/> is cancelled (the run was ended) it stops and returns <c>false</c>.</summary>
@@ -881,6 +923,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         public bool AuthInResult { get; set; }
 
         public double? CostUsd { get; set; }
+
+        /// <summary>The raw text of the last <c>result</c> event, kept in memory until the run's end.</summary>
+        public string? ResultText { get; set; }
 
         public string? LastSubtype { get; set; }
 

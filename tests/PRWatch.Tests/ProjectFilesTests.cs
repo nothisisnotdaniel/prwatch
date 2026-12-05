@@ -135,12 +135,36 @@ public sealed class ProjectFilesTests
         string ci = RepoFiles.Read(".github/workflows/ci.yml");
 
         Assert.Contains(
-            "\n  test:\n    name: Build and test\n    runs-on: macos-15\n" +
+            "\n  test:\n    name: Build and test\n    needs: changes\n    if: needs.changes.outputs.tests == 'true'\n" +
+                "    runs-on: macos-15\n" +
                 "    # GitHub Packages needs a token even to read RoomKit; only the Restore step gets it.\n" +
                 "    permissions:\n      contents: read\n      packages: read\n    timeout-minutes: 30\n",
             ci,
             StringComparison.Ordinal);
         Assert.Equal(2, ci.Split('\n').Count(line => line.TrimStart().StartsWith("permissions:", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Ci_ChangesJob_RunsTheScript_AndGatesTheTestJob()
+    {
+        string ci = RepoFiles.Read(".github/workflows/ci.yml");
+
+        Assert.Contains(
+            "\njobs:\n  changes:\n    name: Check what changed\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n" +
+                "    outputs:\n      tests: ${{ steps.changes.outputs.tests }}\n    steps:\n" +
+                "      - name: Check out\n" +
+                "        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n" +
+                "        with:\n          persist-credentials: false\n          fetch-depth: 0\n\n" +
+                "      - name: Check what changed\n        id: changes\n        run: python3 .github/scripts/ci_changes.py\n\n" +
+                "  test:\n",
+            ci,
+            StringComparison.Ordinal);
+        Assert.Contains("    needs: changes\n    if: needs.changes.outputs.tests == 'true'\n", ci, StringComparison.Ordinal);
+        Assert.Equal(1, Count(ci, "needs:"));
+        Assert.Equal(1, Count(ci, "fetch-depth: 0"));
+        Assert.Equal(1, Count(ci, "ci_changes.py\n"));
+        Assert.DoesNotContain("paths", ci, StringComparison.Ordinal);
+        Assert.Contains("on:\n  push:\n  pull_request:\n\npermissions:", ci, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -168,7 +192,7 @@ public sealed class ProjectFilesTests
                 "      - name: Restore\n        env:\n          " + Credential + "\n        run: dotnet restore\n",
                 "      - name: Check the RoomKit package\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n",
                 "      - name: Build\n        run: dotnet build -warnaserror --no-restore\n",
-                "      - name: Test\n        run: dotnet test --no-build\n",
+                "      - name: Test\n        run: " + ReleaseWorkflowTests.TestCommand + "\n",
             ]);
         Assert.Equal(1, Count(ci, Credential));
         Assert.Equal(1, Count(ci, "GH_TOKEN"));
