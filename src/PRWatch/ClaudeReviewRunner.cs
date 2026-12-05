@@ -273,6 +273,11 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     /// make the rest of the start fail. A no-op in production; never set from config or a request.</summary>
     internal Action AfterProcessStart { get; init; } = () => { };
 
+    /// <summary>Test-only: called in the monitor after stdout has been read and before stderr and the exit are
+    /// awaited, so a test can make the monitor fail after the stream was read. A no-op in production; never set
+    /// from config or a request.</summary>
+    internal Action AfterOutputRead { get; init; } = () => { };
+
     /// <summary>Undoes a start that failed after its process started, under <see cref="gate"/>: kills the process
     /// tree, disposes the timer, the timeout and the process, releases the update lock (only while it holds
     /// PRWatch's marker), clears <see cref="current"/>, ends the ledger entry without a cost and, best effort,
@@ -436,6 +441,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 // Stopped by End: the run already has its reason; go on to the exit and Finish.
             }
 
+            AfterOutputRead();
             authInStderr = await stderr;
             await run.Process.WaitForExitAsync(CancellationToken.None);
             exitCode = run.Process.ExitCode;
@@ -463,10 +469,11 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             DateTimeOffset now = time.GetUtcNow();
             // Only a run with no end reason can be an auth error: a killed run (timeout, output_too_large,
             // stopped) keeps its reason as the result, so it never sets "needs login", and the non-zero exit of
-            // the kill says nothing about the login.
+            // the kill says nothing about the login. A run with any end reason (error included) after an auth
+            // result keeps the login state: it is no ok either.
             bool auth = run.Reason is null && !failed && (figures.AuthInResult
                 || (figures.Results == 0 && exitCode is not 0 && exitCode is not null && authInStderr));
-            bool killed = run.Reason is RunStatus.Timeout or RunStatus.OutputTooLarge or RunStatus.Stopped;
+            bool keepLogin = run.Reason is not null && figures.AuthInResult;
             string result;
             if (run.Reason is { } reason)
             {
@@ -506,7 +513,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 {
                     login = login with { State = LoginStatus.NeedsLogin };
                 }
-                else if (figures.Results > 0 && !(killed && figures.AuthInResult))
+                else if (figures.Results > 0 && !keepLogin)
                 {
                     login = login with { State = LoginStatus.Ok };
                 }
