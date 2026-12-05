@@ -19,7 +19,7 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [x] [#10](backlog/010-create-the-github-repo-nothisisnotdaniel-prwatch.md) Create the GitHub repo nothisisnotdaniel/prwatch and push develop
 - [x] [#34](backlog/034-switch-prwatch-to-roomkit-0-1.md) Switch PRWatch to RoomKit 0.1.0 from the roomkit repo → 432-roomkit-github-packages.9be0ff12fcfa4691be4c66d09b589556
 - [x] [#50](backlog/050-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85) → 522-ci-skip-backlog-lessons.4ee6b3e3fa134dbb8a992d6132aa3bd5
-- [ ] [#42](backlog/042-keep-the-login-state-after-an.md) Keep the login state after an error run that had an auth result
+- [x] [#42](backlog/042-keep-the-login-state-after-an.md) Keep the login state after an error run that had an auth result → 565-keep-login-state-error.1c7af590af0144a6869052476eb29e98
 - [x] [#11](backlog/011-test-prwatch-end-to-end-with.md) Test PRWatch end to end with a real PR (after: #9)
 - [x] [#61](backlog/061-run-the-attestation-check-from-release.md) Run the attestation check from release.yml's header on a release and on a develop prerelease
 - [h] [#60](backlog/060-add-a-signing-certificate-for-prwatch.md) Add a signing certificate for PRWatch releases and prereleases
