@@ -66,7 +66,7 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#63](backlog/063-show-a-factory-pull-request-that.md) Show a factory pull request that needs rework (after: factory#79)
 - [ ] [#64](backlog/064-offer-merge-for-a-round-whose.md) Offer Merge for a round whose only findings are nits (after: factory#171)
 - [ ] [#65](backlog/065-show-on-the-pr-row-when.md) Show on the PR row when the brake holds a Merge or Cancel tap
-- [h] [#66](backlog/066-test-a-trusted-auto-merge-by.md) Test a trusted auto-merge by hand after the release with #54 (after: #54; factory#128)
+- [x] [#66](backlog/066-test-a-trusted-auto-merge-by.md) Test a trusted auto-merge by hand after the release with #54 (after: #54; factory#128)
 - [ ] [#67](backlog/067-watch-factory-pull-requests-into-develop.md) Watch factory pull requests into develop
 - [?] [#68](backlog/068-install-updates-automatically-switch-in-prwatch.md) Install updates automatically switch in PRWatch settings
 - [?] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean
