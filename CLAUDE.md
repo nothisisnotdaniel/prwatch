@@ -216,3 +216,4 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - Check a file's type on the opened descriptor (fstat), not on its path before the open.
 - In scripts and workflows, capture a command's output and check its exit status before using it: a pipe or an empty result hides a failure.
 - Wrap comment and doc lines at the file's usual width before committing.
+- Run dotnet test with NUGET_PACKAGES set to the machine's NuGet package folder; without it two ScriptTests fail for the setup, not the code.
