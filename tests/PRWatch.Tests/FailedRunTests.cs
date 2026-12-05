@@ -316,7 +316,9 @@ public sealed class FailedRunTests
 
     [Theory]
     [InlineData("Alpha", "develop", false)]
-    [InlineData("Alpha", "main", true)]
+    [InlineData("Alpha", "main", false)]
+    [InlineData("Alpha", "feature", true)]
+    [InlineData("Alpha", "Main", true)]
     [InlineData("Alpha", "Develop", true)]
     [InlineData("Alpha", "develop ", true)]
     [InlineData("Alpha", "", true)]

@@ -1712,7 +1712,7 @@ public sealed class WatcherTests
     }
 
     /// <summary>The same polls with and without <c>job</c>, <c>release</c>, <c>rework</c> and <c>reuse</c> make the
-    /// same picks and runs (only the pick's <c>Job</c> differs).</summary>
+    /// same picks and runs (only the pick's <c>Job</c> and <c>Release</c> differ).</summary>
     [Fact]
     public async Task NewFields_ChangeNoPickOrRun()
     {
@@ -1720,7 +1720,8 @@ public sealed class WatcherTests
         IReadOnlyList<ReviewPick> labelled = await PicksOverPolls(withFields: true);
 
         Assert.NotEmpty(plain);
-        Assert.Equal(plain, labelled.Select(pick => pick with { Job = null }));
+        Assert.Equal(plain, labelled.Select(pick => pick with { Job = null, Release = false }));
+        Assert.All(labelled, pick => Assert.True(pick.Release));
         Assert.All(labelled.Where(pick => pick.Project == "Alpha" && pick.Number == 1),
             pick => Assert.Equal("123-demo-job", pick.Job));
     }
@@ -1756,13 +1757,99 @@ public sealed class WatcherTests
             ReviewPick? a = Watcher.Choose(bare, settings, new HashSet<string>(), now);
             ReviewPick? b = Watcher.Choose(rich, settings, new HashSet<string>(), now);
 
-            Assert.Equal(a, b is null ? null : b with { Job = null });
+            Assert.Equal(a, b is null ? null : b with { Job = null, Release = false });
             Assert.Equal(a is null, b is null);
             if (b is not null)
             {
                 Assert.Equal("123-demo-job", b.Job);
+                Assert.True(b.Release);
             }
         }
+    }
+
+    // --- job 560: a release PR is reviewed and merges only on a tap -------------------------------
+
+    [Theory]
+    [InlineData("Alpha", "main", null, false, true)]
+    [InlineData("Alpha", "main", "false", false, true)]
+    [InlineData("Alpha", "main", "true", false, true)]
+    [InlineData("Alpha", "develop", "true", false, true)]
+    [InlineData("Alpha", "develop", "false", false, false)]
+    [InlineData("Alpha", "develop", null, false, false)]
+    [InlineData("Alpha", "feature", null, true, false)]
+    [InlineData("Alpha", "feature", "true", true, true)]
+    [InlineData("factory", "main", null, false, true)]
+    [InlineData("factory", "develop", "false", true, false)]
+    public async Task Poll_ReleaseIsBaseMainOrPolledRelease_AndOnlyRefusedBasesAreRefused(string project, string branch,
+        string? release, bool refused, bool expected)
+    {
+        using WatcherRig rig = new();
+        JsonObject pr = WatcherRig.Pr(project, 1);
+        pr["base"] = branch;
+        if (release is not null)
+        {
+            pr["release"] = JsonNode.Parse(release);
+        }
+
+        rig.Output([pr]);
+        await rig.Poll();
+
+        Assert.NotNull(rig.Status.Current.LastPoll);
+        PrStatus stored = Assert.Single(rig.Status.Current.Prs);
+        Assert.Equal(refused, stored.BaseRefused);
+        Assert.Equal(expected, stored.Release);
+        if (refused)
+        {
+            Assert.Empty(rig.Runner.Calls);
+        }
+        else
+        {
+            Assert.Equal(expected, Assert.Single(rig.Runner.Calls).Release);
+        }
+    }
+
+    [Fact]
+    public async Task Poll_TrustedReleasePr_IsStartedUnderTheQuietRoundAndAutoReviewRules()
+    {
+        using WatcherRig rig = new();
+        rig.Change("{\"quietMinutes\":10}");
+        JsonObject pr = WatcherRig.Pr("Alpha", 1);
+        pr["base"] = "main";
+        rig.Output([pr]);
+
+        // Quiet time: nothing starts while the head is fresh.
+        await rig.Poll();
+        Assert.Empty(rig.Runner.Calls);
+
+        rig.Clock.Advance(TimeSpan.FromMinutes(11));
+        await rig.Poll();
+        ReviewPick pick = Assert.Single(rig.Runner.Calls);
+        Assert.True(pick.Release);
+        Assert.Null(pick.Request);
+
+        // A finished current round starts nothing more on its own.
+        JsonObject done = WatcherRig.Pr("Alpha", 1,
+            round: WatcherRig.Round(1, Sha, current: true, clean: true, commented: true));
+        done["base"] = "main";
+        rig.Output([done]);
+        rig.Clock.Advance(TimeSpan.FromMinutes(5));
+        await rig.Poll();
+        Assert.Single(rig.Runner.Calls);
+    }
+
+    [Fact]
+    public async Task Poll_TrustedReleasePr_WithAutoReviewOff_StartsNothing()
+    {
+        using WatcherRig rig = new();
+        rig.Change("{\"autoReviewTrusted\":false}");
+        JsonObject pr = WatcherRig.Pr("Alpha", 1);
+        pr["base"] = "main";
+        rig.Output([pr]);
+
+        await rig.Poll();
+
+        Assert.True(Assert.Single(rig.Status.Current.Prs).Release);
+        Assert.Empty(rig.Runner.Calls);
     }
 
     private static PrStatus Stored(string project, int number, bool trusted, RoundStatus? round)

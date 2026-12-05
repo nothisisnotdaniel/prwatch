@@ -175,7 +175,9 @@ internal sealed record PrStatus
     /// <see cref="PrRules.IsJobId"/>), else <c>null</c>. Changes no start, retry, consent or merge rule.</summary>
     public string? Job { get; init; }
 
-    /// <summary>True when the poll says the PR is a release (it targets <c>main</c>); only shown.</summary>
+    /// <summary>True when the PR is a release (<see cref="PrRules.IsRelease"/>: its polled base is <c>main</c> or the
+    /// poll says <c>release</c>). It drives the merge rule: a release merges only on a Merge tap
+    /// (<see cref="PrActions"/>) and its run never gets <c>FACTORY_PR_AUTOMERGE</c>.</summary>
     public bool Release { get; init; }
 
     /// <summary>The <c>/factory rework</c> command for the PR's job when its round has findings, rebuilt and
@@ -417,11 +419,18 @@ internal static partial class PrRules
         return tests is null || TestResults.Contains(tests, StringComparer.Ordinal);
     }
 
-    /// <summary>True for the only base <c>job.py pr fetch</c> takes: <c>main</c> for <c>factory</c>, <c>develop</c>
-    /// for any other project.</summary>
+    /// <summary>True for the bases <c>job.py pr fetch</c> takes: <c>main</c> for every project (for <c>factory</c>
+    /// its only base, for any other project a release PR) and <c>develop</c> for any project but <c>factory</c>.</summary>
     public static bool IsBase(string project, string? branch)
     {
-        return branch == (project == "factory" ? "main" : "develop");
+        return branch == "main" || (project != "factory" && branch == "develop");
+    }
+
+    /// <summary>True when the PR is a release: its polled base is exactly <c>main</c> or the poll's
+    /// <c>release</c> is <c>true</c>. Either signal is enough.</summary>
+    public static bool IsRelease(string? branch, bool polledRelease)
+    {
+        return branch == "main" || polledRelease;
     }
 
     /// <summary>A project name that can be the first part of a <c>runs</c> key.</summary>

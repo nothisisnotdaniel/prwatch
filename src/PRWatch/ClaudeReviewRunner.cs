@@ -11,7 +11,7 @@ namespace PRWatch;
 /// run at a time with <see cref="ClaudeArgs.Argv"/> as its <see cref="ProcessStartInfo.ArgumentList"/> (no shell),
 /// cwd the factory root, stdin closed and only <c>HOME</c>, <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c>,
 /// <c>FACTORY_PR_HEADLESS=1</c>, <c>FACTORY_PR_AUTOMERGE=1</c> (only while the <c>autoMergeTrusted</c> setting is
-/// on at the start; else left out, never read from PRWatch's own environment), <c>PATH</c>
+/// on at the start and the PR is no release; else left out, never read from PRWatch's own environment), <c>PATH</c>
 /// (= <see cref="PollRunner.FixedPath"/>) and the git variables of <see cref="GitAccess.Variables"/> in its
 /// environment; without an executable <c>gh</c> nothing starts. The
 /// <c>claudePath</c> setting is resolved to its final target right before each start and only that target runs.
@@ -37,7 +37,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
     public const string HeadlessVariable = "FACTORY_PR_HEADLESS";
 
-    /// <summary>Set to <c>1</c> only while the <c>autoMergeTrusted</c> setting is on at the run's start: then
+    /// <summary>Set to <c>1</c> only while the <c>autoMergeTrusted</c> setting is on at the run's start and the PR
+    /// is no release (<see cref="ReviewPick.Release"/>): then
     /// <c>job.py pr merge</c> merges a trusted author's clean round headless without a merge request.</summary>
     public const string AutoMergeVariable = "FACTORY_PR_AUTOMERGE";
 
@@ -208,7 +209,10 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Process? process = Start(argv, root, prs, git, now.AutoMergeTrusted);
+            // A release merges only on the user's Merge tap: neither the pick nor the stored PR may be a release.
+            bool release = pick.Release || status.Current.Prs.Any(pr =>
+                pr.Project == pick.Project && pr.Number == pick.Number && pr.Release);
+            Process? process = Start(argv, root, prs, git, now.AutoMergeTrusted && !release);
             if (process is null)
             {
                 updateLock.Release();

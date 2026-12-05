@@ -18,7 +18,8 @@ internal static class PrActions
     /// nothing: its PR gets the taps it would have without it). Otherwise <c>consent</c> for an untrusted author whose round
     /// is missing, not current or has no tests verdict; <c>review</c> for a trusted author whose head has no finished
     /// round (<see cref="RunJudge.IsFinished"/>) while no run of the PR is going; <c>merge</c> for a current clean round unless a trusted
-    /// author's round merges on its own (<c>autoMergeTrusted</c>); <c>cancel</c> while the PR is in
+    /// author's round merges on its own (<c>autoMergeTrusted</c>), and always for a release (<see cref="PrStatus.Release"/>),
+    /// which merges only on a tap; <c>cancel</c> while the PR is in
     /// <c>review</c>. A PR that waits for its repository (<c>waiting</c>) keeps its taps. A PR whose base is refused only gets
     /// <c>cancel</c>, also with a leftover review or merge request.</summary>
     public static IReadOnlyList<string> For(PrStatus pr, Settings settings, RunStatus? run = null)
@@ -48,7 +49,7 @@ internal static class PrActions
             actions.Add(Review);
         }
 
-        if (round is { Current: true, Clean: true } && !(pr.Trusted && settings.AutoMergeTrusted))
+        if (round is { Current: true, Clean: true } && (pr.Release || !(pr.Trusted && settings.AutoMergeTrusted)))
         {
             actions.Add(Merge);
         }

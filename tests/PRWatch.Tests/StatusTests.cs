@@ -493,6 +493,40 @@ public sealed class StatusTests
         Assert.Null(store.Current.LastError);
     }
 
+    // --- job 560: release PRs into main are accepted, and either signal makes a release -------------
+
+    [Theory]
+    [InlineData("Alpha", "develop", true)]
+    [InlineData("Alpha", "main", true)]
+    [InlineData("Alpha", "feature", false)]
+    [InlineData("Alpha", "Main", false)]
+    [InlineData("Alpha", "main ", false)]
+    [InlineData("Alpha", "", false)]
+    [InlineData("Alpha", null, false)]
+    [InlineData("factory", "main", true)]
+    [InlineData("factory", "develop", false)]
+    [InlineData("factory", "feature", false)]
+    public void IsBase_AcceptsMainForEveryProject_AndDevelopForAllButFactory(string project, string? branch,
+        bool expected)
+    {
+        Assert.Equal(expected, PrRules.IsBase(project, branch));
+    }
+
+    [Theory]
+    [InlineData("main", false, true)]
+    [InlineData("main", true, true)]
+    [InlineData("develop", true, true)]
+    [InlineData("feature", true, true)]
+    [InlineData(null, true, true)]
+    [InlineData("develop", false, false)]
+    [InlineData("feature", false, false)]
+    [InlineData("Main", false, false)]
+    [InlineData(null, false, false)]
+    public void IsRelease_IsBaseMainOrThePolledRelease(string? branch, bool polled, bool expected)
+    {
+        Assert.Equal(expected, PrRules.IsRelease(branch, polled));
+    }
+
     // --- job 552: job, release, rework and reuse survive a restart, re-checked -------------------
 
     [Fact]

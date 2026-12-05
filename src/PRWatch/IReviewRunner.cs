@@ -5,9 +5,10 @@ namespace PRWatch;
 /// <see cref="Retry"/> marks the one more run PRWatch starts on its own after a failed one (recorded as <c>retried</c>);
 /// its request is then the failed run's, so a request file left behind stays used. <see cref="Job"/> is the PR's
 /// polled job id (<see cref="PrRules.IsJobId"/>) or <c>null</c>: it only adds the job's Read rule to the run's
-/// allow-list and changes no start rule.</summary>
+/// allow-list and changes no start rule. <see cref="Release"/> marks a release PR (<see cref="PrRules.IsRelease"/>):
+/// its run never gets <c>FACTORY_PR_AUTOMERGE</c>.</summary>
 internal sealed record ReviewPick(string Project, int Number, string HeadSha, bool Trusted, string? Request,
-    bool Retry = false, string? Job = null);
+    bool Retry = false, string? Job = null, bool Release = false);
 
 /// <summary>Starts one review run at a time (<see cref="ClaudeReviewRunner"/> in production). A runner that
 /// returns true has written the run's <c>headSha</c> and <c>startedAt</c> to the status.</summary>
