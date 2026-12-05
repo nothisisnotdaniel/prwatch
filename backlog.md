@@ -53,7 +53,7 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [x] [#41](backlog/041-cover-both-empty-values-for-each.md) Cover both empty values for each name in the runner environment tests → 468-runner-env-empty-tests.906a6828bd92479ea5626a3e4a7306e2
 - [ ] [#46](backlog/046-compare-the-full-file-mode-in.md) Compare the full file mode in the release tarball check
 - [ ] [#48](backlog/048-say-when-restore-sh-can-t.md) Say when restore.sh can't reach the keychain, not only that the prompt was denied
-- [ ] [#49](backlog/049-show-factory-job-pull-requests-with.md) Show factory job pull requests with their job and reused reviews (after: factory#77)
+- [x] [#49](backlog/049-show-factory-job-pull-requests-with.md) Show factory job pull requests with their job and reused reviews (after: factory#77) → 552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9
 - [ ] [#51](backlog/051-watch-more-than-one-factory-root.md) Watch more than one factory root
 - [x] [#52](backlog/052-count-a-review-run-without-a.md) Count a review run without a finished round as failed and allow Review again → 504-failed-review-runs.00fba8c60fbc4907ae5762a32bb84226
 - [x] [#53](backlog/053-keep-pr-reviews-working-while-the.md) Keep PR reviews working while the keychain is locked → 497-review-while-locked.11e81b4c16f8443099b5b6ea6f24dae6
