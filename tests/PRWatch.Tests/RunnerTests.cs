@@ -937,6 +937,35 @@ public sealed class RunnerTests
     }
 
     [Fact]
+    public async Task IoError_AfterAnAuthResult_KeepsTheLoginState()
+    {
+        using Rig rig = new(afterOutputRead: () => throw new IOException("test"));
+        FakeClaude.SetStream(rig.Claude, Result(isError: true, text: "Invalid API key · Please run /login"));
+        string before = rig.Watch.Status.Current.Login.State;
+        Assert.NotEqual(LoginStatus.Ok, before);
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await rig.WaitForEnd("Alpha-1");
+
+        Assert.Equal(RunStatus.Error, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(before, rig.Watch.Status.Current.Login.State);
+    }
+
+    [Fact]
+    public async Task IoError_AfterAGoodResult_SetsTheLoginOk()
+    {
+        using Rig rig = new(afterOutputRead: () => throw new IOException("test"));
+        FakeClaude.SetStream(rig.Claude, Result());
+        Assert.NotEqual(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await rig.WaitForEnd("Alpha-1");
+
+        Assert.Equal(RunStatus.Error, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
+    }
+
+    [Fact]
     public async Task PostSettings_ResetsNeedsLoginToUnknown()
     {
         using PrWatchFactory factory = new();
@@ -1703,8 +1732,10 @@ public sealed class RunnerTests
         /// <param name="afterProcessStart">The runner's <see cref="ClaudeReviewRunner.AfterProcessStart"/> hook;
         /// <c>null</c> keeps the no-op.</param>
         /// <param name="ghFolder">Where the runner looks <c>gh</c> up; <c>null</c> writes a fake <c>gh</c> of the rig.</param>
+        /// <param name="afterOutputRead">The runner's <see cref="ClaudeReviewRunner.AfterOutputRead"/> hook;
+        /// <c>null</c> keeps the no-op.</param>
         public Rig(TimeSpan? timeout = null, Func<string, string?>? readVariable = null,
-            Action? afterProcessStart = null, string? ghFolder = null)
+            Action? afterProcessStart = null, string? ghFolder = null, Action? afterOutputRead = null)
         {
             Watch = new WatcherRig();
             CallsFile = Path.Combine(Watch.Folder, "claude-calls.jsonl");
@@ -1722,6 +1753,7 @@ public sealed class RunnerTests
             {
                 ReadVariable = readVariable ?? Environment.GetEnvironmentVariable,
                 AfterProcessStart = afterProcessStart ?? (() => { }),
+                AfterOutputRead = afterOutputRead ?? (() => { }),
                 SearchPath = GhFolder,
             };
         }
