@@ -187,7 +187,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             IReadOnlyList<string> argv;
             try
             {
-                argv = ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, now.MaxBudgetUsd, prs);
+                argv = ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, now.MaxBudgetUsd, prs, pick.Job);
             }
             catch (ArgumentException)
             {

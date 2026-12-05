@@ -265,7 +265,8 @@ internal sealed class Watcher : BackgroundService
             if (IsDue(status, pr, settings, activeProjects, now, out bool requested, out RunStatus? failed))
             {
                 string? request = requested ? pr.Request : failed?.Request;
-                return new ReviewPick(pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request, failed is not null);
+                return new ReviewPick(
+                    pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request, failed is not null, pr.Job);
             }
         }
 
@@ -679,6 +680,9 @@ internal sealed class Watcher : BackgroundService
             Round = round,
             BaseRefused = !PrRules.IsBase(project, ReadString(item, "base")),
             Stage = ReadString(item, "stage") is { } stage && PrRules.IsStage(stage) ? stage : null,
+            Job = PrRules.ReadJob(item),
+            Release = PrRules.ReadRelease(item),
+            Rework = PrRules.ReadRework(item),
         };
     }
 
@@ -734,6 +738,7 @@ internal sealed class Watcher : BackgroundService
             Tests = tests is not null && PrRules.IsTests(tests) ? tests : null,
             Mergeable = ReadBool(value, "mergeable"),
             Commented = ReadBool(value, "commented") ?? false,
+            Reuse = PrRules.ReadReuse(value),
         };
         return true;
     }

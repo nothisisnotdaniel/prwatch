@@ -79,7 +79,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        `DISALLOWED_TOOLS`, `HEADLESS`): `--model <reviewer mode>`, `--output-format stream-json --verbose`,
        `--no-session-persistence`, `--permission-mode dontAsk`, `--permission-prompts none`,
        `--max-budget-usd <cap>`, `--append-system-prompt <HEADLESS>`, `--add-dir <prs dir>`, `--allowedTools …`,
-       `--disallowedTools …`. Keep PRWatch's lists byte-equal to `prwatch_smoke.py`'s; a test pins them. `game` gets
+       `--disallowedTools …`. Keep PRWatch's lists byte-equal to `prwatch_smoke.py`'s (`allowed_tools(repo, number,
+       job)` at `2c54b80`); a test pins them. The `--allowedTools` list gains `Read(factory/jobs/<job>/**)` as its last
+       rule only for the PR's polled `job` when `PrRules.IsJobId` accepts it (a full match of job.py's `JOB_ID`,
+       checked again inside `ClaudeArgs.AllowedTools`, which throws for any other value); never for any other text. `game` gets
        its own lists, measured the same way and kept byte-equal to a file in GameFactory that a test pins; they
        name only paths in the GameFactory root and its PR folder. Neither kind ever falls back to the other's lists. Never
        `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--bare`.
@@ -123,6 +126,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     the cap of 300 characters; sanitized again on load, the 20 newest,
     dropped once the run is judged not failed). It is shown with `textContent` and read for no decision; stderr and
     the text of an `auth` run are never stored, and no reason is logged.
+    A polled round's `reuse` reasons (gh-supplied text) are kept the same way: strings only, the first 5, each
+    through `RunReason.Sanitize`, shown only.
   - **Reading `factory/prs/<repo>-<n>/state.json`:** read-only, at most 1 MiB, every path component below the root
     opened no-follow (`FolderHandleWriter.ReadNoFollow`), only to see whether a run stopped on purpose. A missing,
     linked or invalid file is no evidence; its text is never shown, stored or logged.

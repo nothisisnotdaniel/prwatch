@@ -89,7 +89,8 @@ internal sealed class StatusStore
     /// a <c>runs</c> key that is not <c>&lt;repo&gt;-&lt;n&gt;</c> (<see cref="PrRules.IsRunKey"/>) is
     /// dropped, and so is a run whose <c>request</c> is not one of <see cref="PrRules.Requests"/>; a run's
     /// <c>reason</c> goes through <see cref="RunReason.Sanitize"/> again, and an unusable one loads as
-    /// <c>null</c>.</summary>
+    /// <c>null</c>. Each PR's <c>job</c>, <c>release</c>, <c>rework</c> and <c>round.reuse</c> are checked again
+    /// (<see cref="CleanPrs"/>): an invalid one loads as <c>null</c> (<c>false</c>) and the PR still loads.</summary>
     private static Status Load(string path)
     {
         byte[]? bytes = SafeFileReader.ReadBytes(path, MaxFileBytes);
@@ -105,7 +106,7 @@ internal sealed class StatusStore
                 return Status.Initial;
             }
 
-            JsonNode? prs = Detach(top, "prs");
+            JsonNode? prs = CleanPrs(Detach(top, "prs"));
             JsonNode? skipped = Detach(top, "skipped");
             JsonNode? pick = Detach(top, "pick");
             JsonNode? taps = Detach(top, "taps");
@@ -195,6 +196,38 @@ internal sealed class StatusStore
         }
 
         return reasons;
+    }
+
+    /// <summary><paramref name="prs"/> with each PR object's <c>job</c>, <c>release</c>, <c>rework</c> and its
+    /// round's <c>reuse</c> replaced by what <see cref="PrRules.ReadJob"/>, <see cref="PrRules.ReadRelease"/>,
+    /// <see cref="PrRules.ReadRework"/> and <see cref="PrRules.ReadReuse"/> keep of them; anything that is not an
+    /// array of objects is returned unchanged for the usual checks.</summary>
+    private static JsonNode? CleanPrs(JsonNode? prs)
+    {
+        if (prs is not JsonArray list)
+        {
+            return prs;
+        }
+
+        foreach (JsonNode? node in list)
+        {
+            if (node is not JsonObject pr)
+            {
+                continue;
+            }
+
+            JsonElement element = JsonSerializer.SerializeToElement(pr, PrWatchJson.FileOptions);
+            pr["job"] = PrRules.ReadJob(element);
+            pr["release"] = PrRules.ReadRelease(element);
+            pr["rework"] = JsonSerializer.SerializeToNode(PrRules.ReadRework(element), PrWatchJson.FileOptions);
+            if (pr["round"] is JsonObject round && element.TryGetProperty("round", out JsonElement roundElement))
+            {
+                round["reuse"] = JsonSerializer.SerializeToNode(
+                    PrRules.ReadReuse(roundElement), PrWatchJson.FileOptions);
+            }
+        }
+
+        return prs;
     }
 
     private static JsonNode? Detach(JsonObject top, string name)

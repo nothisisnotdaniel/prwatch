@@ -170,6 +170,35 @@ internal sealed record PrStatus
 
     /// <summary>The PR's stage from the poll: one of <see cref="PrRules.Stages"/>, else <c>null</c>.</summary>
     public string? Stage { get; init; }
+
+    /// <summary>The factory job whose branch <c>factory/&lt;id&gt;</c> the PR comes from (a valid
+    /// <see cref="PrRules.IsJobId"/>), else <c>null</c>. Changes no start, retry, consent or merge rule.</summary>
+    public string? Job { get; init; }
+
+    /// <summary>True when the poll says the PR is a release (it targets <c>main</c>); only shown.</summary>
+    public bool Release { get; init; }
+
+    /// <summary>The <c>/factory rework</c> command for the PR's job when its round has findings, rebuilt and
+    /// checked (<see cref="PrRules.IsRework"/>), else <c>null</c>; only shown.</summary>
+    public ReworkStatus? Rework { get; init; }
+}
+
+/// <summary>A PR's rework hint: its job id and the exact command <c>/factory rework &lt;job&gt; --from-pr</c>.</summary>
+internal sealed record ReworkStatus
+{
+    public required string Job { get; init; }
+
+    public required string Command { get; init; }
+}
+
+/// <summary>How <c>job.py pr reuse</c> ended for a round: the job's reviews reused, or a full review with its
+/// reasons (untrusted text after <see cref="RunReason.Sanitize"/>, at most <see cref="PrRules.MaxReuseReasons"/>;
+/// empty when reused).</summary>
+internal sealed record ReuseStatus
+{
+    public required bool Reused { get; init; }
+
+    public IReadOnlyList<string> Reasons { get; init; } = [];
 }
 
 /// <summary>Why a PR that needs a run waits: the fixed codes of a failed <see cref="IRepositoryCheck"/>.</summary>
@@ -202,6 +231,9 @@ internal sealed record RoundStatus
     /// <summary>True when the round's review was posted; <c>pr fetch</c> makes a round before any review, so
     /// <see cref="Current"/> alone says nothing about that.</summary>
     public bool Commented { get; init; }
+
+    /// <summary>The round's <c>pr reuse</c> outcome (<see cref="PrRules.ReadReuse"/>), or <c>null</c>.</summary>
+    public ReuseStatus? Reuse { get; init; }
 }
 
 /// <summary>A project the last poll could not read or the watcher leaves alone, with a fixed reason code.</summary>
@@ -362,6 +394,9 @@ internal static partial class PrRules
 
     public const int MaxPrs = 500;
 
+    /// <summary>The most <c>pr reuse</c> reasons a round keeps.</summary>
+    public const int MaxReuseReasons = 5;
+
     public static readonly string[] Requests = ["review", "merge", "cancel"];
 
     /// <summary>The PR stages of <c>job.py pr poll</c> that PRWatch keeps.</summary>
@@ -455,6 +490,111 @@ internal static partial class PrRules
         return text[..length];
     }
 
+    /// <summary>A full match of job.py's <c>JOB_ID</c>: <c>&lt;number&gt;-&lt;slug&gt;</c>, optionally <c>.</c>
+    /// plus a UUID4 in hex.</summary>
+    public static bool IsJobId(string? job)
+    {
+        return job is not null && JobIdPattern().IsMatch(job);
+    }
+
+    /// <summary>The only rework command PRWatch shows: <c>/factory rework &lt;job&gt; --from-pr</c>.</summary>
+    public static string ReworkCommand(string job)
+    {
+        return "/factory rework " + job + " --from-pr";
+    }
+
+    /// <summary>A rework hint with a valid job id and exactly its <see cref="ReworkCommand"/>.</summary>
+    public static bool IsRework(ReworkStatus? rework)
+    {
+        return rework is not null
+            && IsJobId(rework.Job)
+            && string.Equals(rework.Command, ReworkCommand(rework.Job), StringComparison.Ordinal);
+    }
+
+    /// <summary>A reuse outcome as <see cref="ReadReuse"/> keeps it: no reasons when reused, else at most
+    /// <see cref="MaxReuseReasons"/> non-empty ones of at most <see cref="RunReason.MaxLength"/> characters.</summary>
+    public static bool IsReuse(ReuseStatus? reuse)
+    {
+        return reuse is not null
+            && reuse.Reasons is not null
+            && (reuse.Reused
+                ? reuse.Reasons.Count == 0
+                : reuse.Reasons.Count <= MaxReuseReasons
+                    && reuse.Reasons.All(reason => reason is { Length: > 0 and <= RunReason.MaxLength }));
+    }
+
+    /// <summary>The <c>job</c> of a polled or stored PR object when it is a string that
+    /// <see cref="IsJobId"/> accepts, else <c>null</c>.</summary>
+    public static string? ReadJob(JsonElement pr)
+    {
+        return pr.ValueKind == JsonValueKind.Object
+            && pr.TryGetProperty("job", out JsonElement value)
+            && value.ValueKind == JsonValueKind.String
+            && value.GetString() is { } job
+            && IsJobId(job)
+                ? job
+                : null;
+    }
+
+    /// <summary>True only when the PR object's <c>release</c> is the JSON value <c>true</c>.</summary>
+    public static bool ReadRelease(JsonElement pr)
+    {
+        return pr.ValueKind == JsonValueKind.Object
+            && pr.TryGetProperty("release", out JsonElement value)
+            && value.ValueKind == JsonValueKind.True;
+    }
+
+    /// <summary>The PR object's <c>rework</c> when it is <c>{job, command}</c> with a valid job id and exactly its
+    /// <see cref="ReworkCommand"/>, else <c>null</c>.</summary>
+    public static ReworkStatus? ReadRework(JsonElement pr)
+    {
+        if (pr.ValueKind != JsonValueKind.Object
+            || !pr.TryGetProperty("rework", out JsonElement value)
+            || value.ValueKind != JsonValueKind.Object
+            || !value.TryGetProperty("job", out JsonElement job)
+            || job.ValueKind != JsonValueKind.String
+            || !value.TryGetProperty("command", out JsonElement command)
+            || command.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        ReworkStatus rework = new() { Job = job.GetString()!, Command = command.GetString()! };
+        return IsRework(rework) ? rework : null;
+    }
+
+    /// <summary>The round object's <c>reuse</c>: <c>{reused: true}</c>, or <c>{reused: false, reasons}</c> with
+    /// the string reasons only, the first <see cref="MaxReuseReasons"/>, each through
+    /// <see cref="RunReason.Sanitize"/> (an empty one is dropped). Anything else is <c>null</c>.</summary>
+    public static ReuseStatus? ReadReuse(JsonElement round)
+    {
+        if (round.ValueKind != JsonValueKind.Object
+            || !round.TryGetProperty("reuse", out JsonElement value)
+            || value.ValueKind != JsonValueKind.Object
+            || !value.TryGetProperty("reused", out JsonElement reused)
+            || reused.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return null;
+        }
+
+        if (reused.ValueKind == JsonValueKind.True)
+        {
+            return new ReuseStatus { Reused = true };
+        }
+
+        if (!value.TryGetProperty("reasons", out JsonElement reasons) || reasons.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        List<string> kept = [.. reasons.EnumerateArray()
+            .Where(reason => reason.ValueKind == JsonValueKind.String)
+            .Take(MaxReuseReasons)
+            .Select(reason => RunReason.Sanitize(reason.GetString()))
+            .OfType<string>()];
+        return new ReuseStatus { Reused = false, Reasons = kept };
+    }
+
     /// <summary>A stored PR that keeps every rule (used when <c>status.json</c> is loaded).</summary>
     public static bool IsValid(PrStatus pr)
     {
@@ -466,12 +606,20 @@ internal static partial class PrRules
             && IsSha(pr.HeadSha)
             && IsRequest(pr.Request)
             && IsStage(pr.Stage)
-            && (pr.Round is null || (IsSha(pr.Round.HeadSha) && IsTests(pr.Round.Tests)));
+            && (pr.Job is null || IsJobId(pr.Job))
+            && (pr.Rework is null || IsRework(pr.Rework))
+            && (pr.Round is null || (IsSha(pr.Round.HeadSha) && IsTests(pr.Round.Tests)
+                && (pr.Round.Reuse is null || IsReuse(pr.Round.Reuse))));
     }
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex ProjectPattern();
+
+    [GeneratedRegex(
+        @"\A[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\.[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})?\z",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex JobIdPattern();
 
     [GeneratedRegex(@"\A[0-9a-f]{40}\z",
         RegexOptions.CultureInvariant)]

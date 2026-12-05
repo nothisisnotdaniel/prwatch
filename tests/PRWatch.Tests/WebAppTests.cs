@@ -556,6 +556,129 @@ public sealed partial class WebAppTests
         }
     }
 
+    // --- job 552: job line, outcome label, release label, rework command and Copy -----------------
+
+    [Fact]
+    public void AppJs_HasFixedTextsForTheJobOutcomeReleaseAndCopy()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        foreach (string line in new[]
+        {
+            "  job: \"job \",",
+            "  release: \"release\",",
+            "  needsRework: \"needs rework\",",
+            "  reviewsReused: \"reviews reused\",",
+            "  fullReview: \"full review\",",
+            "  copy: \"Copy\",",
+            "  copied: \"Copied\",",
+            "  copyFailed: \"Copy failed\",",
+        })
+        {
+            Assert.Contains(line, Body(app, "const Texts ="), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void AppJs_ShowsTheJobLine_OnlyForAValidJobId_ThroughTextContent()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        string row = Body(app, "function prRow(pr)");
+
+        Assert.Contains(
+            "const JobId = /^[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\\.[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})?$/;",
+            app, StringComparison.Ordinal);
+        Assert.Contains("return typeof value === \"string\" && JobId.test(value) ? value : null;",
+            Body(app, "function jobId(value)"), StringComparison.Ordinal);
+        Assert.Contains("const job = jobId(pr.job);", row, StringComparison.Ordinal);
+        Assert.Contains("row.append(element(\"p\", \"pr-job\", Texts.job + job));", row, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsReleaseNextToTheRoundText()
+    {
+        string row = Body(RepoFiles.Read("src/PRWatch/wwwroot/app.js"), "function prRow(pr)");
+
+        int roundText = row.IndexOf("round.append(element(\"span\", \"\", roundText(pr.round)));", StringComparison.Ordinal);
+        int release = row.IndexOf("if (pr.release === true) {", StringComparison.Ordinal);
+        int chip = row.IndexOf("round.append(element(\"span\", \"chip chip-release\", Texts.release));",
+            StringComparison.Ordinal);
+        Assert.True(roundText > 0 && roundText < release && release < chip, "release follows the round text");
+        Assert.Contains("row.append(...outcomeNodes(pr));", row, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsAtMostOneOutcome_NeedsReworkFirst_ThenReuseOnlyForACurrentRound()
+    {
+        string outcome = Body(RepoFiles.Read("src/PRWatch/wwwroot/app.js"), "function outcomeNodes(pr)");
+
+        string[] order =
+        [
+            "const command = reworkCommand(pr.rework);",
+            "if (command !== null) {",
+            "box.append(element(\"p\", \"chip chip-rework\", Texts.needsRework));",
+            "line.append(element(\"code\", \"\", command));",
+            "return [box];",
+            "if (!round || round.current !== true || !round.reuse || typeof round.reuse !== \"object\") {",
+            "if (round.reuse.reused === true) {",
+            "return [element(\"p\", \"pr-outcome chip chip-reused\", Texts.reviewsReused)];",
+            "if (round.reuse.reused === false) {",
+            "box.append(element(\"p\", \"chip chip-full\", Texts.fullReview));",
+            "for (const reason of reasons.slice(0, MaxReuseReasons)) {",
+            "box.append(element(\"p\", \"pr-reuse-reason\", capped(reason, MaxReason)));",
+        ];
+        int at = 0;
+        foreach (string step in order)
+        {
+            int found = outcome.IndexOf(step, at, StringComparison.Ordinal);
+            Assert.True(found >= 0, step);
+            at = found + step.Length;
+        }
+
+        // Each branch returns at most one outcome node: three labels, else nothing.
+        Assert.DoesNotContain("textContent =", outcome, StringComparison.Ordinal);
+        Assert.Equal(3, Regex.Matches(outcome, @"return \[(box|element\()").Count);
+        Assert.Equal(5, Regex.Matches(outcome, @"return \[").Count);
+    }
+
+    [Fact]
+    public void AppJs_CopiesOnlyTheRebuiltReworkCommand_AndShowsCopyOnlyWithAClipboard()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        string rework = Body(app, "function reworkCommand(rework)");
+        string copy = Body(app, "function copyButton(command)");
+        string outcome = Body(app, "function outcomeNodes(pr)");
+
+        Assert.Contains("const job = jobId(rework.job);", rework, StringComparison.Ordinal);
+        Assert.Contains("const command = \"/factory rework \" + job + \" --from-pr\";", rework, StringComparison.Ordinal);
+        Assert.Contains("return rework.command === command ? command : null;", rework, StringComparison.Ordinal);
+
+        Assert.Contains(
+            "if (!navigator.clipboard || typeof navigator.clipboard.writeText !== \"function\") {\n    return null;\n  }",
+            copy, StringComparison.Ordinal);
+        Assert.Contains("const button = element(\"button\", \"action action-copy\", Texts.copy);", copy,
+            StringComparison.Ordinal);
+        Assert.Contains("navigator.clipboard.writeText(command)", copy, StringComparison.Ordinal);
+        Assert.DoesNotContain("fetch", copy, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(app, @"clipboard\.writeText\("));
+        Assert.Contains("const copy = copyButton(command);\n    if (copy !== null) {\n      line.append(copy);",
+            outcome, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PrWatchCss_StylesTheNewLabels_WithColoursFromTheThemeVariables()
+    {
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+
+        foreach (string rule in new[] { ".chip-reused {", ".chip-rework,\n.chip-full {", ".pr-command {", ".pr-job," })
+        {
+            Assert.Contains(rule, css, StringComparison.Ordinal);
+        }
+
+        // The Copy button is an .action button: 44 px high.
+        Assert.Contains(".pr-command code {", css, StringComparison.Ordinal);
+    }
+
     private static void AssertMapHas(string app, string name, IEnumerable<string> codes)
     {
         Match map = new Regex("const " + Regex.Escape(name) + @" = \{\n(?<body>.*?)\n\};", RegexOptions.Singleline)

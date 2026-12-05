@@ -24,6 +24,10 @@ const MaxAuthor = 100;
 const MaxReason = 300;
 const ShortSha = 7;
 
+// job.py's JOB_ID, matched in full: the only job ids the page shows or puts in a rework command.
+const JobId = /^[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\.[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})?$/;
+const MaxReuseReasons = 5;
+
 const Texts = {
   sent: "Sent",
   loading: "Loading…",
@@ -70,6 +74,14 @@ const Texts = {
   noChanges: "Nothing changed.",
   defaultMode: "Default mode",
   effectiveMode: "Reviews run in mode ",
+  job: "job ",
+  release: "release",
+  needsRework: "needs rework",
+  reviewsReused: "reviews reused",
+  fullReview: "full review",
+  copy: "Copy",
+  copied: "Copied",
+  copyFailed: "Copy failed",
 };
 
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
@@ -503,6 +515,76 @@ function actionButton(action, pr) {
   return button;
 }
 
+// A valid job id, else null.
+function jobId(value) {
+  return typeof value === "string" && JobId.test(value) ? value : null;
+}
+
+// The rework command, rebuilt from the job id and compared with the server's: never free text.
+function reworkCommand(rework) {
+  if (!rework || typeof rework !== "object") {
+    return null;
+  }
+  const job = jobId(rework.job);
+  if (job === null) {
+    return null;
+  }
+  const command = "/factory rework " + job + " --from-pr";
+  return rework.command === command ? command : null;
+}
+
+// The Copy button: shown only when the browser has a clipboard; it copies the rework command and nothing else.
+function copyButton(command) {
+  if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+    return null;
+  }
+  const button = element("button", "action action-copy", Texts.copy);
+  button.type = "button";
+  button.addEventListener("click", () => {
+    navigator.clipboard.writeText(command).then(
+      () => { button.textContent = Texts.copied; },
+      () => { button.textContent = Texts.copyFailed; });
+  });
+  return button;
+}
+
+// At most one outcome label: needs rework, else (only for a current round) reviews reused or full review with
+// each reason on its own line.
+function outcomeNodes(pr) {
+  const command = reworkCommand(pr.rework);
+  if (command !== null) {
+    const box = element("div", "pr-outcome pr-rework");
+    box.append(element("p", "chip chip-rework", Texts.needsRework));
+    const line = element("p", "pr-command");
+    line.append(element("code", "", command));
+    const copy = copyButton(command);
+    if (copy !== null) {
+      line.append(copy);
+    }
+    box.append(line);
+    return [box];
+  }
+  const round = pr.round;
+  if (!round || round.current !== true || !round.reuse || typeof round.reuse !== "object") {
+    return [];
+  }
+  if (round.reuse.reused === true) {
+    return [element("p", "pr-outcome chip chip-reused", Texts.reviewsReused)];
+  }
+  if (round.reuse.reused === false) {
+    const box = element("div", "pr-outcome");
+    box.append(element("p", "chip chip-full", Texts.fullReview));
+    const reasons = Array.isArray(round.reuse.reasons) ? round.reuse.reasons : [];
+    for (const reason of reasons.slice(0, MaxReuseReasons)) {
+      if (typeof reason === "string") {
+        box.append(element("p", "pr-reuse-reason", capped(reason, MaxReason)));
+      }
+    }
+    return [box];
+  }
+  return [];
+}
+
 // What happens after a failed review: nothing to say while a request waits or the base is refused.
 function failedNext(pr) {
   if (pr.baseRefused === true || (pr.request && pr.requestUnused !== true)) {
@@ -536,11 +618,21 @@ function prRow(pr) {
   }
   row.append(meta);
 
-  const round = element("p", "pr-round", roundText(pr.round));
+  const job = jobId(pr.job);
+  if (job !== null) {
+    row.append(element("p", "pr-job", Texts.job + job));
+  }
+
+  const round = element("p", "pr-round");
+  round.append(element("span", "", roundText(pr.round)));
+  if (pr.release === true) {
+    round.append(element("span", "chip chip-release", Texts.release));
+  }
   if (pr.round && pr.round.clean === true && pr.round.current === true) {
     round.classList.add("good");
   }
   row.append(round);
+  row.append(...outcomeNodes(pr));
 
   const run = runText(pr.run);
   if (run) {
