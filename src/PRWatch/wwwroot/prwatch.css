@@ -106,6 +106,8 @@ span.pr-link {
 }
 
 .pr-meta,
+.pr-job,
+.pr-reuse-reason,
 .pr-run,
 .pr-request,
 .pr-waiting,
@@ -142,7 +144,55 @@ span.pr-link {
 }
 
 .pr-round {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
   font-size: 0.9rem;
+}
+
+.pr-outcome {
+  margin: 6px 0;
+}
+
+.pr-outcome .chip,
+p.chip {
+  display: inline-block;
+  margin: 0;
+}
+
+.chip-reused {
+  background: var(--pr-trusted-bg);
+  color: var(--pr-trusted-fg);
+}
+
+.chip-release {
+  background: var(--accent);
+  color: var(--primary-fg);
+}
+
+.chip-rework,
+.chip-full {
+  background: var(--pr-warn-bg);
+  color: var(--pr-warn-fg);
+}
+
+.pr-reuse-reason {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.pr-command {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0 0;
+}
+
+.pr-command code {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
 }
 
 .pr-round.good {

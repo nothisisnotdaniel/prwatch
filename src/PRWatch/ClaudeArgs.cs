@@ -44,9 +44,11 @@ internal static partial class ClaudeArgs
         return "/factory pr --headless --project " + project + " " + number.ToString(CultureInfo.InvariantCulture);
     }
 
-    /// <summary><c>allowed_tools(repo, number)</c>: Write and Edit reach only that PR's round folders. Throws for a
-    /// repo name that is not <c>[A-Za-z0-9._-]+</c> or only dots, and for a number below 1.</summary>
-    public static IReadOnlyList<string> AllowedTools(string repo, int number)
+    /// <summary><c>allowed_tools(repo, number, job)</c>: Write and Edit reach only that PR's round folders. With
+    /// <paramref name="job"/> (the factory job whose reviews <c>pr reuse</c> checks) one more rule reads that job's
+    /// folder, and nothing else. Throws for a repo name that is not <c>[A-Za-z0-9._-]+</c> or only dots, for a
+    /// number below 1 and for a job that is not a job id (<see cref="PrRules.IsJobId"/>).</summary>
+    public static IReadOnlyList<string> AllowedTools(string repo, int number, string? job = null)
     {
         if (repo is null || !SafeRepo().IsMatch(repo) || repo.Trim('.').Length == 0)
         {
@@ -54,8 +56,13 @@ internal static partial class ClaudeArgs
         }
 
         ArgumentOutOfRangeException.ThrowIfLessThan(number, 1);
+        if (job is not null && !PrRules.IsJobId(job))
+        {
+            throw new ArgumentException("not a job id for a permission rule", nameof(job));
+        }
+
         string rounds = "factory/prs/" + repo + "-" + number.ToString(CultureInfo.InvariantCulture) + "/round-*/*";
-        return
+        List<string> rules =
         [
             "Bash(python3 factory/tools/job.py pr *)",
             "Read(factory/prs/**)",
@@ -63,6 +70,12 @@ internal static partial class ClaudeArgs
             "Edit(" + rounds + ")",
             "Agent",
         ];
+        if (job is not null)
+        {
+            rules.Add("Read(factory/jobs/" + job + "/**)");
+        }
+
+        return rules;
     }
 
     /// <summary>True for a model name that can follow <c>--model</c>: letters, digits and <c>._:[]-</c>, not
@@ -73,10 +86,12 @@ internal static partial class ClaudeArgs
     }
 
     /// <summary><c>claude_argv(claude, model, budget, prs)</c> for PR <paramref name="number"/> of
-    /// <paramref name="project"/>; the budget is written with the invariant culture. Throws for a model
-    /// <see cref="IsModel"/> refuses, and if an element were a <see cref="ForbiddenFlags"/> flag.</summary>
+    /// <paramref name="project"/>, with the Read rule of <paramref name="job"/> when it is not <c>null</c>
+    /// (<see cref="AllowedTools"/>); the budget is written with the invariant culture. Throws for a model
+    /// <see cref="IsModel"/> refuses, for a job that is not a job id, and if an element were a
+    /// <see cref="ForbiddenFlags"/> flag.</summary>
     public static IReadOnlyList<string> Argv(string claude, string project, int number, string model, double budget,
-        string prsDir)
+        string prsDir, string? job = null)
     {
         ArgumentNullException.ThrowIfNull(claude);
         ArgumentNullException.ThrowIfNull(prsDir);
@@ -85,7 +100,7 @@ internal static partial class ClaudeArgs
             throw new ArgumentException("invalid model name", nameof(model));
         }
 
-        IReadOnlyList<string> allowed = AllowedTools(project, number);
+        IReadOnlyList<string> allowed = AllowedTools(project, number, job);
         List<string> argv =
         [
             claude, "-p", Prompt(project, number), "--model", model, "--output-format", "stream-json", "--verbose",

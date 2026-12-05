@@ -186,9 +186,10 @@ internal static class PrWatchApp
     }
 
     /// <summary>The PR list as the web app shows it: <c>{"prs":[…]}</c> ordered by project then number, each PR
-    /// with its round, its last run (whether it was for the PR's head, failed, was or will be retried, and its reason;
-    /// from <c>runs[&lt;project&gt;-&lt;n&gt;]</c>, only for a valid key) and the
-    /// taps of <see cref="PrActions.For"/>. A run of no listed PR never appears.</summary>
+    /// with its job, release flag, rework command and round (with its <c>reuse</c>), its last run (whether it was
+    /// for the PR's head, failed, was or will be retried, and its reason; from <c>runs[&lt;project&gt;-&lt;n&gt;]</c>,
+    /// only for a valid key) and the taps of <see cref="PrActions.For"/>. A run of no listed PR never
+    /// appears.</summary>
     public static JsonObject PrsView(Status status, Settings settings)
     {
         ArgumentNullException.ThrowIfNull(status);
@@ -214,6 +215,11 @@ internal static class PrWatchApp
                 ["requestUnused"] = pr.RequestUnused,
                 ["waiting"] = pr.Waiting,
                 ["baseRefused"] = pr.BaseRefused,
+                ["job"] = PrRules.IsJobId(pr.Job) ? pr.Job : null,
+                ["release"] = pr.Release,
+                ["rework"] = PrRules.IsRework(pr.Rework)
+                    ? new JsonObject { ["job"] = pr.Rework!.Job, ["command"] = pr.Rework.Command }
+                    : null,
                 ["round"] = pr.Round is { } round
                     ? new JsonObject
                     {
@@ -222,6 +228,14 @@ internal static class PrWatchApp
                         ["clean"] = round.Clean,
                         ["tests"] = round.Tests,
                         ["mergeable"] = round.Mergeable,
+                        ["reuse"] = PrRules.IsReuse(round.Reuse)
+                            ? new JsonObject
+                            {
+                                ["reused"] = round.Reuse!.Reused,
+                                ["reasons"] = new JsonArray([.. round.Reuse.Reasons
+                                    .Select(reason => (JsonNode?)JsonValue.Create(reason))]),
+                            }
+                            : null,
                     }
                     : null,
                 ["run"] = run is null

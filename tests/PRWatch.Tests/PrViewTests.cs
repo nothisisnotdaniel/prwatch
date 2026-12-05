@@ -90,7 +90,8 @@ public sealed class PrViewTests
             "{\"project\":\"Alpha\",\"number\":12,\"title\":\"Title 12\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/12\",\"trusted\":true,\"headSha\":\"" + HeadA + "\","
             + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"waiting\":null,"
-            + "\"baseRefused\":false,\"round\":{\"k\":2,\"current\":true,\"clean\":true,\"tests\":\"pass\",\"mergeable\":true},"
+            + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
+            + "\"round\":{\"k\":2,\"current\":true,\"clean\":true,\"tests\":\"pass\",\"mergeable\":true,\"reuse\":null},"
             + "\"run\":{\"startedAt\":\"2026-11-26T09:50:00.000Z\",\"endedAt\":\"2026-11-26T09:58:00.000Z\","
             + "\"result\":\"ok\",\"costUsd\":0.42,\"current\":true,\"failed\":false,\"retried\":false,"
             + "\"willRetry\":false,\"reason\":null},\"actions\":[\"merge\",\"cancel\"]}",
@@ -99,7 +100,8 @@ public sealed class PrViewTests
             "{\"project\":\"Alpha\",\"number\":2,\"title\":\"Title 2\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/2\",\"trusted\":false,\"headSha\":\"" + HeadA + "\","
             + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"waiting\":null,"
-            + "\"baseRefused\":false,\"round\":null,\"run\":null,\"actions\":[]}",
+            + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
+            + "\"round\":null,\"run\":null,\"actions\":[]}",
             prs[0].GetRawText());
         Assert.Equal("[\"consent\"]", prs[2].GetProperty("actions").GetRawText());
     }

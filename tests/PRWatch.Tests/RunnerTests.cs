@@ -225,6 +225,53 @@ public sealed class RunnerTests
         Assert.False(calls[1].GetProperty("env").TryGetProperty("FACTORY_PR_AUTOMERGE", out _));
     }
 
+    // --- job 552: the job's Read rule follows the pick's polled job -------------------------------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("123-demo-job")]
+    [InlineData("552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9")]
+    public async Task Start_AddsTheJobReadRule_AsTheLastAllowedTool_OnlyForAPickWithAJob(string? job)
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Job = job }));
+
+        await rig.WaitForEnd("Alpha-1");
+        string[] argv = [.. Assert.Single(rig.Calls()).GetProperty("argv").EnumerateArray()
+            .Select(item => item.GetString()!)];
+        // --allowedTools takes the rules as separate arguments, up to --disallowedTools.
+        int from = Array.IndexOf(argv, "--allowedTools");
+        int to = Array.IndexOf(argv, "--disallowedTools");
+        string[] allowed = argv[(from + 1)..to];
+        string[] expected =
+        [
+            "Bash(python3 factory/tools/job.py pr *)",
+            "Read(factory/prs/**)",
+            "Write(factory/prs/Alpha-1/round-*/*)",
+            "Edit(factory/prs/Alpha-1/round-*/*)",
+            "Agent",
+        ];
+        Assert.Equal(job is null ? expected : [.. expected, "Read(factory/jobs/" + job + "/**)"], allowed);
+        Assert.Equal(ClaudeArgs.DisallowedTools, argv[(to + 1)..]);
+        Assert.Single(argv, item => item == "--allowedTools");
+        Assert.DoesNotContain(argv, item => item.StartsWith("Read(factory/jobs/", StringComparison.Ordinal)
+            && job is null);
+    }
+
+    [Fact]
+    public void Start_WithAJobThatIsNoJobId_StartsNothing()
+    {
+        using Rig rig = new();
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.False(rig.Runner.TryStart(Alpha1 with { Job = "../x" }));
+
+        Assert.Equal(StatusError.RunFailed, rig.Watch.Status.Current.LastError?.Code);
+        Assert.Empty(rig.Calls());
+    }
+
     // --- job 497: the git variables need a gh ---------------------------------------------------
 
     [Theory]

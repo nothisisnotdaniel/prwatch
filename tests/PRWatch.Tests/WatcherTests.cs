@@ -1440,6 +1440,383 @@ public sealed class WatcherTests
         Assert.True(stored.Round.Mergeable);
     }
 
+    // --- job 552: job, release, rework and reuse ------------------------------------------------
+
+    private const string UuidJob = "552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9";
+
+    [Theory]
+    [InlineData("\"123-demo-job\"", "123-demo-job")]
+    [InlineData("\"" + UuidJob + "\"", UuidJob)]
+    [InlineData("\"100-a-b-c-d-e\"", "100-a-b-c-d-e")]
+    [InlineData("null", null)]
+    [InlineData("<missing>", null)]
+    [InlineData("123", null)]
+    [InlineData("true", null)]
+    [InlineData("{\"id\":\"123-demo\"}", null)]
+    [InlineData("\"\"", null)]
+    [InlineData("\"..\"", null)]
+    [InlineData("\"*\"", null)]
+    [InlineData("\"123-demo/x\"", null)]
+    [InlineData("\"../123-demo\"", null)]
+    [InlineData("\"123-Demo\"", null)]
+    [InlineData("\"12-demo\"", null)]
+    [InlineData("\"123-a-b-c-d-e-f\"", null)]
+    [InlineData("\"123-demo.331ca0a7492d496a9c7ae9616c6a52e\"", null)]
+    [InlineData("\"123-demo.331ca0a7492d396a9c7ae9616c6a52e9\"", null)]
+    [InlineData("\"123-demo.331ca0a7492d496a9c7ae9616c6a52e9x\"", null)]
+    [InlineData("\"123-demo\\n\"", null)]
+    [InlineData("\" 123-demo\"", null)]
+    public async Task Poll_KeepsOnlyAValidJob_AndAlwaysListsThePr(string json, string? expected)
+    {
+        using WatcherRig rig = new();
+        JsonObject pr = WatcherRig.Pr("Alpha", 1, round: WatcherRig.Round(1, Sha, current: true));
+        if (json != "<missing>")
+        {
+            pr["job"] = JsonNode.Parse(json);
+        }
+
+        rig.Output([pr]);
+        await rig.Poll();
+
+        PrStatus stored = Assert.Single(rig.Status.Current.Prs);
+        Assert.Equal(expected, stored.Job);
+        Assert.Equal("PR 1", stored.Title);
+        Assert.Equal("someone", stored.Author);
+        Assert.Equal(Sha, stored.HeadSha);
+        Assert.Equal("https://github.com/owner/repo/pull/1", stored.Url);
+        Assert.NotNull(stored.Round);
+        Assert.Equal(PrRules.IsJobId(expected), expected is not null);
+    }
+
+    [Theory]
+    [InlineData("{\"reused\":true}", true, new string[0])]
+    [InlineData("{\"reused\":true,\"reasons\":[\"x\"]}", true, new string[0])]
+    [InlineData("{\"reused\":false,\"reasons\":[]}", false, new string[0])]
+    [InlineData("{\"reused\":false,\"reasons\":[\"base moved\",\"tests changed\"]}", false,
+        new[] { "base moved", "tests changed" })]
+    [InlineData("{\"reused\":false,\"reasons\":[\"a\",1,null,\"b\",{},\"c\",\"d\",\"e\",\"f\",\"g\"]}", false,
+        new[] { "a", "b", "c", "d", "e" })]
+    [InlineData("{\"reused\":false,\"reasons\":[\"t\\u00e4b\\tline\\nnext\"]}", false, new[] { "t b line next" })]
+    [InlineData("{\"reused\":false,\"reasons\":[\"   \",\"kept\"]}", false, new[] { "kept" })]
+    public async Task Poll_KeepsAValidReuse(string json, bool reused, string[] reasons)
+    {
+        using WatcherRig rig = new();
+        JsonObject round = WatcherRig.Round(1, Sha, current: true);
+        round["reuse"] = JsonNode.Parse(json);
+        rig.Output([WatcherRig.Pr("Alpha", 1, round: round)]);
+
+        await rig.Poll();
+
+        ReuseStatus? reuse = Assert.Single(rig.Status.Current.Prs).Round?.Reuse;
+        Assert.NotNull(reuse);
+        Assert.Equal(reused, reuse.Reused);
+        Assert.Equal(reasons, reuse.Reasons);
+    }
+
+    [Fact]
+    public async Task Poll_SanitizesAndCapsEachReuseReason()
+    {
+        using WatcherRig rig = new();
+        JsonObject round = WatcherRig.Round(1, Sha, current: true);
+        string secret = "token=" + new string('s', 40);
+        round["reuse"] = new JsonObject
+        {
+            ["reused"] = false,
+            ["reasons"] = new JsonArray(new string('x', 1000), secret),
+        };
+        rig.Output([WatcherRig.Pr("Alpha", 1, round: round)]);
+
+        await rig.Poll();
+
+        ReuseStatus reuse = Assert.Single(rig.Status.Current.Prs).Round!.Reuse!;
+        Assert.Equal(2, reuse.Reasons.Count);
+        Assert.Equal(RunReason.MaxLength, reuse.Reasons[0].Length);
+        Assert.Equal(RunReason.Sanitize(secret), reuse.Reasons[1]);
+        Assert.DoesNotContain(new string('s', 40), reuse.Reasons[1], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("<missing>")]
+    [InlineData("true")]
+    [InlineData("\"reused\"")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("{\"reused\":\"true\"}")]
+    [InlineData("{\"reused\":1}")]
+    [InlineData("{\"reused\":null}")]
+    [InlineData("{\"reused\":false}")]
+    [InlineData("{\"reused\":false,\"reasons\":\"base moved\"}")]
+    [InlineData("{\"reused\":false,\"reasons\":{\"a\":\"b\"}}")]
+    [InlineData("{\"reused\":false,\"reasons\":null}")]
+    public async Task Poll_InvalidReuse_IsNull_AndTheRoundIsKept(string json)
+    {
+        using WatcherRig rig = new();
+        JsonObject round = WatcherRig.Round(3, Sha, current: true, clean: true, commented: true);
+        if (json != "<missing>")
+        {
+            round["reuse"] = JsonNode.Parse(json);
+        }
+
+        rig.Output([WatcherRig.Pr("Alpha", 1, round: round)]);
+
+        await rig.Poll();
+
+        RoundStatus? stored = Assert.Single(rig.Status.Current.Prs).Round;
+        Assert.NotNull(stored);
+        Assert.Equal(3, stored.K);
+        Assert.True(stored.Clean);
+        Assert.True(stored.Commented);
+        Assert.Null(stored.Reuse);
+    }
+
+    [Theory]
+    [InlineData("{\"job\":\"123-demo-job\",\"command\":\"/factory rework 123-demo-job --from-pr\"}", true)]
+    [InlineData("{\"job\":\"" + UuidJob + "\",\"command\":\"/factory rework " + UuidJob + " --from-pr\"}", true)]
+    [InlineData("null", false)]
+    [InlineData("<missing>", false)]
+    [InlineData("\"/factory rework 123-demo-job --from-pr\"", false)]
+    [InlineData("[]", false)]
+    [InlineData("{\"job\":\"123-demo-job\"}", false)]
+    [InlineData("{\"command\":\"/factory rework 123-demo-job --from-pr\"}", false)]
+    [InlineData("{\"job\":\"123-demo-job\",\"command\":\"/factory rework 123-demo-job --from-pr \"}", false)]
+    [InlineData("{\"job\":\"123-demo-job\",\"command\":\"/factory rework 124-demo-job --from-pr\"}", false)]
+    [InlineData("{\"job\":\"123-demo-job\",\"command\":\"/factory rework 123-demo-job --from-pr; rm -rf ~\"}", false)]
+    [InlineData("{\"job\":\"123-demo-job\",\"command\":\"/factory pr 123-demo-job\"}", false)]
+    [InlineData("{\"job\":\"../x\",\"command\":\"/factory rework ../x --from-pr\"}", false)]
+    [InlineData("{\"job\":5,\"command\":\"/factory rework 5 --from-pr\"}", false)]
+    [InlineData("{\"job\":\"123-demo-job\",\"command\":null}", false)]
+    public async Task Poll_KeepsOnlyARebuiltRework(string json, bool kept)
+    {
+        using WatcherRig rig = new();
+        JsonObject pr = WatcherRig.Pr("Alpha", 1, round: WatcherRig.Round(1, Sha, current: true));
+        if (json != "<missing>")
+        {
+            pr["rework"] = JsonNode.Parse(json);
+        }
+
+        rig.Output([pr]);
+        await rig.Poll();
+
+        PrStatus stored = Assert.Single(rig.Status.Current.Prs);
+        if (kept)
+        {
+            Assert.NotNull(stored.Rework);
+            Assert.Equal(PrRules.ReworkCommand(stored.Rework.Job), stored.Rework.Command);
+        }
+        else
+        {
+            Assert.Null(stored.Rework);
+        }
+
+        Assert.Equal("PR 1", stored.Title);
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData("null", false)]
+    [InlineData("<missing>", false)]
+    [InlineData("\"true\"", false)]
+    [InlineData("1", false)]
+    [InlineData("{}", false)]
+    public async Task Poll_KeepsOnlyReleaseTrue(string json, bool expected)
+    {
+        using WatcherRig rig = new();
+        JsonObject pr = WatcherRig.Pr("Alpha", 1);
+        if (json != "<missing>")
+        {
+            pr["release"] = JsonNode.Parse(json);
+        }
+
+        rig.Output([pr]);
+        await rig.Poll();
+
+        Assert.Equal(expected, Assert.Single(rig.Status.Current.Prs).Release);
+    }
+
+    [Fact]
+    public async Task Poll_ReadsJobPy555sExactShapes()
+    {
+        using WatcherRig rig = new();
+        // As pr_poll_project prints a PR at factory develop after job 555: every key, in its order.
+        const string Output = """
+            {"prs": [
+             {"project": "Alpha", "number": 7, "title": "552: labels", "author": "dev", "url": "https://github.com/o/r/pull/7",
+              "base": "develop", "release": false, "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "trusted": true,
+              "job": "552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9", "stage": "review", "request": null,
+              "round": {"k": 2, "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "current": true, "tests": "pass",
+                        "mergeable": true, "commented": true, "clean": false, "problems": ["findings"],
+                        "reuse": {"reused": false, "reasons": ["the base moved", "a file outside the job changed"]}},
+              "rework": {"job": "552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9",
+                         "command": "/factory rework 552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9 --from-pr"}},
+             {"project": "Alpha", "number": 8, "title": "release v1.2.0", "author": "dev", "url": "https://github.com/o/r/pull/8",
+              "base": "main", "release": true, "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "trusted": true,
+              "job": null, "stage": null, "request": null,
+              "round": {"k": 1, "headSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "current": true, "tests": "none",
+                        "mergeable": true, "commented": true, "clean": true, "problems": [], "reuse": {"reused": true}},
+              "rework": null},
+             {"project": "Alpha", "number": 9, "title": "outside", "author": "x", "url": "https://github.com/o/r/pull/9",
+              "base": "develop", "release": false, "headSha": "cccccccccccccccccccccccccccccccccccccccc", "trusted": false,
+              "job": null, "stage": null, "request": null, "round": null, "rework": null}
+            ],
+             "skipped": []}
+            """;
+        FakeJobPy.SetOutput(rig.Root, Output);
+
+        await rig.Poll();
+
+        Assert.Null(rig.Status.Current.LastError);
+        IReadOnlyList<PrStatus> prs = rig.Status.Current.Prs;
+        Assert.Equal(3, prs.Count);
+        Assert.Equal(UuidJob, prs[0].Job);
+        Assert.False(prs[0].Release);
+        Assert.Equal(new ReworkStatus { Job = UuidJob, Command = "/factory rework " + UuidJob + " --from-pr" },
+            prs[0].Rework);
+        Assert.False(prs[0].Round!.Reuse!.Reused);
+        Assert.Equal(["the base moved", "a file outside the job changed"], prs[0].Round!.Reuse!.Reasons);
+        Assert.Null(prs[1].Job);
+        Assert.True(prs[1].Release);
+        Assert.Null(prs[1].Rework);
+        Assert.True(prs[1].Round!.Reuse!.Reused);
+        Assert.Empty(prs[1].Round!.Reuse!.Reasons);
+        Assert.Null(prs[2].Job);
+        Assert.Null(prs[2].Round);
+        Assert.Null(prs[2].Rework);
+    }
+
+    [Fact]
+    public async Task Pick_CarriesTheValidPolledJob_ToTheRunner()
+    {
+        using WatcherRig rig = new();
+        JsonObject pr = WatcherRig.Pr("Alpha", 1);
+        pr["job"] = "123-demo-job";
+        rig.Output([pr]);
+
+        await rig.Poll();
+
+        Assert.Equal("123-demo-job", Assert.Single(rig.Runner.Calls).Job);
+    }
+
+    [Fact]
+    public async Task Pick_WithAnInvalidJob_CarriesNoJob()
+    {
+        using WatcherRig rig = new();
+        JsonObject pr = WatcherRig.Pr("Alpha", 1);
+        pr["job"] = "../123-demo-job";
+        rig.Output([pr]);
+
+        await rig.Poll();
+
+        Assert.Null(Assert.Single(rig.Runner.Calls).Job);
+    }
+
+    /// <summary>The same polls with and without <c>job</c>, <c>release</c>, <c>rework</c> and <c>reuse</c> make the
+    /// same picks and runs (only the pick's <c>Job</c> differs).</summary>
+    [Fact]
+    public async Task NewFields_ChangeNoPickOrRun()
+    {
+        IReadOnlyList<ReviewPick> plain = await PicksOverPolls(withFields: false);
+        IReadOnlyList<ReviewPick> labelled = await PicksOverPolls(withFields: true);
+
+        Assert.NotEmpty(plain);
+        Assert.Equal(plain, labelled.Select(pick => pick with { Job = null }));
+        Assert.All(labelled.Where(pick => pick.Project == "Alpha" && pick.Number == 1),
+            pick => Assert.Equal("123-demo-job", pick.Job));
+    }
+
+    [Fact]
+    public void Choose_IsTheSameWithAndWithoutTheNewFields()
+    {
+        DateTimeOffset now = FakeClock.DefaultNow;
+        Settings settings = new() { Enabled = true, QuietMinutes = 0, AutoReviewTrusted = true };
+        RoundStatus round = new() { K = 1, HeadSha = Sha, Current = true, Clean = true, Commented = true };
+        PrStatus[] prs =
+        [
+            Stored("Alpha", 1, trusted: true, round: null),
+            Stored("Alpha", 2, trusted: false, round: null),
+            Stored("Alpha", 3, trusted: true, round: round),
+            Stored("Alpha", 4, trusted: false, round: round) with { Request = "review" },
+            Stored("Alpha", 5, trusted: true, round: round) with { Request = "merge" },
+        ];
+        foreach (PrStatus pr in prs)
+        {
+            Status bare = Status.Initial with { Prs = [pr] };
+            PrStatus labelled = pr with
+            {
+                Job = "123-demo-job",
+                Release = true,
+                Rework = new ReworkStatus { Job = "123-demo-job", Command = "/factory rework 123-demo-job --from-pr" },
+                Round = pr.Round is null
+                    ? null
+                    : pr.Round with { Reuse = new ReuseStatus { Reused = false, Reasons = ["x"] } },
+            };
+            Status rich = Status.Initial with { Prs = [labelled] };
+
+            ReviewPick? a = Watcher.Choose(bare, settings, new HashSet<string>(), now);
+            ReviewPick? b = Watcher.Choose(rich, settings, new HashSet<string>(), now);
+
+            Assert.Equal(a, b is null ? null : b with { Job = null });
+            Assert.Equal(a is null, b is null);
+            if (b is not null)
+            {
+                Assert.Equal("123-demo-job", b.Job);
+            }
+        }
+    }
+
+    private static PrStatus Stored(string project, int number, bool trusted, RoundStatus? round)
+    {
+        return new PrStatus
+        {
+            Project = project,
+            Number = number,
+            Title = "t",
+            Author = "a",
+            HeadSha = Sha,
+            HeadSeenAt = FakeClock.DefaultNow - TimeSpan.FromHours(1),
+            Trusted = trusted,
+            Round = round,
+        };
+    }
+
+    /// <summary>The picks of three polls: a new PR, then a finished round, then a review request.</summary>
+    private static async Task<IReadOnlyList<ReviewPick>> PicksOverPolls(bool withFields)
+    {
+        using WatcherRig rig = new();
+        JsonObject Label(JsonObject pr)
+        {
+            if (withFields)
+            {
+                pr["job"] = "123-demo-job";
+                pr["release"] = true;
+                pr["rework"] = new JsonObject
+                {
+                    ["job"] = "123-demo-job",
+                    ["command"] = "/factory rework 123-demo-job --from-pr",
+                };
+                if (pr["round"] is JsonObject round)
+                {
+                    round["reuse"] = new JsonObject { ["reused"] = true };
+                }
+            }
+
+            return pr;
+        }
+
+        rig.Output([Label(WatcherRig.Pr("Alpha", 1)), Label(WatcherRig.Pr("Alpha", 2, trusted: false))]);
+        await rig.Poll();
+        rig.Clock.Advance(TimeSpan.FromMinutes(5));
+        rig.Output([
+            Label(WatcherRig.Pr("Alpha", 1, round: WatcherRig.Round(1, Sha, current: true, clean: true, commented: true))),
+            Label(WatcherRig.Pr("Alpha", 2, trusted: false, request: "review")),
+        ]);
+        await rig.Poll();
+        rig.Clock.Advance(TimeSpan.FromMinutes(5));
+        await rig.Poll();
+        return [.. rig.Runner.Calls];
+    }
+
     // --- helpers ---------------------------------------------------------------------------------
 
     private static JsonObject Set(JsonObject item, string name, JsonNode? value)

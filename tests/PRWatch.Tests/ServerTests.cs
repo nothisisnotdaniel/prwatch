@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -144,6 +146,91 @@ public sealed class ServerTests
         foreach (string file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.TopDirectoryOnly))
         {
             Assert.DoesNotContain(route, File.ReadAllText(file), StringComparison.Ordinal);
+        }
+    }
+
+    // --- job 552: GET /api/prs shows job, release, rework and round.reuse ------------------------
+
+    [Fact]
+    public async Task Prs_AfterAPoll_ShowJobReleaseReworkAndReuse_AndCheckThemAgainAfterARestart()
+    {
+        const string Job = "123-demo-job";
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-server-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string root = TestFactoryRoot.Create(folder);
+            FakeJobPy.Write(root, Path.Combine(folder, "poll-calls.jsonl"));
+            JsonObject labelled = WatcherRig.Pr("Alpha", 1, round: WatcherRig.Round(2, WatcherRig.ShaA, current: true));
+            labelled["job"] = Job;
+            labelled["rework"] = new JsonObject { ["job"] = Job, ["command"] = "/factory rework " + Job + " --from-pr" };
+            labelled["round"]!["reuse"] = new JsonObject
+            {
+                ["reused"] = false,
+                ["reasons"] = new JsonArray("the base moved", 7, "tests changed"),
+            };
+            JsonObject release = WatcherRig.Pr("Beta", 2);
+            release["release"] = true;
+            release["job"] = "not a job";
+            release["round"] = WatcherRig.Round(1, WatcherRig.ShaA, current: true);
+            release["round"]!["reuse"] = new JsonObject { ["reused"] = true };
+            FakeJobPy.SetOutput(root, new JsonObject
+            {
+                ["prs"] = new JsonArray(labelled, release),
+                ["skipped"] = new JsonArray(),
+            }.ToJsonString());
+
+            using (PrWatchFactory first = new(folder, ownsFolder: false))
+            {
+                first.FactoryRoot = root;
+                first.TestServices = services => services.AddSingleton<IReviewRunner>(new FakeReviewRunner());
+                using HttpClient client = first.CreateTokenClient();
+                using HttpResponseMessage health = await client.GetAsync("/health");
+                await first.Services.GetRequiredService<Watcher>().PollOnceAsync(CancellationToken.None);
+
+                using JsonDocument view = JsonDocument.Parse(await client.GetStringAsync("/api/prs"));
+                JsonElement[] prs = [.. view.RootElement.GetProperty("prs").EnumerateArray()];
+                Assert.Equal(2, prs.Length);
+                Assert.Equal(Job, prs[0].GetProperty("job").GetString());
+                Assert.False(prs[0].GetProperty("release").GetBoolean());
+                Assert.Equal(
+                    "{\"job\":\"" + Job + "\",\"command\":\"/factory rework " + Job + " --from-pr\"}",
+                    prs[0].GetProperty("rework").GetRawText());
+                Assert.Equal("{\"reused\":false,\"reasons\":[\"the base moved\",\"tests changed\"]}",
+                    prs[0].GetProperty("round").GetProperty("reuse").GetRawText());
+                Assert.Equal(JsonValueKind.Null, prs[1].GetProperty("job").ValueKind);
+                Assert.True(prs[1].GetProperty("release").GetBoolean());
+                Assert.Equal(JsonValueKind.Null, prs[1].GetProperty("rework").ValueKind);
+                Assert.Equal("{\"reused\":true,\"reasons\":[]}",
+                    prs[1].GetProperty("round").GetProperty("reuse").GetRawText());
+            }
+
+            // A status file changed by hand: an invalid job, rework and reuse come back as null after a restart.
+            string statusFile = Path.Combine(folder, "PRWatch", StatusStore.FileName);
+            JsonObject status = JsonNode.Parse(File.ReadAllText(statusFile))!.AsObject();
+            JsonObject stored = status["prs"]![0]!.AsObject();
+            stored["job"] = "../../secrets";
+            stored["rework"] = new JsonObject { ["job"] = Job, ["command"] = "/factory rework " + Job + " --go" };
+            stored["round"]!["reuse"] = new JsonObject { ["reused"] = "yes" };
+            File.WriteAllText(statusFile, status.ToJsonString());
+
+            using PrWatchFactory second = new(folder, ownsFolder: false);
+            second.FactoryRoot = root;
+            second.TestServices = services => services.AddSingleton<IReviewRunner>(new FakeReviewRunner());
+            using HttpClient again = second.CreateTokenClient();
+            using HttpResponseMessage healthAgain = await again.GetAsync("/health");
+
+            using JsonDocument reloaded = JsonDocument.Parse(await again.GetStringAsync("/api/prs"));
+            JsonElement pr = reloaded.RootElement.GetProperty("prs")[0];
+            Assert.Equal(1, pr.GetProperty("number").GetInt32());
+            Assert.Equal(JsonValueKind.Null, pr.GetProperty("job").ValueKind);
+            Assert.Equal(JsonValueKind.Null, pr.GetProperty("rework").ValueKind);
+            Assert.Equal(JsonValueKind.Null, pr.GetProperty("round").GetProperty("reuse").ValueKind);
+            Assert.Equal(2, pr.GetProperty("round").GetProperty("k").GetInt32());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
         }
     }
 
