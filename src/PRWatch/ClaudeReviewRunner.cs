@@ -10,8 +10,10 @@ namespace PRWatch;
 /// <summary>The real review runner: one headless <c>claude -p "/factory pr --headless --project &lt;P&gt; &lt;n&gt;"</c>
 /// run at a time with <see cref="ClaudeArgs.Argv"/> as its <see cref="ProcessStartInfo.ArgumentList"/> (no shell),
 /// cwd the factory root, stdin closed and only <c>HOME</c>, <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c>,
-/// <c>FACTORY_PR_HEADLESS=1</c>, <c>PATH</c> (= <see cref="PollRunner.FixedPath"/>) and the git variables of
-/// <see cref="GitAccess.Variables"/> in its environment; without an executable <c>gh</c> nothing starts. The
+/// <c>FACTORY_PR_HEADLESS=1</c>, <c>FACTORY_PR_AUTOMERGE=1</c> (only while the <c>autoMergeTrusted</c> setting is
+/// on at the start; else left out, never read from PRWatch's own environment), <c>PATH</c>
+/// (= <see cref="PollRunner.FixedPath"/>) and the git variables of <see cref="GitAccess.Variables"/> in its
+/// environment; without an executable <c>gh</c> nothing starts. The
 /// <c>claudePath</c> setting is resolved to its final target right before each start and only that target runs.
 /// The stream-json output is read line by line and only figures are kept (cost, token counts, plan usage, the
 /// credential's expiry and fixed codes), and of a review run the text of the last <c>result</c> event after
@@ -34,6 +36,10 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     public const string PrsDirVariable = "FACTORY_PRS_DIR";
 
     public const string HeadlessVariable = "FACTORY_PR_HEADLESS";
+
+    /// <summary>Set to <c>1</c> only while the <c>autoMergeTrusted</c> setting is on at the run's start: then
+    /// <c>job.py pr merge</c> merges a trusted author's clean round headless without a merge request.</summary>
+    public const string AutoMergeVariable = "FACTORY_PR_AUTOMERGE";
 
     public const string BudgetSubtype = "error_max_budget_usd";
 
@@ -202,7 +208,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Process? process = Start(argv, root, prs, git);
+            Process? process = Start(argv, root, prs, git, now.AutoMergeTrusted);
             if (process is null)
             {
                 updateLock.Release();
@@ -351,7 +357,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     }
 
     private Process? Start(IReadOnlyList<string> argv, string root, string prs,
-        IReadOnlyDictionary<string, string> git)
+        IReadOnlyDictionary<string, string> git, bool autoMerge)
     {
         ProcessStartInfo start = new(argv[0])
         {
@@ -370,6 +376,14 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         GitAccess.SetEnvironment(start, ReadVariable, git);
         start.Environment[PrsDirVariable] = prs;
         start.Environment[HeadlessVariable] = "1";
+        if (autoMerge)
+        {
+            start.Environment[AutoMergeVariable] = "1";
+        }
+        else
+        {
+            start.Environment.Remove(AutoMergeVariable);
+        }
         Process process = new() { StartInfo = start };
         try
         {

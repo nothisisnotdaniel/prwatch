@@ -3,7 +3,7 @@ using System.Globalization;
 namespace PRWatch.Tests;
 
 /// <summary>The headless argument list (backlog item 4, AC-1 and AC-2). Every list below is a literal copied byte
-/// for byte from <c>factory/tools/prwatch_smoke.py</c> at factory commit <c>d19cb9e</c> (<c>claude_argv</c>,
+/// for byte from <c>factory/tools/prwatch_smoke.py</c> at factory commit <c>2c54b80</c> (<c>claude_argv</c>,
 /// <c>allowed_tools</c>, <c>DISALLOWED_TOOLS</c>, <c>HEADLESS</c>, <c>FORBIDDEN</c>); a drift in PRWatch fails
 /// here.</summary>
 public sealed class ClaudeArgsTests
@@ -30,6 +30,8 @@ public sealed class ClaudeArgsTests
     [
         "Bash(*--trusted-by-user*)",
         "Bash(*FACTORY_PR_HEADLESS*)",
+        "Bash(*FACTORY_PR_AUTOMERGE*)",
+        "Bash(*--go*)",
     ];
 
     private static readonly string[] Forbidden =

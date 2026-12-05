@@ -95,7 +95,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     or when the app stops, the running one is killed with its process tree. Their output is thrown away, never stored,
     shown or logged, and no token is in an argument, a file, a log or the UI.
   - **Environment of the `claude` run:** only `HOME`, `USER`, `TMPDIR`, `FACTORY_PRS_DIR`,
-    `FACTORY_PR_HEADLESS=1`, the git variables below and `PATH` = ControlRoom's `FIXED_PATH`
+    `FACTORY_PR_HEADLESS=1`, `FACTORY_PR_AUTOMERGE=1` (only while the root's auto-merge is on at the run's start;
+    else left out, never `0`, never taken from PRWatch's own environment), the git variables below and `PATH` =
+    ControlRoom's `FIXED_PATH`
     (`/usr/local/share/dotnet:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`); cwd the
     root; `FACTORY_PRS_DIR` is the root's own. Nothing else from PRWatch's own environment is passed on. The `claude` binary is an absolute path from
     the settings, checked at start (a missing or non-executable file shows "claude not found", no run).
@@ -110,7 +112,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     user taps Consent (a `review` request with `consent: true` for the current `headSha`); an untrusted clean
     round merges only after a Merge tap (a `merge` request for that head). Every request names the `headSha` the
     user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). Auto-merge for trusted authors
-    is a setting per root, off by default.
+    is a setting per root, off by default: `job.py pr merge` merges a trusted clean round headless without a
+    `merge` request only when the run's environment holds `FACTORY_PR_AUTOMERGE=1`, and the deny list forbids the
+    agent to set it.
   - **Untrusted text:** PR titles, authors, bodies and `claude` output are shown as text only (`textContent`,
     never `innerHTML`), capped in length, and never put in a URL, a log line, a file name or a command.
     The only run text stored is a review run's `reason`: the last `result` event's text after `RunReason.Sanitize`

@@ -29,10 +29,11 @@ public sealed class RunnerTests
     // --- AC-3: the process -----------------------------------------------------------------------
 
     [Theory]
-    [InlineData(null, "sonnet")]
-    [InlineData("cheap", "haiku")]
+    [InlineData(null, "sonnet", false)]
+    [InlineData("cheap", "haiku", false)]
+    [InlineData(null, "sonnet", true)]
     public async Task Start_RunsTheResolvedClaude_WithTheArgvCwdStdinAndOnlyTheFixedEnvironment(string? mode,
-        string model)
+        string model, bool autoMerge)
     {
         Dictionary<string, string> variables = new(StringComparer.Ordinal)
         {
@@ -53,6 +54,7 @@ public sealed class RunnerTests
         }
 
         rig.Watch.Change("{\"maxBudgetUsd\":0.5}");
+        rig.Watch.Change("{\"autoMergeTrusted\":" + (autoMerge ? "true" : "false") + "}");
         FakeClaude.SetStream(rig.Claude, Result());
 
         Assert.True(rig.Runner.TryStart(Alpha1));
@@ -76,7 +78,7 @@ public sealed class RunnerTests
         Assert.Equal(prs, env.GetProperty("FACTORY_PRS_DIR").GetString());
         Assert.Equal("1", env.GetProperty("FACTORY_PR_HEADLESS").GetString());
         Assert.Equal(PollRunner.FixedPath, env.GetProperty("PATH").GetString());
-        FakeGit.AssertEnvironment(env, new Dictionary<string, string>(FakeGit.ExpectedVariables(rig.Gh))
+        Dictionary<string, string> expected = new(FakeGit.ExpectedVariables(rig.Gh))
         {
             ["HOME"] = "/h-test",
             ["USER"] = "u-test",
@@ -84,7 +86,13 @@ public sealed class RunnerTests
             ["PATH"] = PollRunner.FixedPath,
             ["FACTORY_PRS_DIR"] = prs,
             ["FACTORY_PR_HEADLESS"] = "1",
-        });
+        };
+        if (autoMerge)
+        {
+            expected["FACTORY_PR_AUTOMERGE"] = "1";
+        }
+
+        FakeGit.AssertEnvironment(env, expected);
         Assert.False(env.TryGetProperty(Secret, out _));
         Assert.False(env.TryGetProperty("PRWATCH_TEST_SECRET", out _));
         Assert.False(Directory.Exists(prs));
@@ -139,13 +147,82 @@ public sealed class RunnerTests
     /// variables.</summary>
     private static void AssertOnlyTheFixedEnvironment(JsonElement env)
     {
-        string[] allowed = ["HOME", "USER", "TMPDIR", "FACTORY_PRS_DIR", "FACTORY_PR_HEADLESS", "PATH"];
+        string[] allowed =
+            ["HOME", "USER", "TMPDIR", "FACTORY_PRS_DIR", "FACTORY_PR_HEADLESS", "FACTORY_PR_AUTOMERGE", "PATH"];
         foreach (JsonProperty property in env.EnumerateObject())
         {
             Assert.True(allowed.Contains(property.Name) || FakeGit.ExpectedVariables("").ContainsKey(property.Name)
                 || InterpreterVariables.Contains(property.Name),
                 "passed on: " + property.Name);
         }
+    }
+
+    // --- job 556: FACTORY_PR_AUTOMERGE follows the autoMergeTrusted setting ---------------------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Start_PassesAutoMerge_OnlyWhileTheSettingIsOn(bool autoMerge)
+    {
+        using Rig rig = new();
+        if (autoMerge)
+        {
+            rig.Watch.Change("{\"autoMergeTrusted\":true}");
+        }
+
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        if (autoMerge)
+        {
+            Assert.Equal("1", env.GetProperty(ClaudeReviewRunner.AutoMergeVariable).GetString());
+        }
+        else
+        {
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        }
+
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    [Fact]
+    public async Task Start_WithTheSettingOff_PassesNoAutoMerge_ThoughPrWatchsOwnEnvironmentHoldsIt()
+    {
+        using Rig rig = new(readVariable: name => name == "FACTORY_PR_AUTOMERGE" ? "1" : null);
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        Assert.False(env.TryGetProperty("FACTORY_PR_AUTOMERGE", out _));
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    [Fact]
+    public async Task Start_TakesAutoMergeFromTheSettingAtTheStart_NotFromALaterChange()
+    {
+        using Rig rig = new();
+        rig.Watch.Change("{\"autoMergeTrusted\":true}");
+        FakeClaude.SetStream(rig.Claude, "#wait", Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Calls().Count == 1), "the first run to start");
+        rig.Watch.Change("{\"autoMergeTrusted\":false}");
+        FakeClaude.Release(rig.Claude);
+        await rig.WaitForEnd("Alpha-1");
+
+        FakeClaude.SetStream(rig.Claude, Result());
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
+        await rig.WaitForEnd("Alpha-2");
+
+        IReadOnlyList<JsonElement> calls = rig.Calls();
+        Assert.Equal(2, calls.Count);
+        Assert.Equal("1", calls[0].GetProperty("env").GetProperty("FACTORY_PR_AUTOMERGE").GetString());
+        Assert.False(calls[1].GetProperty("env").TryGetProperty("FACTORY_PR_AUTOMERGE", out _));
     }
 
     // --- job 497: the git variables need a gh ---------------------------------------------------
