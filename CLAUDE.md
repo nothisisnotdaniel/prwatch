@@ -178,7 +178,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     (`index.html`, `room.js`, `app.js`, `prwatch.css`, icons, manifest).
   - `tests/PRWatch.Tests/`: xUnit tests with a temporary factory root and fake `job.py` / `claude` scripts.
     `FakeJobPy` writes a `job.py` that prints `poll-output.json` (exit `poll-exit`, pause `poll-sleep`; while `poll-wait` exists it writes
-    `poll-started` and blocks until `poll-release`) and logs its
+    `poll-started` and blocks until `poll-release`, for at most 60 s (`poll-hold-seconds`), then exits 75 with no output) and logs its
     argv, cwd and environment to a calls file outside the root; `WatcherRig` builds a watcher on its stores and a
     `UsageLedger` (data folder) without a host; `FakeClock` timers fire on `Advance`; `FakeReviewRunner` stands in for the runner
     (`PrWatchFactory.TestServices`; like the real runner it writes the run start to the status), `FakeRepositoryCheck` for the check (the default in
@@ -209,6 +209,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     below it, with their tags. In both (a read-only `verify` job rebuilds the release commit and compares its
     tarball with `.github/scripts/compare-release.py`, `CompareReleaseTests`; `release` attests only bytes whose
     hash `verify` computed).
+    Every `dotnet test` step runs with `--blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none`, so a
+    hanging test fails the run and the log names it, and every job in both workflows has a `timeout-minutes`.
 - **Style:** C# like ControlRoom: file-scoped namespaces, `internal sealed` unless a type must be public, no
   primary constructors, no `var`, braces on every body, camelCase private fields without `_`; 0 warnings. The web
   app is mobile first (iPhone width), works in light and dark mode and shows fixed error texts, never exception

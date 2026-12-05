@@ -81,16 +81,22 @@ public sealed class FailedRunTests
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
         FakeJobPy.Hold(rig.Root);
         Task poll = rig.Poll();
-        await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(rig.Root)), "the poll");
-        Seed(rig, Run());
-        FakeJobPy.Release(rig.Root);
+        try
+        {
+            await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(rig.Root)), "the poll");
+            Seed(rig, Run());
+        }
+        finally
+        {
+            FakeJobPy.Release(rig.Root);
+        }
 
-        await poll;
+        await poll.WaitAsync(WatcherRig.Bound);
 
         Assert.Null(rig.Status.Current.Runs[Key].Failed);
         FakeJobPy.Unhold(rig.Root);
 
-        await rig.Poll();
+        await rig.Poll().WaitAsync(WatcherRig.Bound);
 
         Assert.True(rig.Status.Current.Runs[Key].Failed);
         Assert.Single(rig.Runner.Calls);
