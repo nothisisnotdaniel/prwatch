@@ -69,3 +69,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [h] [#66](backlog/066-test-a-trusted-auto-merge-by.md) Test a trusted auto-merge by hand after the release with #54 (after: #54; factory#128)
 - [ ] [#67](backlog/067-watch-factory-pull-requests-into-develop.md) Watch factory pull requests into develop
 - [?] [#68](backlog/068-install-updates-automatically-switch-in-prwatch.md) Install updates automatically switch in PRWatch settings
+- [?] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean
