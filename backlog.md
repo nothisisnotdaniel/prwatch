@@ -65,3 +65,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#62](backlog/062-let-a-headless-review-read-its.md) Let a headless review read its job records for review reuse (after: factory#77)
 - [ ] [#63](backlog/063-show-a-factory-pull-request-that.md) Show a factory pull request that needs rework (after: factory#79)
 - [ ] [#64](backlog/064-offer-merge-for-a-round-whose.md) Offer Merge for a round whose only findings are nits (after: factory#171)
+- [ ] [#65](backlog/065-show-on-the-pr-row-when.md) Show on the PR row when the brake holds a Merge or Cancel tap
