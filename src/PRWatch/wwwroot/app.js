@@ -540,6 +540,8 @@ function copyButton(command) {
   }
   const button = element("button", "action action-copy", Texts.copy);
   button.type = "button";
+  // "Copied" or "Copy failed" is read out by screen readers.
+  button.ariaLive = "polite";
   button.addEventListener("click", () => {
     navigator.clipboard.writeText(command).then(
       () => { button.textContent = Texts.copied; },

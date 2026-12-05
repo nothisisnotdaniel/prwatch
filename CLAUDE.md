@@ -82,8 +82,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        `--disallowedTools …`. Keep PRWatch's lists byte-equal to `prwatch_smoke.py`'s (`allowed_tools(repo, number,
        job)` at `2c54b80`); a test pins them. The `--allowedTools` list gains `Read(factory/jobs/<job>/**)` as its last
        rule only for the PR's polled `job` when `PrRules.IsJobId` accepts it (a full match of job.py's `JOB_ID`,
-       checked again inside `ClaudeArgs.AllowedTools`, which throws for any other value); never for any other text. `game` gets
-       its own lists, measured the same way and kept byte-equal to a file in GameFactory that a test pins; they
+       checked again inside `ClaudeArgs.AllowedTools`, which throws for any other value); never for any other text.
+       `game` gets its own lists, measured the same way and kept byte-equal to a file in GameFactory that a test pins; they
        name only paths in the GameFactory root and its PR folder. Neither kind ever falls back to the other's lists. Never
        `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--bare`.
     3. `git ls-remote --exit-code origin refs/pull/<n>/head` (`RepositoryCheck`; the first `git` on `FIXED_PATH`,

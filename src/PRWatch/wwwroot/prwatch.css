@@ -166,6 +166,11 @@ p.chip {
   color: var(--pr-trusted-fg);
 }
 
+.chip-release {
+  background: var(--accent);
+  color: var(--primary-fg);
+}
+
 .chip-rework,
 .chip-full {
   background: var(--pr-warn-bg);
