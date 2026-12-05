@@ -4,17 +4,19 @@ using System.Text.RegularExpressions;
 namespace PRWatch;
 
 /// <summary>The fixed argument list of the headless <c>claude</c> run, byte-equal to
-/// <c>factory/tools/prwatch_smoke.py</c> (factory <c>develop</c>, commit <c>d19cb9e</c>): <c>claude_argv</c>,
+/// <c>factory/tools/prwatch_smoke.py</c> (factory <c>develop</c>, commit <c>2c54b80</c>): <c>claude_argv</c>,
 /// <c>allowed_tools</c>, <c>DISALLOWED_TOOLS</c>, <c>HEADLESS</c> and <c>FORBIDDEN</c>. A test pins every list and
 /// the order; change them only together with <c>prwatch_smoke.py</c>.</summary>
 internal static partial class ClaudeArgs
 {
-    /// <summary><c>DISALLOWED_TOOLS</c>: consent only through a request file, never by flag or by
-    /// environment.</summary>
+    /// <summary><c>DISALLOWED_TOOLS</c>: consent and merges only through a request file or PRWatch's own
+    /// settings, never by flag or by environment.</summary>
     public static readonly string[] DisallowedTools =
     [
         "Bash(*--trusted-by-user*)",
         "Bash(*FACTORY_PR_HEADLESS*)",
+        "Bash(*FACTORY_PR_AUTOMERGE*)",
+        "Bash(*--go*)",
     ];
 
     /// <summary><c>FORBIDDEN</c>: flags no argument list may ever hold.</summary>
