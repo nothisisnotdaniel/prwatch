@@ -9,11 +9,19 @@ namespace PRWatch.Tests;
 /// stdin) to a calls file outside the root (the path is baked into the script), writes a marker to stderr, sleeps
 /// for the seconds in <c>poll-sleep</c> if that file exists, prints <c>poll-output.json</c> and exits with the code
 /// in <c>poll-exit</c> (0 without it). While a <c>poll-wait</c> file exists it first writes <c>poll-started</c> and
-/// blocks until a <c>poll-release</c> file exists. Those files sit next to the script; the script itself writes nothing in the
-/// root.</summary>
+/// blocks until a <c>poll-release</c> file exists, but for at most <see cref="HoldSeconds"/> (or the seconds in
+/// <c>poll-hold-seconds</c>): then it exits with <see cref="HoldExpiredExit"/> and prints nothing, so a test that never
+/// releases its poll cannot hang the run. Those files sit next to the script; the script itself writes nothing in
+/// the root.</summary>
 internal static class FakeJobPy
 {
     public const string StderrMarker = "FAKE-STDERR-MARKER gh pr list failed: token xyz";
+
+    /// <summary>How long a held poll waits for <c>poll-release</c> before it gives up.</summary>
+    public const int HoldSeconds = 60;
+
+    /// <summary>The exit code of a held poll that was never released.</summary>
+    public const int HoldExpiredExit = 75;
 
     public static readonly string EmptyOutput = "{\"prs\":[],\"skipped\":[]}";
 
@@ -40,8 +48,12 @@ internal static class FakeJobPy
                 with open(path, "rb") as f:
                     return f.read()
             if os.path.exists(os.path.join(HERE, "poll-wait")):
+                hold = read("poll-hold-seconds")
+                deadline = time.monotonic() + (float(hold) if hold is not None else {{HoldSeconds}})
                 open(os.path.join(HERE, "poll-started"), "w").close()
                 while not os.path.exists(os.path.join(HERE, "poll-release")):
+                    if time.monotonic() >= deadline:
+                        sys.exit({{HoldExpiredExit}})
                     time.sleep(0.02)
             pause = read("poll-sleep")
             if pause is not None:
@@ -76,6 +88,12 @@ internal static class FakeJobPy
         File.Delete(Path.Combine(tools, "poll-started"));
         File.Delete(Path.Combine(tools, "poll-release"));
         File.WriteAllText(Path.Combine(tools, "poll-wait"), "");
+    }
+
+    /// <summary>Shortens the hold deadline (for the tests of the fake itself).</summary>
+    public static void SetHoldSeconds(string root, double seconds)
+    {
+        File.WriteAllText(Path.Combine(root, "factory", "tools", "poll-hold-seconds"), seconds.ToString(CultureInfo.InvariantCulture));
     }
 
     public static bool Started(string root)

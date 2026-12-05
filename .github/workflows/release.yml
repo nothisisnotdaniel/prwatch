@@ -70,6 +70,7 @@ jobs:
     if: github.event_name == 'push' || (github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository)
     # macos-15 is an Apple silicon (arm64) runner; the first step checks it.
     runs-on: macos-15
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -183,6 +184,7 @@ jobs:
     # The normal build (no version override): the tests expect the version "dev".
     needs: version
     runs-on: macos-15
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
@@ -238,12 +240,15 @@ jobs:
       - name: Build
         run: dotnet build -warnaserror --no-restore
 
+      # A test that runs for 5 min fails the run and the log names it. No dump: a dump of the test host would hold
+      # its environment and memory.
       - name: Test
-        run: dotnet test --no-build
+        run: dotnet test --no-build --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none
 
   macos:
     needs: [version, macos-tests]
     runs-on: macos-15
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
@@ -363,6 +368,7 @@ jobs:
     # whose contents match its own build, with a hash it computed itself. Read permissions only.
     needs: [version, macos]
     runs-on: macos-15
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
@@ -513,6 +519,7 @@ jobs:
     # Builds nothing: it checks, sums, attests and publishes the tarball the macos job made and verify matched. It
     # has no checkout, so no repository files sit on the runner of the one job that can attest.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       id-token: write
@@ -614,6 +621,7 @@ jobs:
     needs: [version, release]
     continue-on-error: true
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     env:

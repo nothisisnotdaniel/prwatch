@@ -55,11 +55,11 @@ public sealed class RequestRaceTests
         Assert.Equal(action, await rig.StatusRequest(7));
         FakeJobPy.Unhold(rig.Root);
 
-        await rig.Watcher.PollOnceAsync(CancellationToken.None);
+        await rig.Watcher.PollOnceAsync(CancellationToken.None).WaitAsync(WatcherRig.Bound);
         Assert.Null(await rig.StatusRequest(7));
         Assert.Null(await rig.PrsRequest(7));
 
-        await rig.Watcher.PollOnceAsync(CancellationToken.None);
+        await rig.Watcher.PollOnceAsync(CancellationToken.None).WaitAsync(WatcherRig.Bound);
         Assert.Null(await rig.StatusRequest(7));
         Assert.Null(await rig.PrsRequest(7));
     }
@@ -156,11 +156,18 @@ public sealed class RequestRaceTests
         {
             FakeJobPy.Hold(Root);
             Task polling = Watcher.PollOnceAsync(CancellationToken.None);
-            await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(Root) || polling.IsCompleted),
-                "the held poll to start");
-            Assert.False(polling.IsCompleted, "the poll ended before it was released");
-            await during();
-            FakeJobPy.Release(Root);
+            try
+            {
+                await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(Root) || polling.IsCompleted),
+                    "the held poll to start");
+                Assert.False(polling.IsCompleted, "the poll ended before it was released");
+                await during();
+            }
+            finally
+            {
+                FakeJobPy.Release(Root);
+            }
+
             await polling.WaitAsync(WatcherRig.Bound);
         }
 

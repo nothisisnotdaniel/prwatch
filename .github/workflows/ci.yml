@@ -90,5 +90,7 @@ jobs:
       - name: Build
         run: dotnet build -warnaserror --no-restore
 
+      # A test that runs for 5 min fails the run and the log names it. No dump: a dump of the test host would hold
+      # its environment and memory.
       - name: Test
-        run: dotnet test --no-build
+        run: dotnet test --no-build --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none

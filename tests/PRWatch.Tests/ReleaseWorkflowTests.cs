@@ -11,6 +11,11 @@ namespace PRWatch.Tests;
 /// run on macOS only.</remarks>
 public sealed class ReleaseWorkflowTests : IDisposable
 {
+    /// <summary>The Test step of <c>ci.yml</c> and <c>release.yml</c>: a test that hangs for 5 min fails the run
+    /// and the log names it, with no dump.</summary>
+    internal const string TestCommand =
+        "dotnet test --no-build --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none";
+
     private const string WorkflowPath = ".github/workflows/release.yml";
     private const string ScriptPath = ".github/scripts/release-version.sh";
     private const string DevelopScriptPath = ".github/scripts/develop-version.sh";
@@ -237,10 +242,45 @@ public sealed class ReleaseWorkflowTests : IDisposable
         Assert.Contains("    needs: [version, macos-tests]\n", Job(workflow, "macos"), StringComparison.Ordinal);
         Assert.Contains("    needs: [version, macos]\n", Job(workflow, "verify"), StringComparison.Ordinal);
         Assert.Contains("    needs: [version, macos, verify]\n", Job(workflow, "release"), StringComparison.Ordinal);
-        Assert.Equal(["run: dotnet restore", "run: dotnet build -warnaserror --no-restore", "run: dotnet test --no-build"], RunBlocks(tests).Where(run => run.StartsWith("run: dotnet", StringComparison.Ordinal)));
+        Assert.Equal(["run: dotnet restore", "run: dotnet build -warnaserror --no-restore", "run: " + TestCommand], RunBlocks(tests).Where(run => run.StartsWith("run: dotnet", StringComparison.Ordinal)));
         Assert.True(
             tests.IndexOf("run: dotnet build -warnaserror --no-restore", StringComparison.Ordinal) <
-            tests.IndexOf("run: dotnet test --no-build", StringComparison.Ordinal));
+            tests.IndexOf("run: " + TestCommand, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TestSteps_FailFastOnAHangingTest_InBothWorkflows()
+    {
+        string ci = RepoFiles.Read(".github/workflows/ci.yml");
+
+        Assert.Equal("      - name: Test\n        run: " + TestCommand + "\n", Step(Job(Workflow(), "macos-tests"), "Test"));
+        Assert.Equal("      - name: Test\n        run: " + TestCommand + "\n", Step(Job(ci, "test"), "Test"));
+        Assert.Equal(1, Workflow().Split('\n').Count(line => line.Contains("dotnet test", StringComparison.Ordinal)));
+        Assert.Equal(1, ci.Split('\n').Count(line => line.Contains("dotnet test", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void EveryReleaseJob_HasATimeBound_AndTheTestsMatchCi()
+    {
+        string workflow = Workflow();
+
+        Assert.Equal(["version", "macos-tests", "macos", "verify", "release", "prune"], JobNames(workflow));
+        foreach (string job in JobNames(workflow))
+        {
+            int minutes = TimeoutMinutes(Job(workflow, job));
+            Assert.InRange(minutes, 1, 60);
+        }
+
+        Assert.Equal(30, TimeoutMinutes(Job(workflow, "macos-tests")));
+        Assert.Equal(30, TimeoutMinutes(Job(RepoFiles.Read(".github/workflows/ci.yml"), "test")));
+    }
+
+    /// <summary>The job's one <c>    timeout-minutes: n</c> line, as a number.</summary>
+    private static int TimeoutMinutes(string job)
+    {
+        string[] bounds = [.. job.Split('\n').Where(line => line.StartsWith("    timeout-minutes: ", StringComparison.Ordinal))];
+        string bound = Assert.Single(bounds);
+        return int.Parse(bound["    timeout-minutes: ".Length..], System.Globalization.CultureInfo.InvariantCulture);
     }
 
     [Fact]

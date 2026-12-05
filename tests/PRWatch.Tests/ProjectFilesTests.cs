@@ -192,7 +192,7 @@ public sealed class ProjectFilesTests
                 "      - name: Restore\n        env:\n          " + Credential + "\n        run: dotnet restore\n",
                 "      - name: Check the RoomKit package\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n",
                 "      - name: Build\n        run: dotnet build -warnaserror --no-restore\n",
-                "      - name: Test\n        run: dotnet test --no-build\n",
+                "      - name: Test\n        run: " + ReleaseWorkflowTests.TestCommand + "\n",
             ]);
         Assert.Equal(1, Count(ci, Credential));
         Assert.Equal(1, Count(ci, "GH_TOKEN"));

@@ -277,59 +277,67 @@ public sealed class RunnerTests
         FakeJobPy.Write(root, Path.Combine(factory.TempFolder, "poll-calls.jsonl"));
         FakeJobPy.SetOutput(root, "{\"prs\":[],\"skipped\":[]}");
         FakeJobPy.Hold(root);
-        string calls = Path.Combine(factory.TempFolder, "claude-calls.jsonl");
-        string claude = FakeClaude.Write(Path.Combine(factory.TempFolder, "claude-bin"), calls);
-        FakeClaude.SetStream(claude, Result());
-        FakeGit.UseGh(factory, Path.Combine(factory.TempFolder, "gh-bin"));
-        factory.FactoryRoot = root;
-        string data = factory.CreateDataFolder();
-        RoundStatus round = new() { K = 1, HeadSha = Sha, Current = true, Clean = true, Commented = true, Tests = "pass" };
-        Status stored = Status.Initial with
+        try
         {
-            Prs =
-            [
-                new PrStatus
-                {
-                    Project = "Alpha", Number = 1, Title = "release v1.2.0", Author = "dev", HeadSha = Sha,
-                    HeadSeenAt = FakeClock.DefaultNow.AddHours(-1), Trusted = true, Round = round, Release = true,
-                },
-            ],
-        };
-        File.WriteAllBytes(Path.Combine(data, StatusStore.FileName),
-            JsonSerializer.SerializeToUtf8Bytes(stored, PrWatchJson.FileOptions));
-        JsonObject settings = new()
-        {
-            ["enabled"] = false,
-            ["factoryRoot"] = root,
-            ["claudePath"] = claude,
-            ["autoMergeTrusted"] = true,
-        };
-        File.WriteAllText(Path.Combine(data, SettingsStore.FileName), settings.ToJsonString());
-        using HttpClient client = factory.CreateTokenClient();
+            string calls = Path.Combine(factory.TempFolder, "claude-calls.jsonl");
+            string claude = FakeClaude.Write(Path.Combine(factory.TempFolder, "claude-bin"), calls);
+            FakeClaude.SetStream(claude, Result());
+            FakeGit.UseGh(factory, Path.Combine(factory.TempFolder, "gh-bin"));
+            factory.FactoryRoot = root;
+            string data = factory.CreateDataFolder();
+            RoundStatus round = new() { K = 1, HeadSha = Sha, Current = true, Clean = true, Commented = true, Tests = "pass" };
+            Status stored = Status.Initial with
+            {
+                Prs =
+                [
+                    new PrStatus
+                    {
+                        Project = "Alpha", Number = 1, Title = "release v1.2.0", Author = "dev", HeadSha = Sha,
+                        HeadSeenAt = FakeClock.DefaultNow.AddHours(-1), Trusted = true, Round = round, Release = true,
+                    },
+                ],
+            };
+            File.WriteAllBytes(Path.Combine(data, StatusStore.FileName),
+                JsonSerializer.SerializeToUtf8Bytes(stored, PrWatchJson.FileOptions));
+            JsonObject settings = new()
+            {
+                ["enabled"] = false,
+                ["factoryRoot"] = root,
+                ["claudePath"] = claude,
+                ["autoMergeTrusted"] = true,
+            };
+            File.WriteAllText(Path.Combine(data, SettingsStore.FileName), settings.ToJsonString());
+            using HttpClient client = factory.CreateTokenClient();
 
-        using (JsonDocument view = JsonDocument.Parse(await client.GetStringAsync("/api/prs")))
-        {
-            JsonElement pr = Assert.Single(view.RootElement.GetProperty("prs").EnumerateArray());
-            Assert.True(pr.GetProperty("release").GetBoolean());
-            Assert.Equal("[\"merge\"]", pr.GetProperty("actions").GetRawText());
+            using (JsonDocument view = JsonDocument.Parse(await client.GetStringAsync("/api/prs").WaitAsync(WatcherRig.Bound)))
+            {
+                JsonElement pr = Assert.Single(view.RootElement.GetProperty("prs").EnumerateArray());
+                Assert.True(pr.GetProperty("release").GetBoolean());
+                Assert.Equal("[\"merge\"]", pr.GetProperty("actions").GetRawText());
+            }
+
+            using (HttpResponseMessage posted = await client.PostAsync("/api/settings",
+                new StringContent("{\"enabled\":true}", Encoding.UTF8, "application/json")).WaitAsync(WatcherRig.Bound))
+            {
+                Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+            }
+
+            await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(root)), "the held poll");
+            StatusStore status = factory.Services.GetRequiredService<StatusStore>();
+            Assert.Null(status.Current.LastPoll);
+            Assert.True(factory.Services.GetRequiredService<IReviewRunner>().TryStart(Alpha1));
+            await WatcherRig.WaitFor(() => Task.FromResult(
+                status.Current.Runs.TryGetValue("Alpha-1", out RunStatus? run) && run.EndedAt is not null), "the run's end");
+
+            JsonElement env = Assert.Single(FakeJobPy.Calls(calls)).GetProperty("env");
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+            Assert.Null(status.Current.LastPoll);
         }
-
-        using (HttpResponseMessage posted = await client.PostAsync("/api/settings",
-            new StringContent("{\"enabled\":true}", Encoding.UTF8, "application/json")))
+        finally
         {
-            Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+            // Released before the factory is disposed, on every path, so the held poll never outlives the test.
+            FakeJobPy.Release(root);
         }
-
-        await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(root)), "the held poll");
-        StatusStore status = factory.Services.GetRequiredService<StatusStore>();
-        Assert.Null(status.Current.LastPoll);
-        Assert.True(factory.Services.GetRequiredService<IReviewRunner>().TryStart(Alpha1));
-        await WatcherRig.WaitFor(() => Task.FromResult(
-            status.Current.Runs.TryGetValue("Alpha-1", out RunStatus? run) && run.EndedAt is not null), "the run's end");
-
-        JsonElement env = Assert.Single(FakeJobPy.Calls(calls)).GetProperty("env");
-        Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
-        Assert.Null(status.Current.LastPoll);
     }
 
     // --- job 552: the job's Read rule follows the pick's polled job -------------------------------
