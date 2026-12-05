@@ -57,7 +57,7 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#51](backlog/051-watch-more-than-one-factory-root.md) Watch more than one factory root
 - [x] [#52](backlog/052-count-a-review-run-without-a.md) Count a review run without a finished round as failed and allow Review again → 504-failed-review-runs.00fba8c60fbc4907ae5762a32bb84226
 - [x] [#53](backlog/053-keep-pr-reviews-working-while-the.md) Keep PR reviews working while the keychain is locked → 497-review-while-locked.11e81b4c16f8443099b5b6ea6f24dae6
-- [ ] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges (after: factory#128)
+- [x] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges (after: factory#128) → 556-automerge-setting-gate.6c89226b574b4bef987ce58b48719f13
 - [ ] [#55](backlog/055-say-when-gh-s-login-failed.md) Say when gh's login failed instead of that the repository can't be reached
 - [?] [#57](backlog/057-check-the-opened-file-descriptor-when.md) Check the opened file descriptor when reading files without following links
 - [ ] [#58](backlog/058-merge-a-release-pull-request-only.md) Merge a release pull request only on a tap (after: factory#112; #49; #54)
