@@ -309,7 +309,7 @@ public sealed class RunnerTests
             File.WriteAllText(Path.Combine(data, SettingsStore.FileName), settings.ToJsonString());
             using HttpClient client = factory.CreateTokenClient();
 
-            using (JsonDocument view = JsonDocument.Parse(await client.GetStringAsync("/api/prs")))
+            using (JsonDocument view = JsonDocument.Parse(await client.GetStringAsync("/api/prs").WaitAsync(WatcherRig.Bound)))
             {
                 JsonElement pr = Assert.Single(view.RootElement.GetProperty("prs").EnumerateArray());
                 Assert.True(pr.GetProperty("release").GetBoolean());
@@ -317,7 +317,7 @@ public sealed class RunnerTests
             }
 
             using (HttpResponseMessage posted = await client.PostAsync("/api/settings",
-                new StringContent("{\"enabled\":true}", Encoding.UTF8, "application/json")))
+                new StringContent("{\"enabled\":true}", Encoding.UTF8, "application/json")).WaitAsync(WatcherRig.Bound))
             {
                 Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
             }
