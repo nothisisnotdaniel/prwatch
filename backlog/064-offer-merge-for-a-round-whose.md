@@ -6,7 +6,7 @@ Category: feature
 
 ## What
 
-PrActions offers `merge` for a current round that `job.py pr poll` reports as nit-only (factory#171), as it does for a clean round today, and the row says how many nits will go to the backlog when it merges. Trusted auto-merge (autoMergeTrusted) still only merges clean rounds with no nits. A round with a blocking finding or a failed check still gets no Merge.
+PrActions offers `merge` for a current round that `job.py pr poll` reports as nit-only (factory#171), as it does for a clean round today, and the row says how many nits will go to the backlog when it merges. Trusted auto-merge (autoMergeTrusted) still only merges clean rounds with no nits, so a trusted author's nit-only round gets the Merge tap too (today a trusted author never gets Merge while autoMergeTrusted is on); it must never sit with neither an auto-merge nor a Merge tap. A round with a blocking finding or a failed check still gets no Merge.
 
 ## Why
 
