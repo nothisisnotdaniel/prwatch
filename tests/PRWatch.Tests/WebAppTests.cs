@@ -262,7 +262,7 @@ public sealed partial class WebAppTests
         Assert.Contains("return sha.slice(0, ShortSha);", app, StringComparison.Ordinal);
         Assert.Contains("label + \" · \" + head", app, StringComparison.Ordinal);
         Assert.Contains(
-            "const confirm = action === \"consent\" ? Texts.confirmConsent : action === \"merge\" ? Texts.confirmMerge : \"\";",
+            "const confirm = action === \"consent\" ? Texts.confirmConsent : action === \"merge\" ? confirmMerge(pr.release) : \"\";",
             app, StringComparison.Ordinal);
         Assert.Contains("if (!armedFor(action, pr)) {", app, StringComparison.Ordinal);
         Assert.Contains("button.textContent = confirm + head;", app, StringComparison.Ordinal);
@@ -593,6 +593,10 @@ public sealed partial class WebAppTests
             StringComparison.Ordinal);
         Assert.Contains("actionLabel(action, pr.release)", Body(app, "function actionButton(action, pr)"),
             StringComparison.Ordinal);
+        Assert.Contains("  confirmMergeRelease: \"Tap again to merge release \",", Body(app, "const Texts ="),
+            StringComparison.Ordinal);
+        Assert.Contains("return release === true ? Texts.confirmMergeRelease : Texts.confirmMerge;",
+            Body(app, "function confirmMerge(release)"), StringComparison.Ordinal);
     }
 
     [Fact]

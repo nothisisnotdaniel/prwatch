@@ -70,6 +70,7 @@ const Texts = {
   reason: "Reason: ",
   confirmConsent: "Tap again to consent to ",
   confirmMerge: "Tap again to merge ",
+  confirmMergeRelease: "Tap again to merge release ",
   by: "by ",
   saved: "Saved.",
   noChanges: "Nothing changed.",
@@ -448,6 +449,11 @@ function actionLabel(action, release) {
   return action === "consent" ? Texts.consent : Texts.cancel;
 }
 
+// The second Merge tap on a release names the release too.
+function confirmMerge(release) {
+  return release === true ? Texts.confirmMergeRelease : Texts.confirmMerge;
+}
+
 function armedForPr(action, pr) {
   return armed !== null && armed.project === pr.project && armed.number === pr.number && armed.action === action;
 }
@@ -478,7 +484,7 @@ function actionButton(action, pr) {
   const label = action === "review" ? reviewLabel(pr) : actionLabel(action, pr.release);
   const button = element("button", "action action-" + action, label + " · " + head);
   button.type = "button";
-  const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? Texts.confirmMerge : "";
+  const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? confirmMerge(pr.release) : "";
   if (confirm && armedFor(action, pr)) {
     // A refresh inside the armed window draws the button armed again.
     button.dataset.armed = "yes";
