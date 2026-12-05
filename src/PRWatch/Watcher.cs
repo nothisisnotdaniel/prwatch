@@ -266,7 +266,7 @@ internal sealed class Watcher : BackgroundService
             {
                 string? request = requested ? pr.Request : failed?.Request;
                 return new ReviewPick(
-                    pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request, failed is not null, pr.Job);
+                    pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request, failed is not null, pr.Job, pr.Release);
             }
         }
 
@@ -681,7 +681,7 @@ internal sealed class Watcher : BackgroundService
             BaseRefused = !PrRules.IsBase(project, ReadString(item, "base")),
             Stage = ReadString(item, "stage") is { } stage && PrRules.IsStage(stage) ? stage : null,
             Job = PrRules.ReadJob(item),
-            Release = PrRules.ReadRelease(item),
+            Release = PrRules.IsRelease(ReadString(item, "base"), PrRules.ReadRelease(item)),
             Rework = PrRules.ReadRework(item),
         };
     }

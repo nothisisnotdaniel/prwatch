@@ -344,6 +344,77 @@ public sealed class PrViewTests
         Assert.Equal(reason, (string?)run["reason"]);
     }
 
+    // --- job 560: a release PR merges only on a tap ------------------------------------------------
+
+    [Theory]
+    [InlineData(true, true, true, "current-clean", "merge")]
+    [InlineData(true, true, false, "current-clean", "merge")]
+    [InlineData(true, false, true, "current-clean", "merge")]
+    [InlineData(true, false, false, "current-clean", "merge")]
+    [InlineData(true, true, true, "missing", "review")]
+    [InlineData(true, true, true, "not-current", "review")]
+    [InlineData(true, true, true, "not-clean", "")]
+    [InlineData(true, false, true, "missing", "consent")]
+    [InlineData(true, false, true, "not-current", "consent")]
+    [InlineData(true, false, true, "not-clean", "")]
+    [InlineData(false, true, true, "current-clean", "")]
+    [InlineData(false, true, false, "current-clean", "merge")]
+    [InlineData(false, false, true, "current-clean", "merge")]
+    public void For_ReleasePr_AlwaysOffersMergeOnACurrentCleanRound(bool release, bool trusted, bool autoMerge,
+        string round, string expected)
+    {
+        RoundStatus? status = round switch
+        {
+            "missing" => null,
+            "not-current" => new RoundStatus
+            {
+                K = 1, HeadSha = HeadB, Current = false, Clean = true, Commented = true, Tests = "pass",
+            },
+            "not-clean" => new RoundStatus
+            {
+                K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, Tests = "pass",
+            },
+            _ => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass" },
+        };
+        PrStatus pr = Pr("Alpha", 1, trusted, status) with { Release = release };
+
+        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { AutoMergeTrusted = autoMerge })));
+    }
+
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("review", "cancel")]
+    public void For_RefusedReleasePr_GetsOnlyCancel(string? stage, string expected)
+    {
+        RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass" };
+        PrStatus pr = Pr("Alpha", 1, trusted: true, round) with { Release = true, BaseRefused = true, Stage = stage };
+
+        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { AutoMergeTrusted = true })));
+        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings())));
+    }
+
+    [Fact]
+    public async Task Get_ReleasePr_ShowsReleaseAndOffersMerge_WithAutoMergeOn()
+    {
+        using PrWatchFactory factory = new();
+        RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass" };
+        WriteStatus(factory, new Status
+        {
+            Prs = [Pr("Alpha", 1, trusted: true, round) with { Release = true }, Pr("Alpha", 2, trusted: true, round)],
+        });
+        File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName),
+            "{\"autoMergeTrusted\":true}");
+        using HttpClient client = await Start(factory);
+
+        using JsonDocument document = JsonDocument.Parse(await client.GetStringAsync(Route));
+
+        JsonElement[] prs = [.. document.RootElement.GetProperty("prs").EnumerateArray()];
+        Assert.True(prs[0].GetProperty("release").GetBoolean());
+        Assert.Equal("[\"merge\"]", prs[0].GetProperty("actions").GetRawText());
+        Assert.False(prs[1].GetProperty("release").GetBoolean());
+        Assert.Equal("[]", prs[1].GetProperty("actions").GetRawText());
+    }
+
     private static PrStatus Pr(string project, int number, bool trusted = true, RoundStatus? round = null)
     {
         return new PrStatus

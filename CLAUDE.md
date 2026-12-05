@@ -47,8 +47,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 
     | Kind | Review command | Branch PRs must target |
     |---|---|---|
-    | `claude` | `/factory pr --headless --project <P> <n>` | `main` for `factory`, `develop` for any other project |
-    | `game` | `/game pr --headless --project <P> <n>` | `develop` |
+    | `claude` | `/factory pr --headless --project <P> <n>` | `main` for `factory`, `develop` or `main` (a release) for any other project |
+    | `game` | `/game pr --headless --project <P> <n>` | `develop` or `main` (a release) |
 
     - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
       Every root is validated as `factoryRoot` is today; an unknown kind or an invalid root starts nothing.
@@ -98,8 +98,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     or when the app stops, the running one is killed with its process tree. Their output is thrown away, never stored,
     shown or logged, and no token is in an argument, a file, a log or the UI.
   - **Environment of the `claude` run:** only `HOME`, `USER`, `TMPDIR`, `FACTORY_PRS_DIR`,
-    `FACTORY_PR_HEADLESS=1`, `FACTORY_PR_AUTOMERGE=1` (only while the root's auto-merge is on at the run's start;
-    else left out, never `0`, never taken from PRWatch's own environment), the git variables below and `PATH` =
+    `FACTORY_PR_HEADLESS=1`, `FACTORY_PR_AUTOMERGE=1` (only while the root's auto-merge is on at the run's start
+    and the PR is no release, neither in the pick nor in the stored status; else left out, never `0`, never taken
+    from PRWatch's own environment), the git variables below and `PATH` =
     ControlRoom's `FIXED_PATH`
     (`/usr/local/share/dotnet:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`); cwd the
     root; `FACTORY_PRS_DIR` is the root's own. Nothing else from PRWatch's own environment is passed on. The `claude` binary is an absolute path from
@@ -117,7 +118,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). Auto-merge for trusted authors
     is a setting per root, off by default: `job.py pr merge` merges a trusted clean round headless without a
     `merge` request only when the run's environment holds `FACTORY_PR_AUTOMERGE=1`, and the deny list forbids the
-    agent to set it.
+    agent to set it. A release (`PrRules.IsRelease`: polled base exactly `main` or the poll's `release` true; either
+    signal is enough) merges only after a Merge tap for the head the user saw, whatever the settings say: its current
+    clean round always offers Merge ("Merge release") and its run never gets `FACTORY_PR_AUTOMERGE`.
   - **Untrusted text:** PR titles, authors, bodies and `claude` output are shown as text only (`textContent`,
     never `innerHTML`), capped in length, and never put in a URL, a log line, a file name or a command.
     The only run text stored is a review run's `reason`: the last `result` event's text after `RunReason.Sanitize`
@@ -149,9 +152,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   run of that head keeps: never a second time. After that the Review tap (`consent: false`) is the way on. A current
   unfinished round without a run of its head starts nothing. At start, a run without `endedAt` becomes `stopped`
   unless a live instance's run holds the update lock.
-- **Refused bases:** a PR whose polled `base` is not exactly `main` (`factory`) or `develop` (any other), as `pr
-  fetch` demands, is `baseRefused`: no check, run or retry (a `cancel` request still runs), only Cancel is offered,
-  and `POST` review or merge answers `409 base_refused`. The base's name is never kept.
+- **Refused bases:** a PR whose polled `base` is not exactly `main` (any project; a release for any but `factory`)
+  or `develop` (any project but `factory`), as `pr fetch` demands, is `baseRefused`: no check, run or retry (a
+  `cancel` request still runs), only Cancel is offered, and `POST` review or merge answers `409 base_refused`. The
+  base's name is never kept.
 - **Check before a start:** runs outside the status lock and only for the PR that would start next. A failed check
   (`waiting`: `unreachable` or `timeout`) starts nothing and uses neither the ledger, a run entry nor the request;
   the project is not checked again in that poll, the next project's PR is. After a passed check the settings, jobs

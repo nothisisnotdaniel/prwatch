@@ -262,7 +262,7 @@ public sealed partial class WebAppTests
         Assert.Contains("return sha.slice(0, ShortSha);", app, StringComparison.Ordinal);
         Assert.Contains("label + \" · \" + head", app, StringComparison.Ordinal);
         Assert.Contains(
-            "const confirm = action === \"consent\" ? Texts.confirmConsent : action === \"merge\" ? Texts.confirmMerge : \"\";",
+            "const confirm = action === \"consent\" ? Texts.confirmConsent : action === \"merge\" ? confirmMerge(pr.release) : \"\";",
             app, StringComparison.Ordinal);
         Assert.Contains("if (!armedFor(action, pr)) {", app, StringComparison.Ordinal);
         Assert.Contains("button.textContent = confirm + head;", app, StringComparison.Ordinal);
@@ -282,7 +282,7 @@ public sealed partial class WebAppTests
         Assert.Single(Regex.Matches(app, @"let armed = null;"));
         Assert.Matches(new Regex(
             @"disarm\(\);\s*armed = \{ project: pr\.project, number: pr\.number, action: action, headSha: pr\.headSha,"
-            + @"\s*until: Date\.now\(\) \+ ArmSeconds \* 1000 \};"), button);
+            + @"\s*release: pr\.release === true, until: Date\.now\(\) \+ ArmSeconds \* 1000 \};"), button);
 
         // AC-2: a timer of ArmSeconds disarms, and the disarm draws the button unarmed.
         Assert.Contains("armTimer = setTimeout(disarm, ArmSeconds * 1000);", button, StringComparison.Ordinal);
@@ -402,7 +402,7 @@ public sealed partial class WebAppTests
             "reviewAgain: \"Review again\"",
             "reviewNow: \"Review now\"",
             "return again ? Texts.reviewAgain : Texts.reviewNow;",
-            "const label = action === \"review\" ? reviewLabel(pr) : actionLabel(action);",
+            "const label = action === \"review\" ? reviewLabel(pr) : actionLabel(action, pr.release);",
             "  } else if (action === \"review\") {\n    body.consent = false;\n  }",
             "for (const action of [\"consent\", \"review\", \"merge\", \"cancel\"])",
         })
@@ -577,6 +577,26 @@ public sealed partial class WebAppTests
         {
             Assert.Contains(line, Body(app, "const Texts ="), StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void AppJs_NamesMergeOnAReleasePr_MergeRelease_AlsoWhenDisarmed()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        // Scope (app.js): Merge on a release PR reads the fixed text "Merge release", in the button and after a disarm.
+        Assert.Contains("  mergeRelease: \"Merge release\",", Body(app, "const Texts ="), StringComparison.Ordinal);
+        string label = Body(app, "function actionLabel(action, release)");
+        Assert.Contains("if (action === \"merge\") {\n    return release === true ? Texts.mergeRelease : Texts.merge;",
+            label, StringComparison.Ordinal);
+        Assert.Contains("const label = actionLabel(armed.action, armed.release);", Body(app, "function disarm()"),
+            StringComparison.Ordinal);
+        Assert.Contains("actionLabel(action, pr.release)", Body(app, "function actionButton(action, pr)"),
+            StringComparison.Ordinal);
+        Assert.Contains("  confirmMergeRelease: \"Tap again to merge release \",", Body(app, "const Texts ="),
+            StringComparison.Ordinal);
+        Assert.Contains("return release === true ? Texts.confirmMergeRelease : Texts.confirmMerge;",
+            Body(app, "function confirmMerge(release)"), StringComparison.Ordinal);
     }
 
     [Fact]

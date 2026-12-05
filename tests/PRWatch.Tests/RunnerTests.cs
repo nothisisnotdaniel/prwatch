@@ -225,6 +225,113 @@ public sealed class RunnerTests
         Assert.False(calls[1].GetProperty("env").TryGetProperty("FACTORY_PR_AUTOMERGE", out _));
     }
 
+    // --- job 560: a release PR's run never gets FACTORY_PR_AUTOMERGE ------------------------------
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    public async Task Start_WithAutoMergeOn_PassesNoAutoMerge_ForAReleasePickOrAStoredReleasePr(bool pickRelease,
+        bool storedRelease, bool expected)
+    {
+        using Rig rig = new();
+        rig.Watch.Change("{\"autoMergeTrusted\":true}");
+        rig.Watch.Status.Update(status => status with
+        {
+            Prs =
+            [
+                new PrStatus
+                {
+                    Project = "Alpha", Number = 1, Title = "t", Author = "a", HeadSha = Alpha1.HeadSha,
+                    HeadSeenAt = rig.Watch.Clock.GetUtcNow(), Trusted = true, Release = storedRelease,
+                },
+            ],
+        });
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Release = pickRelease }));
+
+        await rig.WaitForEnd("Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        if (expected)
+        {
+            Assert.Equal("1", env.GetProperty(ClaudeReviewRunner.AutoMergeVariable).GetString());
+        }
+        else
+        {
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        }
+
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    /// <summary>AC-5: a new instance on a data folder whose status holds a release PR shows it as a release with
+    /// Merge before any poll, and its first run (here a pick that does not say release, while the poll is held)
+    /// gets no <c>FACTORY_PR_AUTOMERGE</c> though <c>autoMergeTrusted</c> is on.</summary>
+    [Fact]
+    public async Task Restart_WithAStoredReleasePr_ShowsMergeAndItsFirstRunGetsNoAutoMerge()
+    {
+        using PrWatchFactory factory = new();
+        string root = TestFactoryRoot.Create(factory.TempFolder);
+        FakeJobPy.Write(root, Path.Combine(factory.TempFolder, "poll-calls.jsonl"));
+        FakeJobPy.SetOutput(root, "{\"prs\":[],\"skipped\":[]}");
+        FakeJobPy.Hold(root);
+        string calls = Path.Combine(factory.TempFolder, "claude-calls.jsonl");
+        string claude = FakeClaude.Write(Path.Combine(factory.TempFolder, "claude-bin"), calls);
+        FakeClaude.SetStream(claude, Result());
+        FakeGit.UseGh(factory, Path.Combine(factory.TempFolder, "gh-bin"));
+        factory.FactoryRoot = root;
+        string data = factory.CreateDataFolder();
+        RoundStatus round = new() { K = 1, HeadSha = Sha, Current = true, Clean = true, Commented = true, Tests = "pass" };
+        Status stored = Status.Initial with
+        {
+            Prs =
+            [
+                new PrStatus
+                {
+                    Project = "Alpha", Number = 1, Title = "release v1.2.0", Author = "dev", HeadSha = Sha,
+                    HeadSeenAt = FakeClock.DefaultNow.AddHours(-1), Trusted = true, Round = round, Release = true,
+                },
+            ],
+        };
+        File.WriteAllBytes(Path.Combine(data, StatusStore.FileName),
+            JsonSerializer.SerializeToUtf8Bytes(stored, PrWatchJson.FileOptions));
+        JsonObject settings = new()
+        {
+            ["enabled"] = false,
+            ["factoryRoot"] = root,
+            ["claudePath"] = claude,
+            ["autoMergeTrusted"] = true,
+        };
+        File.WriteAllText(Path.Combine(data, SettingsStore.FileName), settings.ToJsonString());
+        using HttpClient client = factory.CreateTokenClient();
+
+        using (JsonDocument view = JsonDocument.Parse(await client.GetStringAsync("/api/prs")))
+        {
+            JsonElement pr = Assert.Single(view.RootElement.GetProperty("prs").EnumerateArray());
+            Assert.True(pr.GetProperty("release").GetBoolean());
+            Assert.Equal("[\"merge\"]", pr.GetProperty("actions").GetRawText());
+        }
+
+        using (HttpResponseMessage posted = await client.PostAsync("/api/settings",
+            new StringContent("{\"enabled\":true}", Encoding.UTF8, "application/json")))
+        {
+            Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        }
+
+        await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(root)), "the held poll");
+        StatusStore status = factory.Services.GetRequiredService<StatusStore>();
+        Assert.Null(status.Current.LastPoll);
+        Assert.True(factory.Services.GetRequiredService<IReviewRunner>().TryStart(Alpha1));
+        await WatcherRig.WaitFor(() => Task.FromResult(
+            status.Current.Runs.TryGetValue("Alpha-1", out RunStatus? run) && run.EndedAt is not null), "the run's end");
+
+        JsonElement env = Assert.Single(FakeJobPy.Calls(calls)).GetProperty("env");
+        Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        Assert.Null(status.Current.LastPoll);
+    }
+
     // --- job 552: the job's Read rule follows the pick's polled job -------------------------------
 
     [Theory]

@@ -60,6 +60,7 @@ const Texts = {
   running: "Running since ",
   consent: "Consent",
   merge: "Merge",
+  mergeRelease: "Merge release",
   cancel: "Cancel",
   reviewAgain: "Review again",
   reviewNow: "Review now",
@@ -69,6 +70,7 @@ const Texts = {
   reason: "Reason: ",
   confirmConsent: "Tap again to consent to ",
   confirmMerge: "Tap again to merge ",
+  confirmMergeRelease: "Tap again to merge release ",
   by: "by ",
   saved: "Saved.",
   noChanges: "Nothing changed.",
@@ -439,8 +441,17 @@ function reviewLabel(pr) {
   return again ? Texts.reviewAgain : Texts.reviewNow;
 }
 
-function actionLabel(action) {
-  return action === "consent" ? Texts.consent : action === "merge" ? Texts.merge : Texts.cancel;
+// Merge on a release PR names the release, so the tap that ships it is never mistaken for an ordinary merge.
+function actionLabel(action, release) {
+  if (action === "merge") {
+    return release === true ? Texts.mergeRelease : Texts.merge;
+  }
+  return action === "consent" ? Texts.consent : Texts.cancel;
+}
+
+// The second Merge tap on a release names the release too.
+function confirmMerge(release) {
+  return release === true ? Texts.confirmMergeRelease : Texts.confirmMerge;
 }
 
 function armedForPr(action, pr) {
@@ -458,7 +469,7 @@ function disarm() {
     armTimer = null;
   }
   if (armed !== null && armedButton !== null && armedButton.isConnected) {
-    const label = actionLabel(armed.action);
+    const label = actionLabel(armed.action, armed.release);
     const head = shortSha(armed.headSha);
     armedButton.classList.remove("armed");
     delete armedButton.dataset.armed;
@@ -470,10 +481,10 @@ function disarm() {
 
 function actionButton(action, pr) {
   const head = shortSha(pr.headSha);
-  const label = action === "review" ? reviewLabel(pr) : actionLabel(action);
+  const label = action === "review" ? reviewLabel(pr) : actionLabel(action, pr.release);
   const button = element("button", "action action-" + action, label + " · " + head);
   button.type = "button";
-  const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? Texts.confirmMerge : "";
+  const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? confirmMerge(pr.release) : "";
   if (confirm && armedFor(action, pr)) {
     // A refresh inside the armed window draws the button armed again.
     button.dataset.armed = "yes";
@@ -495,7 +506,7 @@ function actionButton(action, pr) {
     if (!armedFor(action, pr)) {
       disarm();
       armed = { project: pr.project, number: pr.number, action: action, headSha: pr.headSha,
-        until: Date.now() + ArmSeconds * 1000 };
+        release: pr.release === true, until: Date.now() + ArmSeconds * 1000 };
       armedButton = button;
       button.dataset.armed = "yes";
       button.classList.add("armed");
