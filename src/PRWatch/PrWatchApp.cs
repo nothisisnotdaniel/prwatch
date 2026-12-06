@@ -115,11 +115,12 @@ internal static class PrWatchApp
 
     /// <summary>Checks the body (<c>400 invalid_request</c>, also for a missing or unknown <c>root</c>, a root without
     /// a valid path, or a project outside that root's list), refuses a root whose argv is not pinned (<c>409
-    /// root_not_ready</c>; both kinds of the table are pinned, so only a future row gets it), finds the PR among that root's PRs of the last poll (<c>404 unknown_pr</c>) with the head
-    /// the user saw (<c>409 stale_request</c>) and a base PRWatch reviews (<c>409 base_refused</c>, a cancel needs
-    /// none), writes the request file under that root only (<c>500 write_failed</c>), sets the PR's <c>request</c> and
-    /// its tap (<c>taps</c>, at the clock's time) in the status and, while <c>enabled</c> is on, has the watcher poll
-    /// at once. Only fixed texts go into the response.</summary>
+    /// root_not_ready</c>; both kinds of the table are pinned, so only a future row gets it), finds the PR among that
+    /// root's PRs of the last poll (<c>404 unknown_pr</c>) with the head the user saw (<c>409 stale_request</c>) and a
+    /// base PRWatch reviews (<c>409 base_refused</c>, a cancel needs none), writes the request file under that root
+    /// only (<c>500 write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the clock's time) in
+    /// the status and, while <c>enabled</c> is on, has the watcher poll at once. Only fixed texts go into the
+    /// response.</summary>
     private static async Task<IResult> SubmitRequest(HttpContext context, string action, SettingsStore settings,
         StatusStore status, Watcher watcher, TimeProvider time)
     {
@@ -204,8 +205,9 @@ internal static class PrWatchApp
     /// order), project and number, each PR with its <c>root</c>, its job, release flag, rework command and round (with
     /// its <c>reuse</c>, <c>nitsOnly</c> and <c>nits</c>), its last run (whether it was for the PR's head, failed, was
     /// or will be retried, and its reason; from <c>runs[&lt;kind&gt;/&lt;project&gt;-&lt;n&gt;]</c>, only for a valid
-    /// key) and the taps of <see cref="PrActions.For"/>. A PR of a kind whose argv is not pinned (none of the table today)
-    /// waits with the fixed code <see cref="PrWaiting.RootNotReady"/>. A run of no listed PR never appears.</summary>
+    /// key) and the taps of <see cref="PrActions.For"/>. A PR of a kind whose argv is not pinned (none of the table
+    /// today) waits with the fixed code <see cref="PrWaiting.RootNotReady"/>. A run of no listed PR never
+    /// appears.</summary>
     public static JsonObject PrsView(Status status, Settings settings)
     {
         ArgumentNullException.ThrowIfNull(status);
