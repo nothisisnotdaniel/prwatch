@@ -275,15 +275,36 @@ public sealed partial class WebAppTests
         Assert.Contains("if (pr.round && pr.round.clean === true && pr.round.current === true) {\n    round.classList.add(\"good\");",
             app, StringComparison.Ordinal);
 
-        // The nit line only with a merge tap on a nit-only round, built from the fixed texts and the number.
+        // The nit line only on a nit-only round with a merge tap (today's texts) or one that merges on its own
+        // (mergesAlone, the "on its own" texts), built from the fixed texts and the number; else none.
+        Assert.Contains("  oneNitAlone: \"1 nit goes to the backlog when it merges on its own\",", app,
+            StringComparison.Ordinal);
+        Assert.Contains("  manyNitsAlone: \" nits go to the backlog when it merges on its own\",", app,
+            StringComparison.Ordinal);
         string text = Body(app, "function nitsText(pr)");
-        Assert.Contains("if (!actions.includes(\"merge\") || !nitsOnly(pr.round)) {\n    return \"\";", text,
-            StringComparison.Ordinal);
-        Assert.Contains("return pr.round.nits === 1 ? Texts.oneNit : String(pr.round.nits) + Texts.manyNits;", text,
-            StringComparison.Ordinal);
+        Assert.Contains("if (!nitsOnly(pr.round)) {\n    return \"\";\n  }\n"
+            + "  if (actions.includes(\"merge\")) {\n"
+            + "    return pr.round.nits === 1 ? Texts.oneNit : String(pr.round.nits) + Texts.manyNits;\n  }\n"
+            + "  if (pr.mergesAlone === true) {\n"
+            + "    return pr.round.nits === 1 ? Texts.oneNitAlone : String(pr.round.nits) + Texts.manyNitsAlone;\n"
+            + "  }\n  return \"\";", text, StringComparison.Ordinal);
         Assert.Contains("const nits = nitsText(pr);\n  if (nits) {\n    row.append(element(\"p\", \"pr-nits\", nits));",
             app, StringComparison.Ordinal);
         Assert.Contains(".pr-nits,", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void IndexHtml_BothAutoMergeLabels_NameCleanAndLowNitRounds()
+    {
+        string html = RepoFiles.Read("src/PRWatch/wwwroot/index.html");
+
+        foreach (string kind in new[] { "claude", "game" })
+        {
+            Assert.Contains($"<label for=\"field-roots-{kind}-autoMergeTrusted\">"
+                + "Merge clean and low-nit rounds of trusted authors on their own</label>", html, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("Merge clean rounds of trusted authors", html, StringComparison.Ordinal);
     }
 
     [Fact]

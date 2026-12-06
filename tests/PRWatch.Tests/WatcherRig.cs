@@ -200,10 +200,10 @@ internal sealed class WatcherRig : IDisposable
         };
     }
 
-    /// <summary>A round as <c>job.py pr poll</c> prints it; <c>nits</c> and <c>nitsOnly</c> only when given, as an
-    /// older <c>job.py</c> leaves them out.</summary>
+    /// <summary>A round as <c>job.py pr poll</c> prints it; <c>nits</c>, <c>nitsOnly</c> and <c>lowNitsOnly</c> only
+    /// when given, as an older <c>job.py</c> leaves them out.</summary>
     public static JsonObject Round(int k, string head, bool current, bool clean = false, bool commented = false,
-        int? nits = null, bool? nitsOnly = null)
+        int? nits = null, bool? nitsOnly = null, bool? lowNitsOnly = null)
     {
         JsonObject round = new()
         {
@@ -224,6 +224,11 @@ internal sealed class WatcherRig : IDisposable
         if (nitsOnly is { } only)
         {
             round["nitsOnly"] = only;
+        }
+
+        if (lowNitsOnly is { } low)
+        {
+            round["lowNitsOnly"] = low;
         }
 
         return round;

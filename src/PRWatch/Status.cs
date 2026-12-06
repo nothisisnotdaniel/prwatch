@@ -267,8 +267,13 @@ internal sealed record RoundStatus
     public ReuseStatus? Reuse { get; init; }
 
     /// <summary>True only for a round with no problem but nits (<see cref="PrRules.ReadNitsOnly"/>): it merges
-    /// only on a Merge tap, never on auto-merge alone.</summary>
+    /// only on a Merge tap, never on auto-merge alone, unless every nit is low (<see cref="LowNitsOnly"/>).</summary>
     public bool NitsOnly { get; init; }
+
+    /// <summary>True only for a nit-only round whose nits are all <c>[nit:low]</c>
+    /// (<see cref="PrRules.ReadLowNitsOnly"/>): a trusted <c>claude</c> PR's run may merge it on its own
+    /// (<see cref="PrRules.MergesAlone"/>).</summary>
+    public bool LowNitsOnly { get; init; }
 
     /// <summary>The round's nit count from the poll when it is an integer from 0 to <see cref="PrRules.MaxNits"/>
     /// (<see cref="PrRules.ReadNits"/>), else <c>null</c>.</summary>
@@ -730,6 +735,34 @@ internal static partial class PrRules
         return round is { Clean: false, NitsOnly: true, Nits: >= 1 and <= MaxNits };
     }
 
+    /// <summary>True when the round is nit-only (<see cref="IsNitsOnly"/>) and every nit is low
+    /// (<see cref="RoundStatus.LowNitsOnly"/>).</summary>
+    public static bool IsLowNitsOnly(RoundStatus? round)
+    {
+        return IsNitsOnly(round) && round!.LowNitsOnly;
+    }
+
+    /// <summary>True when the PR's current round merges inside its review run without a tap: the author is
+    /// trusted, the root's <c>autoMergeTrusted</c> is on, its <c>ci</c> passes <see cref="MayAutoMerge"/>, it is no
+    /// release, and the round is current and either clean (any kind) or low-nit-only (<see cref="IsLowNitsOnly"/>)
+    /// on a <c>claude</c> root, since only the factory's <c>job.py pr merge</c> merges such a round on
+    /// <c>FACTORY_PR_AUTOMERGE</c>.</summary>
+    public static bool MergesAlone(PrStatus pr, Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!pr.Trusted
+            || pr.Release
+            || !settings.Root(pr.Root).AutoMergeTrusted
+            || !MayAutoMerge(pr.Root, pr.Ci)
+            || pr.Round is not { Current: true } round)
+        {
+            return false;
+        }
+
+        return round.Clean || (IsLowNitsOnly(round) && pr.Root == RootKinds.Claude);
+    }
+
     /// <summary>The round object's <c>nits</c> when it is a JSON integer from 0 to <see cref="MaxNits"/>, else
     /// <c>null</c>.</summary>
     public static int? ReadNits(JsonElement round)
@@ -753,6 +786,15 @@ internal static partial class PrRules
             && round.TryGetProperty("nitsOnly", out JsonElement value)
             && value.ValueKind == JsonValueKind.True
             && ReadNits(round) is >= 1;
+    }
+
+    /// <summary>True only when the round is nit-only by <see cref="ReadNitsOnly"/> and its <c>lowNitsOnly</c> is
+    /// the JSON value <c>true</c>.</summary>
+    public static bool ReadLowNitsOnly(JsonElement round)
+    {
+        return ReadNitsOnly(round)
+            && round.TryGetProperty("lowNitsOnly", out JsonElement value)
+            && value.ValueKind == JsonValueKind.True;
     }
 
     /// <summary>A stored PR that keeps every rule (used when <c>status.json</c> is loaded).</summary>

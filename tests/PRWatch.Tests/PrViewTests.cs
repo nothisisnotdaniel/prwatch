@@ -92,17 +92,17 @@ public sealed class PrViewTests
             + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"waiting\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
             + "\"round\":{\"k\":2,\"current\":true,\"clean\":true,\"tests\":\"pass\",\"mergeable\":true,\"nitsOnly\":false,"
-            + "\"nits\":null,\"reuse\":null},"
+            + "\"lowNitsOnly\":false,\"nits\":null,\"reuse\":null},"
             + "\"run\":{\"startedAt\":\"2026-11-26T09:50:00.000Z\",\"endedAt\":\"2026-11-26T09:58:00.000Z\","
             + "\"result\":\"ok\",\"costUsd\":0.42,\"current\":true,\"failed\":false,\"retried\":false,"
-            + "\"willRetry\":false,\"reason\":null},\"actions\":[\"merge\",\"cancel\"]}",
+            + "\"willRetry\":false,\"reason\":null},\"mergesAlone\":false,\"actions\":[\"merge\",\"cancel\"]}",
             prs[1].GetRawText());
         Assert.Equal(
             "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":2,\"title\":\"Title 2\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/2\",\"trusted\":false,\"headSha\":\"" + HeadA + "\","
             + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"waiting\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
-            + "\"round\":null,\"run\":null,\"actions\":[]}",
+            + "\"round\":null,\"run\":null,\"mergesAlone\":false,\"actions\":[]}",
             prs[0].GetRawText());
         Assert.Equal("[\"consent\"]", prs[2].GetProperty("actions").GetRawText());
     }
@@ -535,6 +535,72 @@ public sealed class PrViewTests
         Assert.False((bool)view["round"]!["nitsOnly"]!);
         Assert.Null(view["round"]!["nits"]);
         Assert.Equal("[]", view["actions"]!.ToJsonString());
+    }
+
+    // --- job 576: a low-nit round of a trusted claude PR merges on its own -------------------------------
+
+    // kind, round, trusted, autoMerge, ci (true/false/null), release, current → mergesAlone, merge offered
+    [Theory]
+    [InlineData("claude", "low", true, true, "null", false, true, true, false)]
+    [InlineData("claude", "low", true, true, "true", false, true, true, false)]
+    [InlineData("claude", "nits", true, true, "null", false, true, false, true)]
+    [InlineData("claude", "low", false, true, "null", false, true, false, true)]
+    [InlineData("claude", "low", true, false, "null", false, true, false, true)]
+    [InlineData("claude", "low", true, true, "false", false, true, false, true)]
+    [InlineData("claude", "low", true, true, "null", true, true, false, true)]
+    [InlineData("claude", "low", true, true, "null", false, false, false, false)]
+    [InlineData("game", "low", true, true, "true", false, true, false, true)]
+    [InlineData("game", "nits", true, true, "true", false, true, false, true)]
+    [InlineData("claude", "problem", true, true, "null", false, true, false, false)]
+    [InlineData("claude", "low-problem", true, true, "null", false, true, false, false)]
+    [InlineData("claude", "low-failed", true, true, "null", false, true, false, false)]
+    [InlineData("claude", "clean", true, true, "null", false, true, true, false)]
+    [InlineData("claude", "clean", true, true, "true", false, true, true, false)]
+    [InlineData("claude", "clean", true, true, "false", false, true, false, true)]
+    [InlineData("claude", "clean", true, true, "null", true, true, false, true)]
+    [InlineData("claude", "clean", false, true, "null", false, true, false, true)]
+    [InlineData("claude", "clean", true, false, "null", false, true, false, true)]
+    [InlineData("game", "clean", true, true, "true", false, true, true, false)]
+    [InlineData("game", "clean", true, true, "false", false, true, false, true)]
+    [InlineData("game", "clean", true, true, "null", false, true, false, true)]
+    [InlineData("game", "clean", true, true, "true", true, true, false, true)]
+    [InlineData("game", "clean", true, true, "true", false, false, false, false)]
+    public void MergesAlone_AndTheMergeTap_FollowTheLowNitRule(string kind, string roundKind, bool trusted, bool autoMerge,
+        string ci, bool release, bool current, bool mergesAlone, bool offersMerge)
+    {
+        RoundStatus low = new()
+        {
+            K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, Tests = "pass", NitsOnly = true, Nits = 2,
+            LowNitsOnly = true,
+        };
+        RoundStatus round = roundKind switch
+        {
+            "nits" => low with { LowNitsOnly = false },
+            "problem" => low with { NitsOnly = false, Nits = 0, LowNitsOnly = false },
+            "low-problem" => low with { NitsOnly = false },
+            "low-failed" => low with { NitsOnly = false, Tests = "fail" },
+            "clean" => low with { Clean = true, NitsOnly = false, Nits = 0, LowNitsOnly = false },
+            _ => low,
+        };
+        if (!current)
+        {
+            round = round with { HeadSha = HeadB, Current = false };
+        }
+
+        PrStatus pr = Pr("Alpha", 1, trusted, round) with
+        {
+            Root = kind,
+            Release = release,
+            Ci = ci switch { "true" => true, "false" => false, _ => null },
+        };
+        RootSettings root = new() { AutoMergeTrusted = autoMerge };
+        Settings settings = new() { Roots = kind == RootKinds.Game ? new() { Game = root } : new() { Claude = root } };
+
+        Assert.Equal(mergesAlone, PrRules.MergesAlone(pr, settings));
+        Assert.Equal(offersMerge, PrActions.For(pr, settings).Contains(PrActions.Merge));
+        JsonNode view = PrWatchApp.PrsView(new Status { Prs = [pr] }, settings)["prs"]![0]!;
+        Assert.Equal(mergesAlone, (bool)view["mergesAlone"]!);
+        Assert.Equal(roundKind == "low", (bool)view["round"]!["lowNitsOnly"]!);
     }
 
     // --- job 574, AC-8: a game PR gets what a claude PR in the same state gets ----------------------

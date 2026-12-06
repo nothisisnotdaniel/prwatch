@@ -717,6 +717,69 @@ public sealed class StatusTests
         Assert.Equal(nits, pr.Round.Nits);
     }
 
+    // --- job 576: lowNitsOnly survives a restart, checked again -------------------------------------------
+
+    [Fact]
+    public void LowNitsOnly_SurvivesARestart()
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        StatusStore store = new(folder.Path, new FakeClock(FakeClock.DefaultNow));
+        PrStatus pr = new()
+        {
+            Project = "Alpha",
+            Number = 4,
+            Title = "T",
+            Author = "a",
+            HeadSha = head,
+            HeadSeenAt = FakeClock.DefaultNow,
+            Trusted = true,
+            Round = new RoundStatus
+            {
+                K = 1, HeadSha = head, Current = true, Clean = false, NitsOnly = true, Nits = 2, LowNitsOnly = true,
+            },
+        };
+        store.Update(status => status with { Prs = [pr] });
+
+        PrStatus loaded = Assert.Single(new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current.Prs);
+
+        Assert.True(loaded.Round!.LowNitsOnly);
+        Assert.True(PrRules.IsLowNitsOnly(loaded.Round));
+    }
+
+    // clean, stored round part → loaded LowNitsOnly
+    [Theory]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":true,\"lowNitsOnly\":true", true)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":true", false)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":true,\"lowNitsOnly\":\"true\"", false)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":true,\"lowNitsOnly\":1", false)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":true,\"lowNitsOnly\":null", false)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":true,\"lowNitsOnly\":{}", false)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":false,\"lowNitsOnly\":true", false)]
+    [InlineData(false, "\"nits\":0,\"nitsOnly\":true,\"lowNitsOnly\":true", false)]
+    [InlineData(false, "\"nits\":21,\"nitsOnly\":true,\"lowNitsOnly\":true", false)]
+    [InlineData(false, "\"lowNitsOnly\":true", false)]
+    [InlineData(true, "\"nits\":2,\"nitsOnly\":true,\"lowNitsOnly\":true", false)]
+    public void TamperedLowNitsOnly_LoadsAsFalse_AndThePrStays(bool clean, string roundPart, bool expected)
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        File.WriteAllText(Path.Combine(folder.Path, "status.json"),
+            "{\"lastPoll\":\"2026-11-26T09:00:00.000Z\",\"prs\":[{\"project\":\"Alpha\",\"number\":4,"
+            + "\"title\":\"T\",\"author\":\"a\",\"url\":null,\"headSha\":\"" + head + "\","
+            + "\"headSeenAt\":\"2026-11-26T08:00:00.000Z\",\"trusted\":true,\"request\":null,"
+            + "\"round\":{\"k\":1,\"headSha\":\"" + head + "\",\"current\":true,\"clean\":" + (clean ? "true" : "false")
+            + "," + roundPart + "}}]}");
+
+        Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
+
+        PrStatus pr = Assert.Single(loaded.Prs);
+        Assert.Equal(4, pr.Number);
+        Assert.NotNull(pr.Round);
+        Assert.Equal(expected, pr.Round.LowNitsOnly);
+        Assert.Equal(expected, PrRules.IsLowNitsOnly(pr.Round));
+    }
+
     [Fact]
     public void StoredReuseReasons_AreSanitizedAgainOnLoad()
     {
