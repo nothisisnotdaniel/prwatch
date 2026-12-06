@@ -399,7 +399,7 @@ public sealed class StatusTests
         Assert.Equal("claude",
             Assert.Single(status.GetProperty("skipped").EnumerateArray()).GetProperty("root").GetString());
         Assert.Equal("claude", status.GetProperty("pick").GetProperty("root").GetString());
-        Assert.Equal(0, status.GetProperty("rootErrors").EnumerateObject().Count());
+        Assert.Empty(status.GetProperty("rootErrors").EnumerateObject());
     }
 
     // --- job 444: every non-fatal write error is caught ---------------------------------------------
