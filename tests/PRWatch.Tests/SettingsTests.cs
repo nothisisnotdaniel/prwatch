@@ -111,7 +111,7 @@ public sealed class SettingsTests
         JsonObject gameRoot = (JsonObject)expected["roots"]!["game"]!;
         gameRoot["effectiveMode"] = "quality";
         gameRoot["effectiveModel"] = "sonnet";
-        gameRoot["knownProjects"] = new JsonArray("Alpha", "factory", "Gamma");
+        gameRoot["knownProjects"] = new JsonArray("Alpha", "factory", "Gamma", "Kessa");
         gameRoot["knownModes"] = new JsonArray("cheap", "quality");
         AssertJson(expected, await response.Content.ReadAsStringAsync());
         AssertJson(expected, await client.GetStringAsync(Route));

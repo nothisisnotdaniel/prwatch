@@ -31,7 +31,7 @@ internal static class TestFactoryRoot
     /// and <c>Alpha</c> (a name both roots know), the same modes and a folder without <c>CLAUDE.md</c>.</summary>
     public static string CreateGame(string parent)
     {
-        return Create(parent, "game-root", ["Gamma", "Alpha"]);
+        return Create(parent, "game-root", ["Gamma", "Alpha", "Kessa"]);
     }
 
     private static string Create(string parent, string name, string[] projects)

@@ -537,6 +537,45 @@ public sealed class PrViewTests
         Assert.Equal("[]", view["actions"]!.ToJsonString());
     }
 
+    // --- job 574, AC-8: a game PR gets what a claude PR in the same state gets ----------------------
+
+    public static TheoryData<string> GameStates => new() { "untrusted", "trusted", "clean-untrusted",
+        "clean-trusted", "nits-only", "request", "waiting", "base-refused", "release" };
+
+    [Theory]
+    [MemberData(nameof(GameStates))]
+    public void PrsView_AGamePr_GetsTheTapsAndWaitingOfAClaudePrInTheSameState(string state)
+    {
+        RoundStatus clean = new()
+        {
+            K = 1, HeadSha = HeadA, Current = true, Clean = true, Tests = "pass", Mergeable = true, Commented = true,
+        };
+        PrStatus pr = state switch
+        {
+            "untrusted" => Pr("Kessa", 4, trusted: false),
+            "trusted" => Pr("Kessa", 4),
+            "clean-untrusted" => Pr("Kessa", 4, trusted: false, round: clean),
+            "clean-trusted" => Pr("Kessa", 4, round: clean),
+            "nits-only" => Pr("Kessa", 4, round: clean with { Clean = false, NitsOnly = true, Nits = 2 }),
+            "request" => Pr("Kessa", 4, trusted: false) with { Request = "review" },
+            "waiting" => Pr("Kessa", 4) with { Waiting = PrWaiting.Timeout },
+            "base-refused" => Pr("Kessa", 4) with { BaseRefused = true },
+            _ => Pr("Kessa", 4, round: clean) with { Release = true },
+        };
+        pr = pr with { Ci = true };
+        Status status = new() { Prs = [pr with { Root = RootKinds.Game }, pr with { Root = RootKinds.Claude }] };
+        Settings settings = new();
+
+        JsonArray prs = PrWatchApp.PrsView(status, settings)["prs"]!.AsArray();
+
+        JsonObject claude = prs[0]!.AsObject();
+        JsonObject game = prs[1]!.AsObject();
+        Assert.Equal(("claude", "game"), (claude["root"]!.GetValue<string>(), game["root"]!.GetValue<string>()));
+        Assert.Equal(claude["actions"]!.ToJsonString(), game["actions"]!.ToJsonString());
+        Assert.Equal(claude["waiting"]?.ToJsonString(), game["waiting"]?.ToJsonString());
+        Assert.NotEqual(PrWaiting.RootNotReady, game["waiting"]?.GetValue<string>());
+    }
+
     private static PrStatus Pr(string project, int number, bool trusted = true, RoundStatus? round = null)
     {
         return new PrStatus

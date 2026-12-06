@@ -2,9 +2,10 @@ namespace PRWatch;
 
 /// <summary>One row of the fixed <see cref="RootKinds"/> table: the kind's name (the key in the settings'
 /// <c>roots</c> and the first part of every status key), its label in the web app, the review command's prefix
-/// (documentation of the CLAUDE.md "Roots" table; only <see cref="ClaudeArgs.Prompt"/> builds a command, and only
-/// for <c>claude</c>), the bases its PRs must target and whether its <c>claude</c> argv is measured and pinned. A
-/// kind without a pinned argv starts nothing: no check, no run, no ledger entry, no tap.</summary>
+/// (documentation of the CLAUDE.md "Roots" table; only <see cref="ClaudeArgs.Prompt"/> for <c>claude</c> and
+/// <see cref="GameArgs.Prompt"/> for <c>game</c> build a command), the bases its PRs must target and whether its
+/// <c>claude</c> argv is measured and pinned. Both rows are pinned; a future row without a pinned argv starts
+/// nothing: no check, no run, no ledger entry, no tap.</summary>
 internal sealed record RootKind(string Name, string Label, string ReviewPrefix, bool ArgvPinned);
 
 /// <summary>The fixed list of root kinds, in pick order. Only the user adds a row (CLAUDE.md, "Roots"); nothing in
@@ -18,7 +19,7 @@ internal static class RootKinds
     public static readonly IReadOnlyList<RootKind> All =
     [
         new(Claude, "Claude", "/factory pr --headless --project", ArgvPinned: true),
-        new(Game, "Game", "/game pr --headless --project", ArgvPinned: false),
+        new(Game, "Game", "/game pr --headless --project", ArgvPinned: true),
     ];
 
     /// <summary>The kind names in table order.</summary>

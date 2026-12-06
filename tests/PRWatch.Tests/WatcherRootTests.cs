@@ -5,7 +5,7 @@ namespace PRWatch.Tests;
 
 /// <summary>The watcher with two factory roots (job 573): one poll per root in its own folder, status keys per kind, a
 /// failing root that leaves the other one working, the base rule per kind, the shared brake and login, and a
-/// <c>game</c> PR that starts nothing. Each test has its own temp folder with both roots, each with its own fake
+/// <c>game</c> PR that starts as a <c>claude</c> PR does (job 574). Each test has its own temp folder with both roots, each with its own fake
 /// <c>job.py</c> and calls file; the poll is driven directly (<see cref="WatcherRig.Poll"/>), never by a
 /// delay.</summary>
 public sealed class WatcherRootTests
@@ -39,7 +39,8 @@ public sealed class WatcherRootTests
             status.Prs.Select(pr => (pr.Root, pr.Project, pr.Number, pr.HeadSha)));
         Assert.Empty(status.RootErrors);
 
-        // Only the claude PR starts; its run is stored under its own key, and the game PR's key stays free.
+        // The claude PR starts first (table order, one start per poll); its run is stored under its own key, and the
+        // game PR's key stays free.
         ReviewPick pick = Assert.Single(rig.Runner.Calls);
         Assert.Equal(("claude", "factory", 3, Sha), (pick.Root, pick.Project, pick.Number, pick.HeadSha));
         Assert.True(rig.Status.Current.Runs.ContainsKey("claude/factory-3"));
@@ -109,29 +110,46 @@ public sealed class WatcherRootTests
         Assert.True(status.RootErrors.ContainsKey("claude"));
         Assert.False(status.RootErrors.ContainsKey("game"));
         Assert.Contains(status.Prs, pr => pr is { Root: "game", Project: "Gamma", Number: 2 });
-        Assert.Empty(rig.Runner.Calls);
+        // Nothing of the failed claude root starts; the game root goes on (job 574: its PRs start).
+        ReviewPick pick = Assert.Single(rig.Runner.Calls);
+        Assert.Equal(("game", "Gamma", 2), (pick.Root, pick.Project, pick.Number));
     }
 
-    // --- AC-8: a game PR starts nothing --------------------------------------------------------------
+    // --- job 574, AC-7: a due game PR starts as a claude PR does ------------------------------------
 
     [Fact]
-    public async Task Poll_ADueGamePr_StartsNoRunNoCheckAndNoLedgerEntry_EvenWithARequest()
+    public async Task Poll_ADueGamePr_IsChecked_Picked_AndStarted_UnderItsOwnKey()
     {
         using WatcherRig rig = new();
         rig.AddGame();
-        rig.GameOutput([WatcherRig.Pr("Gamma", 2), WatcherRig.Pr("Alpha", 3, request: "review")]);
-        rig.Clock.Advance(TimeSpan.FromMinutes(30));
+        rig.GameOutput([WatcherRig.Pr("Kessa", 2)]);
 
         await rig.Poll();
-        rig.Clock.Advance(TimeSpan.FromMinutes(30));
+
+        Assert.Equal(["Kessa-2"], rig.Check.Calls);
+        ReviewPick pick = Assert.Single(rig.Runner.Calls);
+        Assert.Equal(new ReviewPick("game", "Kessa", 2, Sha, true, null), pick);
+        Status status = rig.Status.Current;
+        Assert.Equal(("game", "Kessa", 2), (status.Pick?.Root, status.Pick?.Project, status.Pick?.Number));
+        Assert.True(status.Runs.ContainsKey("game/Kessa-2"));
+        Assert.False(status.Runs.ContainsKey("claude/Kessa-2"));
+    }
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public async Task Poll_AGamePrWithARequest_HandsTheRequestToTheRun(string request)
+    {
+        using WatcherRig rig = new();
+        rig.AddGame();
+        rig.GameOutput([WatcherRig.Pr("Kessa", 3, request: request)]);
+
         await rig.Poll();
 
-        Assert.Equal(2, rig.Status.Current.Prs.Count(pr => pr.Root == "game"));
-        Assert.Empty(rig.Runner.Calls);
-        Assert.Empty(rig.Check.Calls);
-        Assert.Empty(rig.Ledger.Entries);
-        Assert.Empty(rig.Status.Current.Runs);
-        Assert.Null(rig.Status.Current.Pick);
+        ReviewPick pick = Assert.Single(rig.Runner.Calls);
+        Assert.Equal(("game", "Kessa", 3, request), (pick.Root, pick.Project, pick.Number, pick.Request));
+        Assert.Equal(request, rig.Status.Current.Runs["game/Kessa-3"].Request);
     }
 
     // --- AC-9: the base rule per kind ----------------------------------------------------------------
@@ -224,8 +242,8 @@ public sealed class WatcherRootTests
         ReviewPick? pick = Watcher.Choose(status, settings, new HashSet<string>(StringComparer.Ordinal), now);
 
         Assert.Equal(new ReviewPick("claude", "Beta", 7, Sha, true, null), pick);
-        Assert.Null(Watcher.Choose(status with { Prs = [game] }, settings, new HashSet<string>(StringComparer.Ordinal),
-            now));
+        Assert.Equal(new ReviewPick("game", "Alpha", 1, Sha, true, null), Watcher.Choose(status with { Prs = [game] },
+            settings, new HashSet<string>(StringComparer.Ordinal), now));
     }
 
     [Fact]

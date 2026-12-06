@@ -861,53 +861,51 @@ public sealed class RequestTests
         Assert.Empty(rig.Status.Current.Taps);
     }
 
-    // --- job 573, AC-8: the game root starts nothing yet -------------------------------------------
+    // --- job 574, AC-7 and AC-8: a game PR's taps work as a claude PR's ---------------------------
 
     [Theory]
     [InlineData("review", true)]
     [InlineData("review", false)]
     [InlineData("merge", false)]
     [InlineData("cancel", false)]
-    public async Task GameRequest_Is409RootNotReady_AndWritesNothing(string action, bool consent)
+    public async Task GameRequest_WritesTheRequestUnderTheGameRootOnly(string action, bool consent)
     {
         using Rig rig = await Rig.Start();
         string game = await rig.AddGame();
-        rig.SeedPr("Gamma", 2, Sha, RootKinds.Game);
-        JsonObject body = (JsonObject)JsonNode.Parse(Body(action, "Gamma", 2, Sha, consent))!;
+        rig.SeedPr("Kessa", 2, Sha, RootKinds.Game);
+        JsonObject body = (JsonObject)JsonNode.Parse(Body(action, "Kessa", 2, Sha, consent))!;
         body["root"] = RootKinds.Game;
 
         using HttpResponseMessage response = await rig.Post(action, body.ToJsonString());
 
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        using JsonDocument answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.Equal("root_not_ready", answer.RootElement.GetProperty("error").GetString());
-        Assert.False(Directory.Exists(Path.Combine(game, "factory", "prs")));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertRequestFile(Path.Combine(game, "factory", "prs", "Kessa-2", "request.json"), action, Sha, consent);
         Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs")));
-        Assert.Empty(rig.Status.Current.Taps);
-        Assert.Null(Assert.Single(rig.Status.Current.Prs).Request);
-        Assert.Empty(rig.Runner.Calls);
+        Status status = rig.Status.Current;
+        Assert.Equal(["game/Kessa-2"], status.Taps.Keys);
+        Assert.Equal(action, Assert.Single(status.Prs).Request);
     }
 
     [Fact]
-    public void PrsView_AGamePr_WaitsForPinnedLists_AndOffersNoTap()
+    public void PrsView_AGamePr_GetsTheSameTapsAndWaitingAsAClaudePr()
     {
         PrStatus pr = new()
         {
             Root = RootKinds.Game,
-            Project = "Gamma",
+            Project = "Kessa",
             Number = 2,
             Title = "t",
             Author = "a",
             HeadSha = Sha,
             HeadSeenAt = FakeClock.DefaultNow,
-            Trusted = true,
-            Request = "review",
+            Trusted = false,
+            Waiting = PrWaiting.Unreachable,
         };
         Status status = new()
         {
             Prs = [pr, pr with { Root = RootKinds.Claude, Project = "Alpha" }],
         };
-        Settings settings = new() { Roots = new() { Claude = new() { AutoMergeTrusted = true } } };
+        Settings settings = new();
 
         JsonObject view = PrWatchApp.PrsView(status, settings);
 
@@ -915,10 +913,11 @@ public sealed class RequestTests
         JsonObject claude = prs[0]!.AsObject();
         JsonObject gamePr = prs[1]!.AsObject();
         Assert.Equal("claude", claude["root"]!.GetValue<string>());
-        Assert.Null(claude["waiting"]);
         Assert.Equal("game", gamePr["root"]!.GetValue<string>());
-        Assert.Equal(PrWaiting.RootNotReady, gamePr["waiting"]!.GetValue<string>());
-        Assert.Empty(gamePr["actions"]!.AsArray());
+        Assert.Equal(PrWaiting.Unreachable, gamePr["waiting"]!.GetValue<string>());
+        Assert.Equal(claude["waiting"]!.GetValue<string>(), gamePr["waiting"]!.GetValue<string>());
+        Assert.NotEmpty(gamePr["actions"]!.AsArray());
+        Assert.Equal(claude["actions"]!.ToJsonString(), gamePr["actions"]!.ToJsonString());
     }
 
     private static string Body(string action, string project, int number, string head, bool consent)

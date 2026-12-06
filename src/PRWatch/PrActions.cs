@@ -2,7 +2,8 @@ namespace PRWatch;
 
 /// <summary>The taps the web app offers for a PR: <c>consent</c>, <c>review</c>, <c>merge</c> and <c>cancel</c>, only where
 /// they apply. Pure: it reads the PR of the last poll, its last run and the settings of the PR's root, nothing
-/// else. A PR of a kind whose argv is not pinned (<see cref="RootKinds.IsReady"/>) gets no tap at all.</summary>
+/// else. A <c>game</c> PR gets the same taps as a <c>claude</c> PR in the same state; a PR of a kind whose argv is
+/// not pinned (<see cref="RootKinds.IsReady"/>; none of the table today) gets no tap at all.</summary>
 internal static class PrActions
 {
     public const string Consent = "consent";

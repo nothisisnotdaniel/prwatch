@@ -145,6 +145,11 @@ public sealed class RunnerTests
 
     /// <summary>Asserts that <paramref name="env"/> holds only the fixed allow-list and the python3 shim's own
     /// variables.</summary>
+    private static double BudgetOf(string[] argv)
+    {
+        return double.Parse(argv[14], CultureInfo.InvariantCulture);
+    }
+
     private static void AssertOnlyTheFixedEnvironment(JsonElement env)
     {
         string[] allowed =
@@ -305,19 +310,168 @@ public sealed class RunnerTests
         Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
     }
 
-    /// <summary>AC-8: a pick of the game root starts nothing: no process, no run, no ledger entry.</summary>
+    // --- job 574, AC-5 and AC-6: a game PR's run --------------------------------------------------
+
+    private static readonly ReviewPick Kessa2 = new(RootKinds.Game, "Kessa", 2, Sha, true, null);
+
+    /// <summary>AC-5: a trusted game pick runs <see cref="GameArgs.Argv"/> in the game root with its own
+    /// <c>FACTORY_PRS_DIR</c>, under the key <c>game/Kessa-2</c>, with a ledger entry.</summary>
     [Fact]
-    public void Start_OfAGamePr_StartsNothing()
+    public async Task Start_OfAGamePr_RunsTheGameArgv_InTheGameRoot_UnderItsOwnKey()
     {
         using Rig rig = new();
         rig.Watch.AddGame();
+        rig.Watch.Change("{\"maxBudgetUsd\":0.5}");
         FakeClaude.SetStream(rig.Claude, Result());
 
-        Assert.False(rig.Runner.TryStart(Alpha1 with { Root = RootKinds.Game, Ci = true }));
+        Assert.True(rig.Runner.TryStart(Kessa2));
 
-        Assert.Empty(rig.Calls());
-        Assert.Empty(rig.Watch.Status.Current.Runs);
-        Assert.Empty(rig.Watch.Ledger.Entries);
+        await rig.WaitForEnd("game/Kessa-2");
+        JsonElement call = Assert.Single(rig.Calls());
+        string prs = Path.Combine(rig.Watch.Folder, "game-root-factory-prs");
+        string[] argv = [.. call.GetProperty("argv").EnumerateArray().Select(item => item.GetString()!)];
+        Assert.Equal(GameArgs.Argv(rig.Claude, "Kessa", 2, "sonnet", 0.5, prs, mayMerge: false), argv);
+        Assert.Equal("/game pr --headless --project Kessa 2", argv[2]);
+        Assert.Equal(GameArgs.MergeRule, argv[^1]);
+        Assert.DoesNotContain(argv, item => item.Contains("/factory pr", StringComparison.Ordinal));
+        Assert.Equal(Path.GetFullPath(Real(rig.Watch.GameRoot)), Real(call.GetProperty("cwd").GetString()!));
+        JsonElement env = call.GetProperty("env");
+        Assert.Equal(prs, env.GetProperty("FACTORY_PRS_DIR").GetString());
+        Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        AssertOnlyTheFixedEnvironment(env);
+        Status status = rig.Watch.Status.Current;
+        Assert.Equal(["game/Kessa-2"], status.Runs.Keys);
+        Assert.Equal(RootKinds.Game, status.Runs["game/Kessa-2"].Root);
+        Assert.Single(rig.Watch.Ledger.Entries);
+    }
+
+    /// <summary>AC-6: the game run's <c>Bash(*job.py pr merge*)</c> deny rule is left out only when the run may
+    /// merge: auto-merge on with a JSON <c>true</c> ci and no release, or a <c>merge</c> request.
+    /// <c>FACTORY_PR_AUTOMERGE</c> follows today's rule in every case. <paramref name="ci"/> is the polled field
+    /// ("missing" leaves it out).</summary>
+    [Theory]
+    [InlineData(false, "true", false, null, "none", true, false)]
+    [InlineData(true, "missing", false, null, "none", true, false)]
+    [InlineData(true, "null", false, null, "none", true, false)]
+    [InlineData(true, "false", false, null, "none", true, false)]
+    [InlineData(true, "true", true, null, "none", true, false)]
+    [InlineData(true, "true", false, null, "none", false, true)]
+    [InlineData(true, "true", false, "review", "same", false, true)]
+    [InlineData(false, "missing", false, "merge", "same", false, false)]
+    [InlineData(false, "true", true, "merge", "same", false, false)]
+    [InlineData(false, "true", false, "review", "same", true, false)]
+    [InlineData(false, "true", false, "cancel", "same", true, false)]
+    // Round 2: a merge request whose tap named another head (stale) or that has no tap keeps the deny rule.
+    [InlineData(false, "true", false, "merge", "other", true, false)]
+    [InlineData(false, "missing", true, "merge", "other", true, false)]
+    [InlineData(false, "true", false, "merge", "none", true, false)]
+    [InlineData(true, "true", false, "merge", "other", false, true)]
+    public async Task Start_OfAGamePr_DeniesPrMerge_UnlessTheRunMayMerge(bool autoMerge, string ci, bool release,
+        string? request, string tapHead, bool denied, bool autoMergeVariable)
+    {
+        using Rig rig = new();
+        rig.Watch.AddGame();
+        rig.Watch.Change("{\"roots\":{\"game\":{\"autoMergeTrusted\":" + (autoMerge ? "true" : "false") + "}}}");
+        JsonObject polled = WatcherRig.Pr("Kessa", 2);
+        if (ci != "missing")
+        {
+            polled["ci"] = JsonNode.Parse(ci);
+        }
+
+        using JsonDocument document = JsonDocument.Parse(polled.ToJsonString());
+        bool? read = PrRules.ReadCi(document.RootElement);
+        if (tapHead != "none")
+        {
+            rig.Watch.Status.Update(status => status with
+            {
+                Taps = status.Taps.SetItem("game/Kessa-2", new TapStatus
+                {
+                    Root = RootKinds.Game,
+                    Action = request ?? "review",
+                    HeadSha = tapHead == "same" ? Sha : WatcherRig.ShaB,
+                    At = rig.Watch.Clock.GetUtcNow(),
+                }),
+            });
+        }
+
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Kessa2 with { Ci = read, Release = release, Request = request }));
+
+        await rig.WaitForEnd("game/Kessa-2");
+        JsonElement call = Assert.Single(rig.Calls());
+        string[] argv = [.. call.GetProperty("argv").EnumerateArray().Select(item => item.GetString()!)];
+        string prs = Path.Combine(rig.Watch.Folder, "game-root-factory-prs");
+        Assert.Equal(GameArgs.Argv(rig.Claude, "Kessa", 2, "sonnet", BudgetOf(argv), prs, mayMerge: !denied), argv);
+        Assert.Equal(denied, argv.Contains(GameArgs.MergeRule, StringComparer.Ordinal));
+        Assert.Equal("--disallowedTools", argv[^(denied ? 5 : 4)]);
+        JsonElement env = call.GetProperty("env");
+        if (autoMergeVariable)
+        {
+            Assert.Equal("1", env.GetProperty(ClaudeReviewRunner.AutoMergeVariable).GetString());
+        }
+        else
+        {
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        }
+
+        // The deny rule is present whenever FACTORY_PR_AUTOMERGE is left out and no merge request with a Merge tap
+        // for the pick's head was handed over.
+        if (!autoMergeVariable && !(request == RequestWriter.Merge && tapHead == "same"))
+        {
+            Assert.True(denied);
+        }
+
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    [Fact]
+    public async Task Start_OfAGamePr_WithAStoredPrWhoseCiIsMissing_DeniesPrMerge_ThoughThePickSaysTrue()
+    {
+        using Rig rig = new();
+        rig.Watch.AddGame();
+        rig.Watch.Change("{\"roots\":{\"game\":{\"autoMergeTrusted\":true}}}");
+        rig.Watch.Status.Update(status => status with
+        {
+            Prs =
+            [
+                new PrStatus
+                {
+                    Root = RootKinds.Game, Project = "Kessa", Number = 2, Title = "t", Author = "a", HeadSha = Sha,
+                    HeadSeenAt = rig.Watch.Clock.GetUtcNow(), Trusted = true, Ci = null,
+                },
+            ],
+        });
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Kessa2 with { Ci = true }));
+
+        await rig.WaitForEnd("game/Kessa-2");
+        JsonElement call = Assert.Single(rig.Calls());
+        Assert.Contains(GameArgs.MergeRule,
+            call.GetProperty("argv").EnumerateArray().Select(item => item.GetString()!));
+        Assert.False(call.GetProperty("env").TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+    }
+
+    /// <summary>AC-4: with both roots set, a claude pick still runs <see cref="ClaudeArgs.Argv"/>, never the game
+    /// lists.</summary>
+    [Fact]
+    public async Task Start_OfAClaudePr_WithBothRoots_StillRunsTheClaudeArgv()
+    {
+        using Rig rig = new();
+        rig.Watch.AddGame();
+        rig.Watch.Change("{\"maxBudgetUsd\":0.5}");
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("claude/Alpha-1");
+        string[] argv = [.. Assert.Single(rig.Calls()).GetProperty("argv").EnumerateArray()
+            .Select(item => item.GetString()!)];
+        Assert.Equal(ClaudeArgs.Argv(rig.Claude, "Alpha", 1, "sonnet", 0.5,
+            Path.Combine(rig.Watch.Folder, "root-factory-prs")), argv);
+        Assert.DoesNotContain(GameArgs.MergeRule, argv);
+        Assert.DoesNotContain(GameArgs.Headless, argv);
     }
 
     // --- job 560: a release PR's run never gets FACTORY_PR_AUTOMERGE ------------------------------
