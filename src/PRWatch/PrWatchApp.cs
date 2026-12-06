@@ -203,8 +203,9 @@ internal static class PrWatchApp
 
     /// <summary>The PR list as the web app shows it: <c>{"prs":[…]}</c> ordered by root kind (<see cref="RootKinds"/>
     /// order), project and number, each PR with its <c>root</c>, its job, release flag, rework command and round (with
-    /// its <c>reuse</c>, <c>nitsOnly</c> and <c>nits</c>), its last run (whether it was for the PR's head, failed, was
-    /// or will be retried, and its reason; from <c>runs[&lt;kind&gt;/&lt;project&gt;-&lt;n&gt;]</c>, only for a valid
+    /// its <c>reuse</c>, <c>nitsOnly</c>, <c>lowNitsOnly</c> and <c>nits</c>), whether its round merges on its own
+    /// (<c>mergesAlone</c>, <see cref="PrRules.MergesAlone"/>), its last run (whether it was for the PR's head,
+    /// failed, was or will be retried, and its reason; from <c>runs[&lt;kind&gt;/&lt;project&gt;-&lt;n&gt;]</c>, only for a valid
     /// key) and the taps of <see cref="PrActions.For"/>. A PR of a kind whose argv is not pinned (none of the table
     /// today) waits with the fixed code <see cref="PrWaiting.RootNotReady"/>. A run of no listed PR never
     /// appears.</summary>
@@ -249,6 +250,7 @@ internal static class PrWatchApp
                         ["tests"] = round.Tests,
                         ["mergeable"] = round.Mergeable,
                         ["nitsOnly"] = PrRules.IsNitsOnly(round),
+                        ["lowNitsOnly"] = PrRules.IsLowNitsOnly(round),
                         ["nits"] = PrRules.IsNits(round.Nits) ? round.Nits : null,
                         ["reuse"] = PrRules.IsReuse(round.Reuse)
                             ? new JsonObject
@@ -274,6 +276,7 @@ internal static class PrWatchApp
                         ["willRetry"] = RunJudge.IsRetry(pr, run, settings),
                         ["reason"] = RunJudge.IsFailed(pr, run) ? run.Reason : null,
                     },
+                ["mergesAlone"] = PrRules.MergesAlone(pr, settings),
                 ["actions"] = new JsonArray([.. PrActions.For(pr, settings, run)
                     .Select(action => (JsonNode?)JsonValue.Create(action))]),
             });

@@ -904,6 +904,7 @@ internal sealed class Watcher : BackgroundService
             Commented = ReadBool(value, "commented") ?? false,
             Reuse = PrRules.ReadReuse(value),
             NitsOnly = PrRules.ReadNitsOnly(value),
+            LowNitsOnly = PrRules.ReadLowNitsOnly(value),
             Nits = PrRules.ReadNits(value),
         };
         return true;

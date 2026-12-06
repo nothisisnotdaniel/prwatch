@@ -136,7 +136,13 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     clean round always offers Merge ("Merge release") and its run never gets `FACTORY_PR_AUTOMERGE`. A nit-only
     round (poll `clean` false, `nitsOnly` true, `nits` an integer from 1 to 20; `PrRules.IsNitsOnly`) merges only on
     a Merge tap, never on auto-merge: its current round offers Merge for every author whatever `autoMergeTrusted`
-    says, and the row shows how many nits go to the backlog (only the checked count, fixed texts).
+    says, and the row shows how many nits go to the backlog (only the checked count, fixed texts). The one exception
+    is a low-nit round (also `lowNitsOnly` JSON `true`; `PrRules.IsLowNitsOnly`) of a `claude` root: `job.py pr merge`
+    merges it headless under `FACTORY_PR_AUTOMERGE=1` (factory#177), so when `PrRules.MergesAlone` holds (trusted,
+    `autoMergeTrusted` on, `ci` passes `MayAutoMerge`, no release, round current) it offers no Merge, as a clean
+    round, and the row says the nits go to the backlog "when it merges on its own". A `game` root's low-nit round
+    keeps the Merge tap until GameFactory reads `FACTORY_PR_AUTOMERGE`; a missing or malformed `lowNitsOnly` is
+    false.
   - **Untrusted text:** PR titles, authors, bodies and `claude` output are shown as text only (`textContent`,
     never `innerHTML`), capped in length, and never put in a URL, a log line, a file name or a command.
     The only run text stored is a review run's `reason`: the last `result` event's text after `RunReason.Sanitize`

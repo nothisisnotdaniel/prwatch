@@ -61,6 +61,8 @@ const Texts = {
   onlyNits: "only nits",
   oneNit: "1 nit goes to the backlog when it merges",
   manyNits: " nits go to the backlog when it merges",
+  oneNitAlone: "1 nit goes to the backlog when it merges on its own",
+  manyNitsAlone: " nits go to the backlog when it merges on its own",
   current: "current",
   outdated: "outdated",
   tests: "tests ",
@@ -384,13 +386,20 @@ function nitsOnly(round) {
     && Number.isInteger(round.nits) && round.nits >= 1 && round.nits <= MaxNits;
 }
 
-// The nit line of a nit-only round the user can merge, from fixed texts and the checked count only.
+// The nit line of a nit-only round the user can merge, or that merges on its own (mergesAlone), from fixed
+// texts and the checked count only.
 function nitsText(pr) {
   const actions = Array.isArray(pr.actions) ? pr.actions : [];
-  if (!actions.includes("merge") || !nitsOnly(pr.round)) {
+  if (!nitsOnly(pr.round)) {
     return "";
   }
-  return pr.round.nits === 1 ? Texts.oneNit : String(pr.round.nits) + Texts.manyNits;
+  if (actions.includes("merge")) {
+    return pr.round.nits === 1 ? Texts.oneNit : String(pr.round.nits) + Texts.manyNits;
+  }
+  if (pr.mergesAlone === true) {
+    return pr.round.nits === 1 ? Texts.oneNitAlone : String(pr.round.nits) + Texts.manyNitsAlone;
+  }
+  return "";
 }
 
 function roundText(round) {

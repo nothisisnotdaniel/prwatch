@@ -771,6 +771,36 @@ public sealed class RequestTests
         Assert.Empty(rig.Runner.Calls);
     }
 
+    // --- job 576: a polled low-nit round of a trusted claude PR merges on its own --------------------------
+
+    [Theory]
+    [InlineData(true, true, "[]")]
+    [InlineData(false, false, "[\"merge\"]")]
+    public async Task Get_AfterAPoll_ALowNitRound_ShowsLowNitsOnlyAndMergesAlone_AndOffersNoMerge(bool low,
+        bool mergesAlone, string actions)
+    {
+        JsonObject settings = new()
+        {
+            ["quietMinutes"] = 0,
+            ["autoReviewTrusted"] = false,
+            ["autoMergeTrusted"] = true,
+        };
+        using Rig rig = await Rig.Start(enabled: true, settings: settings, poll: WatcherRig.Pr("Alpha", 1,
+            round: WatcherRig.Round(1, Sha, current: true, commented: true, nits: 3, nitsOnly: true, lowNitsOnly: low)));
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Status.Current.LastPoll is not null), "the first poll");
+
+        using JsonDocument document = JsonDocument.Parse(await rig.Client.GetStringAsync("/api/prs"));
+
+        JsonElement pr = Assert.Single(document.RootElement.GetProperty("prs").EnumerateArray());
+        JsonElement round = pr.GetProperty("round");
+        Assert.True(round.GetProperty("nitsOnly").GetBoolean());
+        Assert.Equal(low, round.GetProperty("lowNitsOnly").GetBoolean());
+        Assert.Equal(3, round.GetProperty("nits").GetInt32());
+        Assert.Equal(mergesAlone, pr.GetProperty("mergesAlone").GetBoolean());
+        Assert.Equal(actions, pr.GetProperty("actions").GetRawText());
+        Assert.Empty(rig.Runner.Calls);
+    }
+
     // --- job 572: a nit-only round's Merge tap writes the same merge request as a clean one -------------
 
     [Theory]

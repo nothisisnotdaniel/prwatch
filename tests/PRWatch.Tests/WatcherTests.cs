@@ -1599,6 +1599,87 @@ public sealed class WatcherTests
         Assert.Equal(3, stored.Nits);
     }
 
+    // --- job 576: a polled round's lowNitsOnly --------------------------------------------------------
+
+    // clean, nits, nitsOnly, lowNitsOnly (JSON or <missing>) → stored LowNitsOnly
+    [Theory]
+    [InlineData(false, "2", "true", "true", true)]
+    [InlineData(false, "1", "true", "true", true)]
+    [InlineData(false, "20", "true", "true", true)]
+    [InlineData(false, "2", "true", "<missing>", false)]
+    [InlineData(false, "2", "true", "\"true\"", false)]
+    [InlineData(false, "2", "true", "1", false)]
+    [InlineData(false, "2", "true", "false", false)]
+    [InlineData(false, "2", "true", "null", false)]
+    [InlineData(false, "2", "true", "[true]", false)]
+    [InlineData(true, "2", "true", "true", false)]
+    [InlineData(true, "0", "false", "true", false)]
+    [InlineData(false, "0", "true", "true", false)]
+    [InlineData(false, "21", "true", "true", false)]
+    [InlineData(false, "2", "false", "true", false)]
+    [InlineData(false, "2", "<missing>", "true", false)]
+    public async Task Poll_ReadsLowNitsOnly_OnlyOnANitOnlyRound(bool clean, string nits, string nitsOnly,
+        string lowNitsOnly, bool expected)
+    {
+        using WatcherRig rig = new();
+        JsonObject round = WatcherRig.Round(2, Sha, current: true, clean: clean, commented: true);
+        round["nits"] = JsonNode.Parse(nits);
+        if (nitsOnly != "<missing>")
+        {
+            round["nitsOnly"] = JsonNode.Parse(nitsOnly);
+        }
+
+        if (lowNitsOnly != "<missing>")
+        {
+            round["lowNitsOnly"] = JsonNode.Parse(lowNitsOnly);
+        }
+
+        rig.Output([WatcherRig.Pr("Alpha", 1, round: round)]);
+
+        await rig.Poll();
+
+        RoundStatus stored = Assert.Single(rig.Status.Current.Prs).Round!;
+        Assert.Equal(expected, stored.LowNitsOnly);
+        Assert.Equal(expected, PrRules.IsLowNitsOnly(stored));
+    }
+
+    [Fact]
+    public async Task Poll_CurrentLowNitRound_OfATrustedPr_WithAutoMergeOn_StartsNoRun()
+    {
+        using WatcherRig rig = new();
+        rig.Change("{\"roots\":{\"claude\":{\"autoReviewTrusted\":true,\"autoMergeTrusted\":true}}}");
+        rig.Output([WatcherRig.Pr("Alpha", 1, round: WatcherRig.Round(1, Sha, current: true, commented: true, nits: 2,
+            nitsOnly: true, lowNitsOnly: true))]);
+
+        await rig.Poll();
+
+        Assert.Equal(rig.Clock.GetUtcNow(), rig.Status.Current.LastPoll);
+        PrStatus pr = Assert.Single(rig.Status.Current.Prs);
+        Assert.True(PrRules.IsLowNitsOnly(pr.Round));
+        Assert.True(PrRules.MergesAlone(pr, rig.Settings.Current));
+        Assert.Empty(rig.Runner.Calls);
+        Assert.Null(rig.Status.Current.Pick);
+    }
+
+    [Fact]
+    public async Task Brake_RunsPerHour_StillHoldsADueTrustedPr_WithLowNitAutoMergeOn()
+    {
+        using WatcherRig rig = new();
+        rig.Change("{\"roots\":{\"claude\":{\"autoReviewTrusted\":true,\"autoMergeTrusted\":true}}}");
+        rig.Output([WatcherRig.Pr("Alpha", 1, round: WatcherRig.Round(1, WatcherRig.ShaB, current: false,
+            commented: true, nits: 2, nitsOnly: true, lowNitsOnly: true))]);
+        rig.Ledger.Start(rig.Clock.GetUtcNow().AddMinutes(-50));
+        rig.Ledger.Start(rig.Clock.GetUtcNow().AddMinutes(-20));
+        rig.Ledger.Start(rig.Clock.GetUtcNow().AddMinutes(-5));
+
+        await rig.Poll();
+
+        Assert.True(rig.Status.Current.Brake.Holding);
+        Assert.Equal("runs_per_hour", rig.Status.Current.Brake.Reason);
+        Assert.Empty(rig.Runner.Calls);
+        Assert.Null(rig.Status.Current.Pick);
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("<missing>")]
