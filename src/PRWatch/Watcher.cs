@@ -5,9 +5,10 @@ namespace PRWatch;
 
 /// <summary>The watcher: while <c>enabled</c> is on it polls once at start and then every <c>pollMinutes</c> (read
 /// fresh each time, on the container's <see cref="TimeProvider"/>), and at once when <c>enabled</c> is turned on.
-/// Each poll (<see cref="PollOnceAsync"/>) stores the valid open PRs and the skipped projects of the allowed
-/// projects (<see cref="AllowedProjects"/>: <c>factory</c> is an ordinary choice there) in the status and hands
-/// at most one PR that needs a review to the <see cref="IReviewRunner"/>. The factory root is only read here:
+/// Each poll (<see cref="PollOnceAsync"/>) polls every root of the settings, stores the valid open PRs and the
+/// skipped projects of each root's allowed projects (<see cref="AllowedProjects"/>: <c>factory</c> is an ordinary
+/// choice there) in the status and hands at most one PR that needs a review to the <see cref="IReviewRunner"/>.
+/// Each factory root is only read here:
 /// <c>job.py pr poll</c>, the <c>factory/jobs/*/state.json</c> files and, for a run without a finished round,
 /// <c>factory/prs/*/state.json</c> (<see cref="RunJudge"/>).</summary>
 internal sealed class Watcher : BackgroundService
@@ -35,7 +36,7 @@ internal sealed class Watcher : BackgroundService
 
     private readonly object notedGate = new();
 
-    /// <summary>The recent requests, at most one per PR (<c>&lt;repo&gt;-&lt;n&gt;</c>, latest wins), each with
+    /// <summary>The recent requests, at most one per PR (<see cref="PrRules.RunKey"/>, latest wins), each with
     /// its sequence number. Only in memory; every poll drops what it does not keep.</summary>
     private readonly Dictionary<string, NotedRequest> noted = new(StringComparer.Ordinal);
 
@@ -63,52 +64,91 @@ internal sealed class Watcher : BackgroundService
         settings.Changed += OnSettingsChanged;
     }
 
-    /// <summary>Polls once, judges the review runs that had ended before (<see cref="RunJudge"/>), stores the PRs,
-    /// the skipped projects, the token brake (<see cref="TokenBrake.Evaluate"/>
-    /// on the plan usage and the usage ledger, before the pick) and <c>login.expiresSoon</c>, then checks and hands
-    /// on at most one PR (<see cref="StartNextAsync"/>).
-    /// A failed poll records its code and keeps <c>prs</c> and <c>lastPoll</c>; nothing is picked then, and the
-    /// noted requests (<see cref="NoteRequest"/>) stay until the next successful poll drops them.</summary>
+    /// <summary>Polls every root of the settings that has a path, in <see cref="RootKinds"/> order, each once with
+    /// its own cwd (<see cref="PollRootAsync"/>), then checks and hands on at most one PR of the roots polled well
+    /// (<see cref="StartNextAsync"/>). With no root at all the poll fails (<c>poll_failed</c>). PRs, skips, runs,
+    /// taps and errors of a kind without a path are dropped.</summary>
     public async Task PollOnceAsync(CancellationToken cancellationToken)
     {
         Settings current = settings.Current;
-        string? root = current.FactoryRoot;
-        if (root is null || !SettingsRules.IsFactoryRoot(root))
+        List<string> kinds = [.. RootKinds.Names.Where(kind => current.Root(kind).Path is not null)];
+        status.Update(previous => DropUnconfigured(previous, kinds));
+        if (kinds.Count == 0)
         {
             RecordFailure(StatusError.PollFailed);
             return;
         }
 
-        long pollStart = NotedSequence();
         ImmutableSortedDictionary<string, RunStatus> before = status.Current.Runs;
+        Dictionary<string, string> polled = new(StringComparer.Ordinal);
+        foreach (string kind in kinds)
+        {
+            string root = current.Root(kind).Path!;
+            if (await PollRootAsync(kind, root, current, before, cancellationToken))
+            {
+                polled[kind] = root;
+            }
+        }
+
+        if (polled.Count > 0)
+        {
+            await StartNextAsync(polled, cancellationToken);
+        }
+    }
+
+    /// <summary>Polls one root: runs <c>job.py pr poll</c> there, judges the review runs of that root that had
+    /// ended before (<see cref="RunJudge"/>), and stores that root's PRs and skipped projects (the other roots'
+    /// stay), the token brake (<see cref="TokenBrake.Evaluate"/> on the plan usage and the usage ledger) and
+    /// <c>login.expiresSoon</c>, and clears the root's entry in <c>rootErrors</c>. A failed poll (an invalid root,
+    /// a non-zero exit, a timeout, invalid output) records its fixed code in <c>rootErrors</c> and
+    /// <c>lastError</c>, keeps that root's <c>prs</c>, and returns false: nothing of that root starts in this
+    /// tick, and the noted requests (<see cref="NoteRequest"/>) stay until a successful poll drops them.</summary>
+    private async Task<bool> PollRootAsync(string kind, string root, Settings current,
+        ImmutableSortedDictionary<string, RunStatus> before, CancellationToken cancellationToken)
+    {
+        if (!SettingsRules.IsFactoryRoot(root))
+        {
+            RecordRootFailure(kind, StatusError.PollFailed);
+            return false;
+        }
+
+        long pollStart = NotedSequence();
         using PollOutcome outcome = await poll.RunAsync(root, cancellationToken);
         if (outcome.Output is null)
         {
-            RecordFailure(outcome.Error ?? StatusError.PollFailed);
-            return;
+            RecordRootFailure(kind, outcome.Error ?? StatusError.PollFailed);
+            return false;
         }
 
         DateTimeOffset now = time.GetUtcNow();
         FactoryInfo info = FactoryInfo.Read(root);
         HashSet<string> known = new(info.Projects, StringComparer.Ordinal);
-        HashSet<string> allowed = AllowedProjects(info.Projects, current.Projects);
+        HashSet<string> allowed = AllowedProjects(info.Projects, current.Root(kind).Projects);
         JsonElement top = outcome.Output.RootElement;
         SortedSet<string> active = ActiveProjects(root, allowed);
-        List<SkipStatus> skipped = ReadSkipped(top.GetProperty("skipped"), allowed);
+        HashSet<string> activeKeys = new(active.Select(name => ActiveKey(kind, name)), StringComparer.Ordinal);
+        List<SkipStatus> skipped = ReadSkipped(top.GetProperty("skipped"), allowed, kind);
         HashSet<string> polledSkips = new(skipped.Select(skip => skip.Project), StringComparer.Ordinal);
-        skipped.AddRange(active.Select(name => new SkipStatus { Project = name, Reason = SkipStatus.JobActive }));
+        skipped.AddRange(active.Select(name => new SkipStatus
+        {
+            Root = kind,
+            Project = name,
+            Reason = SkipStatus.JobActive,
+        }));
         IReadOnlyList<LedgerEntry> entries = ledger.Entries;
         IReadOnlyDictionary<string, bool> verdicts = RunJudge.Judge(
             root,
-            ReadPrs(top.GetProperty("prs"), allowed, [], now).Where(pr => !polledSkips.Contains(pr.Project)),
+            ReadPrs(top.GetProperty("prs"), allowed, [], now, kind).Where(pr => !polledSkips.Contains(pr.Project)),
             before);
         status.Update(previous =>
         {
-            List<PrStatus> prs = ApplyNoted(ReadPrs(top.GetProperty("prs"), allowed, previous.Prs, now), pollStart);
-            // A tap of a PR that a fully read project no longer lists (closed, merged) is dropped, so the taps stay
-            // within PrRules.MaxPrs; a project job.py skipped keeps its taps.
-            HashSet<string> listed = new(prs.Select(pr => PrRules.RunKey(pr.Project, pr.Number)), StringComparer.Ordinal);
+            List<PrStatus> prs = ApplyNoted(
+                ReadPrs(top.GetProperty("prs"), allowed, previous.Prs, now, kind), pollStart, kind);
+            // A tap of a PR that a fully read project of this root no longer lists (closed, merged) is dropped, so
+            // the taps stay within PrRules.MaxPrs per root; a project job.py skipped keeps its taps.
+            HashSet<string> listed = new(prs.Select(Key), StringComparer.Ordinal);
             HashSet<string> read = new(allowed.Where(name => !polledSkips.Contains(name)), StringComparer.Ordinal);
+            ImmutableSortedDictionary<string, StatusError> rootErrors = previous.RootErrors.Remove(kind);
             Status next = previous with
             {
                 LastPoll = now,
@@ -116,49 +156,110 @@ internal sealed class Watcher : BackgroundService
                 {
                     ExpiresSoon = LoginStatus.IsExpiringSoon(previous.Login.CredentialExpiresAt, now),
                 },
-                Prs = prs,
-                Skipped = skipped,
+                Prs = Ordered(previous.Prs.Where(pr => pr.Root != kind).Concat(prs)),
+                Skipped = [.. previous.Skipped.Where(skip => skip.Root != kind).Concat(skipped)
+                    .OrderBy(skip => RootKinds.Order(skip.Root))],
                 Brake = TokenBrake.Evaluate(previous.PlanUsage, entries, current, now),
                 Runs = RunJudge.Apply(
                     previous.Runs.RemoveRange(
-                        previous.Runs.Keys.Where(key => !known.Contains(PrRules.RunKeyProject(key))).ToList()),
+                        previous.Runs.Keys.Where(key => PrRules.RunKeyRoot(key) == kind
+                            && !known.Contains(PrRules.RunKeyProject(key))).ToList()),
                     before,
                     verdicts),
                 Taps = previous.Taps.RemoveRange(
-                    previous.Taps.Keys.Where(key => !known.Contains(PrRules.RunKeyProject(key))
-                        || (read.Contains(PrRules.RunKeyProject(key)) && !listed.Contains(key))).ToList()),
+                    previous.Taps.Keys.Where(key => PrRules.RunKeyRoot(key) == kind
+                        && (!known.Contains(PrRules.RunKeyProject(key))
+                            || (read.Contains(PrRules.RunKeyProject(key)) && !listed.Contains(key)))).ToList()),
+                RootErrors = rootErrors,
+                // The poll error goes once no root's poll is failing any more.
                 LastError = previous.LastError is { } error
                     && StatusError.PollCodes.Contains(error.Code, StringComparer.Ordinal)
+                    && rootErrors.IsEmpty
                         ? null
                         : previous.LastError,
             };
             next = next with
             {
-                Prs = [.. next.Prs.Select(pr => pr with
+                Prs = [.. next.Prs.Select(pr => pr.Root != kind ? pr : pr with
                 {
                     RequestUnused = IsRequestUsed(next, pr),
-                    Waiting = IsDue(next, pr, current, active, now, out _, out _) ? pr.Waiting : null,
+                    Waiting = IsDue(next, pr, current, activeKeys, now, out _, out _) ? pr.Waiting : null,
                 })],
                 Pick = null,
             };
             return next;
         });
-        await StartNextAsync(root, cancellationToken);
+        return true;
     }
 
-    /// <summary>Checks the next due PR (<see cref="IRepositoryCheck"/>, outside the status lock) and hands it to the
-    /// runner, which writes the run's start; the pick is stored only for a run that started. A failed check is the
-    /// PR's <c>waiting</c>, and the next PR of a project whose check did not fail in this poll follows. After a
-    /// passed check the PR is judged again on the settings, the jobs and the status of that moment, and nothing starts
-    /// when it is no longer the one to start (the next poll decides then).</summary>
-    private async Task StartNextAsync(string root, CancellationToken cancellationToken)
+    /// <summary>The status without the PRs, skips, runs, taps and root errors of a kind outside
+    /// <paramref name="kinds"/> (a root the settings no longer have).</summary>
+    private static Status DropUnconfigured(Status previous, IReadOnlyList<string> kinds)
+    {
+        HashSet<string> keep = new(kinds, StringComparer.Ordinal);
+        if (previous.Prs.All(pr => keep.Contains(pr.Root))
+            && previous.Skipped.All(skip => keep.Contains(skip.Root))
+            && previous.Runs.Keys.All(key => keep.Contains(PrRules.RunKeyRoot(key)))
+            && previous.Taps.Keys.All(key => keep.Contains(PrRules.RunKeyRoot(key)))
+            && previous.RootErrors.Keys.All(keep.Contains))
+        {
+            return previous;
+        }
+
+        return previous with
+        {
+            Prs = [.. previous.Prs.Where(pr => keep.Contains(pr.Root))],
+            Skipped = [.. previous.Skipped.Where(skip => keep.Contains(skip.Root))],
+            Runs = previous.Runs.RemoveRange(
+                previous.Runs.Keys.Where(key => !keep.Contains(PrRules.RunKeyRoot(key))).ToList()),
+            Taps = previous.Taps.RemoveRange(
+                previous.Taps.Keys.Where(key => !keep.Contains(PrRules.RunKeyRoot(key))).ToList()),
+            RootErrors = previous.RootErrors.RemoveRange(
+                previous.RootErrors.Keys.Where(kind => !keep.Contains(kind)).ToList()),
+        };
+    }
+
+    /// <summary>The PRs in the stored order: by root kind (<see cref="RootKinds"/> order), then project (ordinal)
+    /// and number.</summary>
+    private static List<PrStatus> Ordered(IEnumerable<PrStatus> prs)
+    {
+        return [.. prs
+            .OrderBy(pr => RootKinds.Order(pr.Root))
+            .ThenBy(pr => pr.Project, StringComparer.Ordinal)
+            .ThenBy(pr => pr.Number)];
+    }
+
+    /// <summary>The key of a PR in <c>runs</c>, <c>taps</c> and the noted requests:
+    /// <see cref="PrRules.RunKey"/>.</summary>
+    private static string Key(PrStatus pr)
+    {
+        return PrRules.RunKey(pr.Root, pr.Project, pr.Number);
+    }
+
+    /// <summary>The key of a project with an active job, as <see cref="Choose"/> takes it:
+    /// <c>&lt;kind&gt;/&lt;project&gt;</c>.</summary>
+    public static string ActiveKey(string kind, string project)
+    {
+        return kind + "/" + project;
+    }
+
+    /// <summary>Checks the next due PR (<see cref="IRepositoryCheck"/> in its own root, outside the status lock)
+    /// and hands it to the runner, which writes the run's start; the pick is stored only for a run that started. A
+    /// failed check is the PR's <c>waiting</c>, and the next PR of a project whose check did not fail in this poll
+    /// follows. After a passed check the PR is judged again on the settings, the jobs and the status of that
+    /// moment, and nothing starts when it is no longer the one to start (the next poll decides then). Only the
+    /// roots in <paramref name="polled"/> (kind to path, the ones polled well in this tick) take part.</summary>
+    private async Task StartNextAsync(IReadOnlyDictionary<string, string> polled,
+        CancellationToken cancellationToken)
     {
         HashSet<string> failed = new(StringComparer.Ordinal);
-        while (FreshChoice(root, failed)(status.Current) is { } candidate)
+        while (FreshChoice(polled, failed)(status.Current) is { } candidate)
         {
-            string? waiting = await check.CheckAsync(root, candidate.Project, candidate.Number, cancellationToken);
+            string candidateRoot = polled[candidate.Root];
+            string? waiting = await check.CheckAsync(
+                candidateRoot, candidate.Project, candidate.Number, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            Func<Status, ReviewPick?> choose = FreshChoice(root, failed);
+            Func<Status, ReviewPick?> choose = FreshChoice(polled, failed);
             ReviewPick? pick = null;
             status.Update(previous =>
             {
@@ -171,12 +272,13 @@ internal sealed class Watcher : BackgroundService
             });
             if (waiting is not null)
             {
-                failed.Add(candidate.Project);
+                failed.Add(ActiveKey(candidate.Root, candidate.Project));
                 continue;
             }
 
             // The fresh pick, not the candidate: a tap during the check counts for the same head.
             if (pick is not null
+                && pick.Root == candidate.Root
                 && pick.Project == candidate.Project
                 && pick.Number == candidate.Number
                 && pick.HeadSha == candidate.HeadSha)
@@ -188,6 +290,7 @@ internal sealed class Watcher : BackgroundService
                     {
                         Pick = new PickStatus
                         {
+                            Root = pick.Root,
                             Project = pick.Project,
                             Number = pick.Number,
                             HeadSha = pick.HeadSha,
@@ -202,25 +305,41 @@ internal sealed class Watcher : BackgroundService
     }
 
     /// <summary><see cref="Choose"/> on the settings, projects, active jobs, usage ledger, runner and clock of this
-    /// moment (all read here, so the function reads no file): it picks nothing while <c>enabled</c> is off, for
-    /// another factory root or while the runner is busy, and no PR of a project in <paramref name="failed"/> or
-    /// outside the allowed projects.</summary>
-    private Func<Status, ReviewPick?> FreshChoice(string root, HashSet<string> failed)
+    /// moment (all read here, so the function reads no file): it picks nothing while <c>enabled</c> is off or the
+    /// runner is busy, and no PR of a root outside <paramref name="polled"/>, of a root whose path changed since,
+    /// of a kind whose argv is not pinned (<see cref="RootKinds.IsReady"/>), of a project in
+    /// <paramref name="failed"/> (<c>&lt;kind&gt;/&lt;project&gt;</c>) or outside the root's allowed
+    /// projects.</summary>
+    private Func<Status, ReviewPick?> FreshChoice(IReadOnlyDictionary<string, string> polled, HashSet<string> failed)
     {
         Settings current = settings.Current;
-        if (!current.Enabled || current.FactoryRoot != root || !SettingsRules.IsFactoryRoot(root) || runner.IsBusy)
+        if (!current.Enabled || runner.IsBusy)
         {
             return _ => null;
         }
 
-        HashSet<string> allowed = AllowedProjects(FactoryInfo.Read(root).Projects, current.Projects);
-        SortedSet<string> active = ActiveProjects(root, allowed);
+        HashSet<string> allowed = new(StringComparer.Ordinal);
+        HashSet<string> active = new(StringComparer.Ordinal);
+        foreach ((string kind, string root) in polled)
+        {
+            RootSettings rootSettings = current.Root(kind);
+            if (!RootKinds.IsReady(kind) || rootSettings.Path != root || !SettingsRules.IsFactoryRoot(root))
+            {
+                continue;
+            }
+
+            HashSet<string> projects = AllowedProjects(FactoryInfo.Read(root).Projects, rootSettings.Projects);
+            allowed.UnionWith(projects.Select(name => ActiveKey(kind, name)));
+            active.UnionWith(ActiveProjects(root, projects).Select(name => ActiveKey(kind, name)));
+        }
+
         IReadOnlyList<LedgerEntry> entries = ledger.Entries;
         DateTimeOffset now = time.GetUtcNow();
         return judged => Choose(
             judged with
             {
-                Prs = [.. judged.Prs.Where(pr => allowed.Contains(pr.Project) && !failed.Contains(pr.Project))],
+                Prs = [.. judged.Prs.Where(pr => allowed.Contains(ActiveKey(pr.Root, pr.Project))
+                    && !failed.Contains(ActiveKey(pr.Root, pr.Project)))],
                 Brake = TokenBrake.Evaluate(judged.PlanUsage, entries, current, now),
             },
             current, active, now);
@@ -228,7 +347,10 @@ internal sealed class Watcher : BackgroundService
 
     private static bool IsFor(ReviewPick pick, PrStatus pr)
     {
-        return pr.Project == pick.Project && pr.Number == pick.Number && pr.HeadSha == pick.HeadSha;
+        return pr.Root == pick.Root
+            && pr.Project == pick.Project
+            && pr.Number == pick.Number
+            && pr.HeadSha == pick.HeadSha;
     }
 
     /// <summary>The projects a poll keeps PRs, picks, skips and active jobs of: every discovered project (the
@@ -243,10 +365,12 @@ internal sealed class Watcher : BackgroundService
             StringComparer.Ordinal);
     }
 
-    /// <summary>The first PR in <c>prs</c> order that needs a run now, or <c>null</c> (also while the brake
-    /// holds or the login is needed). A PR with a <c>review</c>, <c>merge</c> or <c>cancel</c> request is picked
-    /// past the round, trust and same-head rules, but never during the quiet time or while a job of its project is
-    /// active. A request a run already used (<see cref="IsRequestUsed"/>) skips no rule: the PR is judged, and
+    /// <summary>The first PR that needs a run now, in root order (<see cref="RootKinds"/>: <c>claude</c> before
+    /// <c>game</c>) and then <c>prs</c> order, or <c>null</c> (also while the brake holds or the login is needed; both
+    /// are shared by every root). <paramref name="activeProjects"/> holds <see cref="ActiveKey"/>s. A PR of a kind
+    /// whose argv is not pinned is never picked. A PR with a <c>review</c>, <c>merge</c> or <c>cancel</c> request is
+    /// picked past the round, trust and same-head rules, but never during the quiet time or while a job of its project
+    /// is active. A request a run already used (<see cref="IsRequestUsed"/>) skips no rule: the PR is judged, and
     /// handed on, as if it had no request. A failed run is started once more (<see cref="RunJudge.IsRetry"/>) with the
     /// request of the failed one.</summary>
     public static ReviewPick? Choose(Status status, Settings settings, IReadOnlySet<string> activeProjects,
@@ -260,13 +384,13 @@ internal sealed class Watcher : BackgroundService
             return null;
         }
 
-        foreach (PrStatus pr in status.Prs)
+        foreach (PrStatus pr in status.Prs.OrderBy(pr => RootKinds.Order(pr.Root)))
         {
             if (IsDue(status, pr, settings, activeProjects, now, out bool requested, out RunStatus? failed))
             {
                 string? request = requested ? pr.Request : failed?.Request;
-                return new ReviewPick(
-                    pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request, failed is not null, pr.Job, pr.Release);
+                return new ReviewPick(pr.Root, pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request,
+                    failed is not null, pr.Job, pr.Release, pr.Ci);
             }
         }
 
@@ -280,6 +404,13 @@ internal sealed class Watcher : BackgroundService
         DateTimeOffset now, out bool requested, out RunStatus? failed)
     {
         failed = null;
+        requested = false;
+        // A kind whose argv is not pinned starts nothing: no check, no run, no ledger entry.
+        if (!RootKinds.IsReady(pr.Root))
+        {
+            return false;
+        }
+
         // A request is the user's tap for this head: it is handed to the run even when the round is current,
         // the author is untrusted, auto-review is off or a run already ran for this head.
         // Each tap starts at most one run: once a run used the request, or the author pushed past the tapped
@@ -288,7 +419,8 @@ internal sealed class Watcher : BackgroundService
         requested = pr.Request is not null
             && PrRules.Requests.Contains(pr.Request, StringComparer.Ordinal)
             && !IsRequestUsed(status, pr);
-        if (now - pr.HeadSeenAt < TimeSpan.FromMinutes(settings.QuietMinutes) || activeProjects.Contains(pr.Project))
+        if (now - pr.HeadSeenAt < TimeSpan.FromMinutes(settings.QuietMinutes)
+            || activeProjects.Contains(ActiveKey(pr.Root, pr.Project)))
         {
             return false;
         }
@@ -304,7 +436,7 @@ internal sealed class Watcher : BackgroundService
             return true;
         }
 
-        if (status.Runs.TryGetValue(PrRules.RunKey(pr.Project, pr.Number), out RunStatus? run)
+        if (status.Runs.TryGetValue(Key(pr), out RunStatus? run)
             && run.HeadSha == pr.HeadSha)
         {
             failed = RunJudge.IsRetry(pr, run, settings) ? run : null;
@@ -312,7 +444,7 @@ internal sealed class Watcher : BackgroundService
         }
 
         // A current round without a run of this head may be a person's review that is still going.
-        return pr.Round is not { Current: true } && pr.Trusted && settings.AutoReviewTrusted;
+        return pr.Round is not { Current: true } && pr.Trusted && settings.Root(pr.Root).AutoReviewTrusted;
     }
 
     /// <summary>True when <paramref name="pr"/>'s request counts for nothing (it is judged as no request): the
@@ -328,7 +460,7 @@ internal sealed class Watcher : BackgroundService
             return false;
         }
 
-        string key = PrRules.RunKey(pr.Project, pr.Number);
+        string key = Key(pr);
         status.Taps.TryGetValue(key, out TapStatus? tap);
         if (tap is not null && tap.HeadSha != pr.HeadSha)
         {
@@ -346,14 +478,14 @@ internal sealed class Watcher : BackgroundService
 
     /// <summary>Notes a request just written by <c>POST /api/prs/&lt;action&gt;</c>, so that a poll that started
     /// before it (and so may print no <c>request</c>) still shows it for the same head. One entry per PR, the
-    /// latest wins.</summary>
+    /// latest wins; a request of one root never names a PR of another.</summary>
     public void NoteRequest(PrRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         lock (notedGate)
         {
             notedSequence++;
-            noted[PrRules.RunKey(request.Project, request.Number)] =
+            noted[PrRules.RunKey(request.Root, request.Project, request.Number)] =
                 new NotedRequest(request.Action, request.HeadSha, notedSequence);
         }
     }
@@ -423,10 +555,11 @@ internal sealed class Watcher : BackgroundService
         }
     }
 
-    /// <summary>Sets the noted action on each PR of the poll whose request is newer than the poll's start and
-    /// names the same head; drops every noted request that is not newer than the start, or whose PR is gone or
-    /// has another head. A poll that started after a request was noted decides the value itself.</summary>
-    private List<PrStatus> ApplyNoted(List<PrStatus> prs, long pollStart)
+    /// <summary>Sets the noted action on each PR of the poll (of root <paramref name="kind"/>) whose request is
+    /// newer than the poll's start and names the same head; drops every noted request of that root that is not
+    /// newer than the start, or whose PR is gone or has another head. A poll that started after a request was noted
+    /// decides the value itself.</summary>
+    private List<PrStatus> ApplyNoted(List<PrStatus> prs, long pollStart, string kind)
     {
         lock (notedGate)
         {
@@ -438,11 +571,16 @@ internal sealed class Watcher : BackgroundService
             Dictionary<string, PrStatus> listed = new(StringComparer.Ordinal);
             foreach (PrStatus pr in prs)
             {
-                listed.TryAdd(PrRules.RunKey(pr.Project, pr.Number), pr);
+                listed.TryAdd(Key(pr), pr);
             }
 
             foreach ((string key, NotedRequest entry) in noted.ToList())
             {
+                if (PrRules.RunKeyRoot(key) != kind)
+                {
+                    continue;
+                }
+
                 if (entry.Sequence <= pollStart
                     || !listed.TryGetValue(key, out PrStatus? pr)
                     || pr.HeadSha != entry.HeadSha)
@@ -452,7 +590,7 @@ internal sealed class Watcher : BackgroundService
             }
 
             return [.. prs.Select(pr =>
-                noted.TryGetValue(PrRules.RunKey(pr.Project, pr.Number), out NotedRequest? entry)
+                noted.TryGetValue(Key(pr), out NotedRequest? entry)
                     && entry.HeadSha == pr.HeadSha
                     ? pr with { Request = entry.Action }
                     : pr)];
@@ -462,6 +600,22 @@ internal sealed class Watcher : BackgroundService
     private void RecordFailure(string code)
     {
         status.Update(previous => previous with { Pick = null, LastError = new StatusError(code, time.GetUtcNow()) });
+    }
+
+    /// <summary>Records a failed poll of root <paramref name="kind"/>: its fixed code in <c>rootErrors</c> and as
+    /// the last error.</summary>
+    private void RecordRootFailure(string kind, string code)
+    {
+        status.Update(previous =>
+        {
+            StatusError error = new(code, time.GetUtcNow());
+            return previous with
+            {
+                Pick = null,
+                LastError = error,
+                RootErrors = previous.RootErrors.SetItem(kind, error),
+            };
+        });
     }
 
     private void OnSettingsChanged(object? sender, SettingsChangedEventArgs change)
@@ -579,7 +733,7 @@ internal sealed class Watcher : BackgroundService
 
     /// <summary>The skipped projects from <c>job.py</c>, each reason turned into a fixed code; the text itself is
     /// never kept.</summary>
-    private static List<SkipStatus> ReadSkipped(JsonElement skipped, IReadOnlySet<string> allowed)
+    private static List<SkipStatus> ReadSkipped(JsonElement skipped, IReadOnlySet<string> allowed, string kind)
     {
         List<SkipStatus> list = [];
         foreach (JsonElement item in skipped.EnumerateArray())
@@ -591,7 +745,12 @@ internal sealed class Watcher : BackgroundService
                 continue;
             }
 
-            list.Add(new SkipStatus { Project = project, Reason = SkipReason(ReadString(item, "reason")) });
+            list.Add(new SkipStatus
+            {
+                Root = kind,
+                Project = project,
+                Reason = SkipReason(ReadString(item, "reason")),
+            });
         }
 
         return list;
@@ -609,28 +768,28 @@ internal sealed class Watcher : BackgroundService
         };
     }
 
-    /// <summary>The valid PRs of the poll, sorted by project (ordinal) and number, at most
-    /// <see cref="PrRules.MaxPrs"/>, each with its <c>headSeenAt</c> and <c>waiting</c> kept from <paramref name="previous"/> while
-    /// the head is the same.</summary>
+    /// <summary>The valid PRs of root <paramref name="kind"/>'s poll, sorted by project (ordinal) and number, at
+    /// most <see cref="PrRules.MaxPrs"/>, each with its <c>headSeenAt</c> and <c>waiting</c> kept from
+    /// <paramref name="previous"/> (the same root's PR) while the head is the same.</summary>
     private static List<PrStatus> ReadPrs(JsonElement prs, IReadOnlySet<string> allowed,
-        IReadOnlyList<PrStatus> previous, DateTimeOffset now)
+        IReadOnlyList<PrStatus> previous, DateTimeOffset now, string kind)
     {
         Dictionary<string, PrStatus> seen = new(StringComparer.Ordinal);
         foreach (PrStatus pr in previous)
         {
-            seen.TryAdd(PrRules.RunKey(pr.Project, pr.Number), pr);
+            seen.TryAdd(Key(pr), pr);
         }
 
         Dictionary<string, PrStatus> kept = new(StringComparer.Ordinal);
         foreach (JsonElement item in prs.EnumerateArray())
         {
-            PrStatus? pr = ReadPr(item, allowed, now);
+            PrStatus? pr = ReadPr(item, allowed, now, kind);
             if (pr is null)
             {
                 continue;
             }
 
-            string key = PrRules.RunKey(pr.Project, pr.Number);
+            string key = Key(pr);
             if (seen.TryGetValue(key, out PrStatus? before) && before.HeadSha == pr.HeadSha)
             {
                 pr = pr with { HeadSeenAt = before.HeadSeenAt, Waiting = before.Waiting };
@@ -645,8 +804,10 @@ internal sealed class Watcher : BackgroundService
             .Take(PrRules.MaxPrs)];
     }
 
-    /// <summary>One PR when it keeps every rule, else <c>null</c>.</summary>
-    private static PrStatus? ReadPr(JsonElement item, IReadOnlySet<string> allowed, DateTimeOffset now)
+    /// <summary>One PR of root <paramref name="kind"/> when it keeps every rule, else <c>null</c>. Its base is
+    /// judged by that kind's rule (<see cref="PrRules.IsBase"/>) and its <c>ci</c> kept as
+    /// <see cref="PrRules.ReadCi"/> reads it.</summary>
+    private static PrStatus? ReadPr(JsonElement item, IReadOnlySet<string> allowed, DateTimeOffset now, string kind)
     {
         if (item.ValueKind != JsonValueKind.Object
             || ReadString(item, "project") is not { } project
@@ -668,6 +829,7 @@ internal sealed class Watcher : BackgroundService
         string? url = ReadString(item, "url");
         return new PrStatus
         {
+            Root = kind,
             Project = project,
             Number = number,
             Title = PrRules.Cap(ReadString(item, "title") ?? "", PrRules.MaxTitle),
@@ -678,11 +840,12 @@ internal sealed class Watcher : BackgroundService
             Trusted = trusted,
             Request = request,
             Round = round,
-            BaseRefused = !PrRules.IsBase(project, ReadString(item, "base")),
+            BaseRefused = !PrRules.IsBase(kind, project, ReadString(item, "base")),
             Stage = ReadString(item, "stage") is { } stage && PrRules.IsStage(stage) ? stage : null,
             Job = PrRules.ReadJob(item),
             Release = PrRules.IsRelease(ReadString(item, "base"), PrRules.ReadRelease(item)),
             Rework = PrRules.ReadRework(item),
+            Ci = PrRules.ReadCi(item),
         };
     }
 

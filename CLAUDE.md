@@ -51,13 +51,16 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     | `game` | `/game pr --headless --project <P> <n>` | `develop` or `main` (a release) |
 
     - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
-      Every root is validated as `factoryRoot` is today; an unknown kind or an invalid root starts nothing.
+      Every root is validated as `factoryRoot` was (path, projects and mode against that root's own folder); an
+      unknown kind or an invalid root starts nothing.
     - PRs, status, picks, requests and taps are keyed by kind and project (both roots have a project `factory`).
       A request, consent or tap for one root never counts for the other, and a project name is matched only against its own root's list.
     - A root that fails to poll shows an error and starts nothing; the other root goes on.
     - Shared by all roots: one `claude` run at a time, the token brake, the off switch, "needs login" and the update lock.
     - Per root: auto-review and auto-merge. Auto-merge is off for a newly added root; the existing root keeps its settings.
-    - A PR of a project without CI never merges on its own, whatever the settings say; unknown counts as no CI.
+    - A PR of a project without CI never merges on its own, whatever the settings say. For `game` unknown counts as
+      no CI: only a poll `ci` of JSON `true` lets it merge on its own. For `claude` a missing `ci` field passes until
+      the factory's `pr poll` reports `ci` (the user's decision of 6 Dec 2026); any present value but `true` blocks.
     - The `game` row starts nothing until GameFactory#14 is released to its `main` and its argv is measured and
       pinned (program 2).
   - **What PRWatch writes:** only its own files in `~/Library/Application Support/PRWatch/` (settings, status,
@@ -177,7 +180,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   - `src/PRWatch/`: `Program.cs`, `PrWatchApp` (options and routes), the watcher, the `claude` runner, the check
     before a start (`RepositoryCheck`) and the git variables (`GitAccess`), the brake
     (`TokenBrake`, `UsageLedger`), the request writer, the taps of a PR (`PrActions`, served by `GET /api/prs`),
-    settings and status, the verdict on a run (`RunJudge`) and its reason (`RunReason`), the update lock (`UpdateLock`, shown as `updateLock` in `/api/status`); `wwwroot/`
+    settings (shared fields plus `roots.<kind>` with `path`, `projects`, `reviewerMode`, `autoReviewTrusted`,
+    `autoMergeTrusted`; a file of the old one-root shape is migrated to `roots.claude` and saved back) and status
+    (keys `<kind>/<project>-<n>`, `rootErrors` per kind), the root kinds table (`RootKinds`), the verdict on a run
+    (`RunJudge`) and its reason (`RunReason`), the update lock (`UpdateLock`, shown as `updateLock` in
+    `/api/status`); `wwwroot/`
     (`index.html`, `room.js`, `app.js`, `prwatch.css`, icons, manifest).
   - `tests/PRWatch.Tests/`: xUnit tests with a temporary factory root and fake `job.py` / `claude` scripts.
     `FakeJobPy` writes a `job.py` that prints `poll-output.json` (exit `poll-exit`, pause `poll-sleep`; while `poll-wait` exists it writes

@@ -30,6 +30,7 @@
       <p class="status-line" id="status-login"></p>
       <p class="status-line" id="status-poll"></p>
       <p class="status-line" id="status-error"></p>
+      <ul class="status-root-errors" id="status-root-errors"></ul>
       <ul class="status-skipped" id="status-skipped"></ul>
     </section>
     <div class="switch-row">
@@ -43,18 +44,69 @@
     <details class="settings">
       <summary>Settings</summary>
       <form class="settings-form" id="settings-form" novalidate>
-      <div class="field">
-        <label for="field-factoryRoot">Factory root</label>
-        <input id="field-factoryRoot" name="factoryRoot" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <p class="field-help">The folder that holds factory/tools/job.py, for example /Users/you/Claude.</p>
-        <p class="field-error" id="error-factoryRoot" role="alert" hidden></p>
-      </div>
-      <div class="field">
-        <label for="field-projects">Projects</label>
-        <select id="field-projects" name="projects" multiple></select>
-        <p class="field-help">None selected: every project, factory included. Pick factory for the factory's own PRs.</p>
-        <p class="field-error" id="error-projects" role="alert" hidden></p>
-      </div>
+      <p class="field-error" id="error-roots" role="alert" hidden></p>
+      <fieldset class="root-settings" id="root-claude">
+        <legend>Claude root</legend>
+        <div class="field">
+          <label for="field-roots-claude-path">Factory root</label>
+          <input id="field-roots-claude-path" name="roots-claude-path" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <p class="field-help">The folder that holds factory/tools/job.py, for example /Users/you/Claude. Leave it empty to stop watching this root.</p>
+          <p class="field-error" id="error-roots-claude-path" role="alert" hidden></p>
+        </div>
+        <div class="field">
+          <label for="field-roots-claude-projects">Projects</label>
+          <select id="field-roots-claude-projects" name="roots-claude-projects" multiple></select>
+          <p class="field-help">None selected: every project, factory included. Pick factory for the factory's own PRs.</p>
+          <p class="field-error" id="error-roots-claude-projects" role="alert" hidden></p>
+        </div>
+        <div class="field field-check">
+          <input id="field-roots-claude-autoReviewTrusted" name="roots-claude-autoReviewTrusted" type="checkbox">
+          <label for="field-roots-claude-autoReviewTrusted">Review trusted authors on their own</label>
+          <p class="field-error" id="error-roots-claude-autoReviewTrusted" role="alert" hidden></p>
+        </div>
+        <div class="field field-check">
+          <input id="field-roots-claude-autoMergeTrusted" name="roots-claude-autoMergeTrusted" type="checkbox">
+          <label for="field-roots-claude-autoMergeTrusted">Merge clean rounds of trusted authors on their own</label>
+          <p class="field-error" id="error-roots-claude-autoMergeTrusted" role="alert" hidden></p>
+        </div>
+        <div class="field">
+          <label for="field-roots-claude-reviewerMode">Reviewer mode</label>
+          <select id="field-roots-claude-reviewerMode" name="roots-claude-reviewerMode"></select>
+          <p class="field-help" id="effective-mode-claude"></p>
+          <p class="field-error" id="error-roots-claude-reviewerMode" role="alert" hidden></p>
+        </div>
+      </fieldset>
+      <fieldset class="root-settings" id="root-game">
+        <legend>Game root</legend>
+        <div class="field">
+          <label for="field-roots-game-path">Factory root</label>
+          <input id="field-roots-game-path" name="roots-game-path" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <p class="field-help">The GameFactory folder that holds factory/tools/job.py. Leave it empty to stop watching this root. Game reviews start once their permission lists are pinned.</p>
+          <p class="field-error" id="error-roots-game-path" role="alert" hidden></p>
+        </div>
+        <div class="field">
+          <label for="field-roots-game-projects">Projects</label>
+          <select id="field-roots-game-projects" name="roots-game-projects" multiple></select>
+          <p class="field-help">None selected: every project of this root.</p>
+          <p class="field-error" id="error-roots-game-projects" role="alert" hidden></p>
+        </div>
+        <div class="field field-check">
+          <input id="field-roots-game-autoReviewTrusted" name="roots-game-autoReviewTrusted" type="checkbox">
+          <label for="field-roots-game-autoReviewTrusted">Review trusted authors on their own</label>
+          <p class="field-error" id="error-roots-game-autoReviewTrusted" role="alert" hidden></p>
+        </div>
+        <div class="field field-check">
+          <input id="field-roots-game-autoMergeTrusted" name="roots-game-autoMergeTrusted" type="checkbox">
+          <label for="field-roots-game-autoMergeTrusted">Merge clean rounds of trusted authors on their own</label>
+          <p class="field-error" id="error-roots-game-autoMergeTrusted" role="alert" hidden></p>
+        </div>
+        <div class="field">
+          <label for="field-roots-game-reviewerMode">Reviewer mode</label>
+          <select id="field-roots-game-reviewerMode" name="roots-game-reviewerMode"></select>
+          <p class="field-help" id="effective-mode-game"></p>
+          <p class="field-error" id="error-roots-game-reviewerMode" role="alert" hidden></p>
+        </div>
+      </fieldset>
       <div class="field">
         <label for="field-pollMinutes">Poll every (minutes)</label>
         <input id="field-pollMinutes" name="pollMinutes" type="number" inputmode="decimal" min="1" max="60" step="1">
@@ -64,22 +116,6 @@
         <label for="field-quietMinutes">Wait after a push (minutes)</label>
         <input id="field-quietMinutes" name="quietMinutes" type="number" inputmode="decimal" min="0" max="120" step="1">
         <p class="field-error" id="error-quietMinutes" role="alert" hidden></p>
-      </div>
-      <div class="field field-check">
-        <input id="field-autoReviewTrusted" name="autoReviewTrusted" type="checkbox">
-        <label for="field-autoReviewTrusted">Review trusted authors on their own</label>
-        <p class="field-error" id="error-autoReviewTrusted" role="alert" hidden></p>
-      </div>
-      <div class="field field-check">
-        <input id="field-autoMergeTrusted" name="autoMergeTrusted" type="checkbox">
-        <label for="field-autoMergeTrusted">Merge clean rounds of trusted authors on their own</label>
-        <p class="field-error" id="error-autoMergeTrusted" role="alert" hidden></p>
-      </div>
-      <div class="field">
-        <label for="field-reviewerMode">Reviewer mode</label>
-        <select id="field-reviewerMode" name="reviewerMode"></select>
-        <p class="field-help" id="effective-mode"></p>
-        <p class="field-error" id="error-reviewerMode" role="alert" hidden></p>
       </div>
       <div class="field">
         <label for="field-maxBudgetUsd">Budget per run (USD)</label>

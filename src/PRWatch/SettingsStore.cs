@@ -24,7 +24,9 @@ internal sealed class SettingsChangedEventArgs : EventArgs
 /// <summary>Loads and saves <c>prwatch-settings.json</c> in the data folder (never RoomKit's
 /// <c>settings.json</c>). A missing file gives the defaults. A file that can't be read or breaks a rule is never
 /// overwritten on load: the settings are the defaults (so <c>enabled</c> is off) and the status gets
-/// <c>settings_unreadable</c>. Saves are atomic through <see cref="SafeFileWriter"/>, as <c>0600</c>.</summary>
+/// <c>settings_unreadable</c>. A file of the old shape (one root, no <c>roots</c>) becomes <c>roots.claude</c> and
+/// is saved back in the new shape; if that save fails, the migrated settings are used and the file is left as it
+/// was. Saves are atomic through <see cref="SafeFileWriter"/>, as <c>0600</c>.</summary>
 internal sealed class SettingsStore
 {
     public const string FileName = "prwatch-settings.json";
@@ -43,8 +45,14 @@ internal sealed class SettingsStore
         ArgumentNullException.ThrowIfNull(status);
         Path = System.IO.Path.Combine(folder, FileName);
         defaults = Settings.Defaults(configuredFactoryRoot);
-        Settings? loaded = Load(Path, defaults, out bool unreadable);
+        // The config value FactoryRoot fills roots.claude.path only while there is no settings file.
+        Settings? loaded = Load(Path, Settings.Defaults(null), out bool unreadable, out bool migrated);
         current = loaded ?? defaults;
+        if (loaded is not null && migrated)
+        {
+            Save(Path, loaded);
+        }
+
         if (unreadable)
         {
             status.RecordError(StatusError.SettingsUnreadable);
@@ -83,11 +91,7 @@ internal sealed class SettingsStore
                 return new SettingsChange(null, fields, SaveFailed: false);
             }
 
-            try
-            {
-                PrivateFileWriter.Write(Path, JsonSerializer.SerializeToUtf8Bytes(merged, PrWatchJson.FileOptions));
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            if (!Save(Path, merged))
             {
                 return new SettingsChange(null, [], SaveFailed: true);
             }
@@ -100,33 +104,62 @@ internal sealed class SettingsStore
         return new SettingsChange(merged, [], SaveFailed: false);
     }
 
-    /// <summary>The settings as the API returns them: every field plus the read-only <c>effectiveMode</c>,
-    /// <c>effectiveModel</c> (that mode's <c>reviewer-code</c> model), <c>knownProjects</c> and
-    /// <c>knownModes</c>.</summary>
+    /// <summary>The settings as the API returns them: every shared field, and per kind of
+    /// <see cref="RootKinds"/> in <c>roots</c> its fields (<c>path</c> <c>null</c> while unset) plus the read-only
+    /// <c>effectiveMode</c>, <c>effectiveModel</c> (that mode's <c>reviewer-code</c> model), <c>knownProjects</c>
+    /// and <c>knownModes</c>, each read from that root only.</summary>
     public static JsonObject View(Settings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         JsonObject view = (JsonObject)JsonSerializer.SerializeToNode(settings, PrWatchJson.Options)!;
-        FactoryInfo info = FactoryInfo.Read(settings.FactoryRoot);
-        string? mode = settings.ReviewerMode ?? info.DefaultMode;
-        if (mode is not null && !info.Modes.Contains(mode, StringComparer.Ordinal))
+        JsonObject roots = new();
+        foreach (string kind in RootKinds.Names)
         {
-            mode = null;
+            RootSettings root = settings.Root(kind);
+            JsonObject entry = (JsonObject)JsonSerializer.SerializeToNode(root, PrWatchJson.Options)!;
+            FactoryInfo info = FactoryInfo.Read(root.Path);
+            string? mode = root.ReviewerMode ?? info.DefaultMode;
+            if (mode is not null && !info.Modes.Contains(mode, StringComparer.Ordinal))
+            {
+                mode = null;
+            }
+
+            string? model = mode is not null && info.ReviewerModels.TryGetValue(mode, out string? found)
+                ? found
+                : null;
+            entry["effectiveMode"] = mode;
+            entry["effectiveModel"] = model;
+            entry["knownProjects"] = new JsonArray(
+                [.. info.Projects.Select(name => (JsonNode?)JsonValue.Create(name))]);
+            entry["knownModes"] = new JsonArray([.. info.Modes.Select(name => (JsonNode?)JsonValue.Create(name))]);
+            roots[kind] = entry;
         }
 
-        string? model = mode is not null && info.ReviewerModels.TryGetValue(mode, out string? found) ? found : null;
-        view["effectiveMode"] = mode;
-        view["effectiveModel"] = model;
-        view["knownProjects"] = new JsonArray([.. info.Projects.Select(name => (JsonNode?)JsonValue.Create(name))]);
-        view["knownModes"] = new JsonArray([.. info.Modes.Select(name => (JsonNode?)JsonValue.Create(name))]);
+        view["roots"] = roots;
         return view;
     }
 
+    /// <summary>Writes the settings atomically as <c>0600</c>; false when the save fails.</summary>
+    private static bool Save(string path, Settings settings)
+    {
+        try
+        {
+            PrivateFileWriter.Write(path, JsonSerializer.SerializeToUtf8Bytes(settings, PrWatchJson.FileOptions));
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The settings in the file, <c>null</c> when it is missing (<paramref name="unreadable"/> false) or
-    /// can't be used (<paramref name="unreadable"/> true).</summary>
-    private static Settings? Load(string path, Settings defaults, out bool unreadable)
+    /// can't be used (<paramref name="unreadable"/> true). <paramref name="migrated"/> is true for a file of the
+    /// old shape.</summary>
+    private static Settings? Load(string path, Settings defaults, out bool unreadable, out bool migrated)
     {
         unreadable = false;
+        migrated = false;
         FileInfo file = new(path);
         if (!file.Exists && file.LinkTarget is null)
         {
@@ -143,7 +176,7 @@ internal sealed class SettingsStore
         try
         {
             using JsonDocument document = JsonDocument.Parse(bytes);
-            Settings? loaded = SettingsRules.Merge(defaults, document.RootElement, out _);
+            Settings? loaded = SettingsRules.MergeFile(defaults, document.RootElement, out migrated);
             unreadable = loaded is null;
             return loaded;
         }

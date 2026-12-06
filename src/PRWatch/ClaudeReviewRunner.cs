@@ -8,10 +8,13 @@ using System.Text.RegularExpressions;
 namespace PRWatch;
 
 /// <summary>The real review runner: one headless <c>claude -p "/factory pr --headless --project &lt;P&gt; &lt;n&gt;"</c>
-/// run at a time with <see cref="ClaudeArgs.Argv"/> as its <see cref="ProcessStartInfo.ArgumentList"/> (no shell),
-/// cwd the factory root, stdin closed and only <c>HOME</c>, <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c>,
-/// <c>FACTORY_PR_HEADLESS=1</c>, <c>FACTORY_PR_AUTOMERGE=1</c> (only while the <c>autoMergeTrusted</c> setting is
-/// on at the start and the PR is no release; else left out, never read from PRWatch's own environment), <c>PATH</c>
+/// run at a time, only for a PR of the <c>claude</c> root (a kind whose argv is not pinned,
+/// <see cref="RootKinds.IsReady"/>, starts nothing), with <see cref="ClaudeArgs.Argv"/> as its
+/// <see cref="ProcessStartInfo.ArgumentList"/> (no shell), cwd that root, stdin closed and only <c>HOME</c>,
+/// <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c> (of that root), <c>FACTORY_PR_HEADLESS=1</c>,
+/// <c>FACTORY_PR_AUTOMERGE=1</c> (only while that root's <c>autoMergeTrusted</c> setting is on at the start, the PR
+/// is no release and its <c>ci</c> passes <see cref="PrRules.MayAutoMerge"/>; else left out, never read from
+/// PRWatch's own environment), <c>PATH</c>
 /// (= <see cref="PollRunner.FixedPath"/>) and the git variables of <see cref="GitAccess.Variables"/> in its
 /// environment; without an executable <c>gh</c> nothing starts. The
 /// <c>claudePath</c> setting is resolved to its final target right before each start and only that target runs.
@@ -37,8 +40,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
     public const string HeadlessVariable = "FACTORY_PR_HEADLESS";
 
-    /// <summary>Set to <c>1</c> only while the <c>autoMergeTrusted</c> setting is on at the run's start and the PR
-    /// is no release (<see cref="ReviewPick.Release"/>): then
+    /// <summary>Set to <c>1</c> only while the PR's root has <c>autoMergeTrusted</c> on at the run's start, the PR
+    /// is no release (<see cref="ReviewPick.Release"/>) and its <c>ci</c> passes <see cref="PrRules.MayAutoMerge"/>
+    /// (for the pick and the stored PR): then
     /// <c>job.py pr merge</c> merges a trusted author's clean round headless without a merge request.</summary>
     public const string AutoMergeVariable = "FACTORY_PR_AUTOMERGE";
 
@@ -146,7 +150,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
             Settings now = settings.Current;
             if (!now.Enabled
-                || now.FactoryRoot is not { } root
+                || !RootKinds.IsReady(pick.Root)
+                || now.Root(pick.Root) is not { Path: { } root } rootSettings
                 || !SettingsRules.IsFactoryRoot(root)
                 || !PrRules.IsNumber(pick.Number)
                 || !PrRules.IsSha(pick.HeadSha)
@@ -170,7 +175,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            string? mode = now.ReviewerMode ?? info.DefaultMode;
+            string? mode = rootSettings.ReviewerMode ?? info.DefaultMode;
             string? model = mode is not null && info.ReviewerModels.TryGetValue(mode, out string? found) ? found : null;
             if (model is null || !ClaudeArgs.IsModel(model))
             {
@@ -209,10 +214,14 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            // A release merges only on the user's Merge tap: neither the pick nor the stored PR may be a release.
-            bool release = pick.Release || status.Current.Prs.Any(pr =>
-                pr.Project == pick.Project && pr.Number == pick.Number && pr.Release);
-            Process? process = Start(argv, root, prs, git, now.AutoMergeTrusted && !release);
+            // A release merges only on the user's Merge tap: neither the pick nor the stored PR may be a release,
+            // and the ci of both must pass the root's rule.
+            List<PrStatus> stored = [.. status.Current.Prs.Where(pr =>
+                pr.Root == pick.Root && pr.Project == pick.Project && pr.Number == pick.Number)];
+            bool release = pick.Release || stored.Any(pr => pr.Release);
+            bool ciPasses = PrRules.MayAutoMerge(pick.Root, pick.Ci)
+                && stored.All(pr => PrRules.MayAutoMerge(pr.Root, pr.Ci));
+            Process? process = Start(argv, root, prs, git, rootSettings.AutoMergeTrusted && !release && ciPasses);
             if (process is null)
             {
                 updateLock.Release();
@@ -232,13 +241,14 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             try
             {
                 AfterProcessStart();
-                string key = PrRules.RunKey(pick.Project, pick.Number);
+                string key = PrRules.RunKey(pick.Root, pick.Project, pick.Number);
                 DateTimeOffset startedAt = time.GetUtcNow();
                 entry = ledger.Start(startedAt);
                 status.Update(previous => previous with
                 {
                     Runs = previous.Runs.SetItem(key, new RunStatus
                     {
+                        Root = pick.Root,
                         HeadSha = pick.HeadSha,
                         StartedAt = startedAt,
                         Request = pick.Request,

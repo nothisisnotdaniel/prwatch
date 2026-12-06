@@ -39,18 +39,19 @@ internal static class RunJudge
     }
 
     /// <summary>True when <paramref name="run"/> is a failed run that PRWatch starts once more on its own: of a
-    /// trusted PR with auto-review on, whose base is reviewed and whose head was not retried yet.</summary>
+    /// trusted PR with auto-review on in its root, whose base is reviewed and whose head was not retried yet.</summary>
     public static bool IsRetry(PrStatus pr, RunStatus? run, Settings settings)
     {
         ArgumentNullException.ThrowIfNull(pr);
         ArgumentNullException.ThrowIfNull(settings);
-        return IsFailed(pr, run) && !run!.Retried && pr.Trusted && settings.AutoReviewTrusted && !pr.BaseRefused;
+        return IsFailed(pr, run) && !run!.Retried && pr.Trusted && settings.Root(pr.Root).AutoReviewTrusted
+            && !pr.BaseRefused;
     }
 
     /// <summary>The verdicts of one poll: <c>true</c> (failed) or <c>false</c> per run key, for the review runs of
     /// <paramref name="before"/> (the runs as the poll started) that had ended, were not judged <c>false</c> yet and
     /// whose PR is in <paramref name="prs"/> with the run's head. A run judged failed is only looked at again for a
-    /// round finished since.</summary>
+    /// round finished since. <paramref name="root"/> is the path of the PRs' own root.</summary>
     public static IReadOnlyDictionary<string, bool> Judge(string root, IEnumerable<PrStatus> prs,
         ImmutableSortedDictionary<string, RunStatus> before)
     {
@@ -59,7 +60,7 @@ internal static class RunJudge
         Dictionary<string, bool> verdicts = new(StringComparer.Ordinal);
         foreach (PrStatus pr in prs)
         {
-            string key = PrRules.RunKey(pr.Project, pr.Number);
+            string key = PrRules.RunKey(pr.Root, pr.Project, pr.Number);
             if (!before.TryGetValue(key, out RunStatus? run)
                 || run.EndedAt is null
                 || run.HeadSha != pr.HeadSha
@@ -75,7 +76,7 @@ internal static class RunJudge
             }
             else if (run.Failed is null)
             {
-                verdicts[key] = !IsStoppedOnPurpose(root, key, run);
+                verdicts[key] = !IsStoppedOnPurpose(root, PrRules.PrFolder(pr.Project, pr.Number), run);
             }
         }
 
@@ -115,12 +116,12 @@ internal static class RunJudge
     /// purpose: a <c>stale</c> or <c>invalid</c> request recorded while it ran, or a latest round for its head that
     /// waits for consent. Read-only, through no-follow folder handles and at most <see cref="MaxStateBytes"/>; a
     /// missing, unreadable, linked or invalid file is no evidence.</summary>
-    public static bool IsStoppedOnPurpose(string root, string key, RunStatus run)
+    public static bool IsStoppedOnPurpose(string root, string folder, RunStatus run)
     {
         ArgumentNullException.ThrowIfNull(root);
-        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(run);
-        byte[]? bytes = FolderHandleWriter.ReadNoFollow(root, ["factory", "prs", key], StateFile, MaxStateBytes);
+        byte[]? bytes = FolderHandleWriter.ReadNoFollow(root, ["factory", "prs", folder], StateFile, MaxStateBytes);
         if (bytes is null || bytes.Length > MaxStateBytes)
         {
             return false;

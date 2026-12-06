@@ -43,6 +43,17 @@
   color: var(--pr-warn-fg);
 }
 
+.status-root-errors {
+  margin: 4px 0 0;
+  padding: 0 0 0 18px;
+  color: var(--pr-warn-fg);
+  font-size: 0.9rem;
+}
+
+.status-root-errors:empty {
+  display: none;
+}
+
 .status-skipped {
   margin: 4px 0 0;
   padding: 0 0 0 18px;
@@ -142,6 +153,12 @@ span.pr-link {
 .chip-untrusted {
   background: var(--pr-untrusted-bg);
   color: var(--pr-untrusted-fg);
+}
+
+.chip-root {
+  border: 1px solid var(--muted);
+  background: transparent;
+  color: inherit;
 }
 
 .pr-round {
@@ -317,3 +334,16 @@ p.chip {
   font-size: 0.9rem;
 }
 
+
+.root-settings {
+  margin: 0 0 16px;
+  padding: 8px 12px 0;
+  border: 1px solid var(--muted);
+  border-radius: 12px;
+  min-width: 0;
+}
+
+.root-settings legend {
+  padding: 0 6px;
+  font-weight: 600;
+}

@@ -110,7 +110,7 @@ public sealed class RunReasonTests
         rig.Open();
 
         Assert.NotNull(rig.Status.Current.LastPoll);
-        RunStatus run = rig.Status.Current.Runs["Alpha-1"];
+        RunStatus run = rig.Status.Current.Runs["claude/Alpha-1"];
         Assert.Equal(expected, run.Reason);
         Assert.Equal(WatcherRig.ShaA, run.HeadSha);
         Assert.Equal(RunStatus.NoRound, run.Result);
@@ -135,6 +135,6 @@ public sealed class RunReasonTests
         rig.Open();
 
         Assert.Equal(21, rig.Status.Current.Runs.Count);
-        Assert.Equal("Alpha-21", Assert.Single(rig.Status.Current.Runs, run => run.Value.Reason is null).Key);
+        Assert.Equal("claude/Alpha-21", Assert.Single(rig.Status.Current.Runs, run => run.Value.Reason is null).Key);
     }
 }
