@@ -62,17 +62,15 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [?] [#57](backlog/057-check-the-opened-file-descriptor-when.md) Check the opened file descriptor when reading files without following links
 - [x] [#58](backlog/058-merge-a-release-pull-request-only.md) Merge a release pull request only on a tap (after: factory#112; #49; #54) → 560-release-pr-merge-tap.49457f381673433a8c671987ede508c4
 - [x] [#59](backlog/059-prereleases-on-every-develop-commit.md) Prereleases on every develop commit → 509-develop-prereleases.9e5dff63fa10493b87132aa4f9787e84
-- [ ] [#62](backlog/062-let-a-headless-review-read-its.md) Let a headless review read its job records for review reuse (after: factory#77)
-- [ ] [#63](backlog/063-show-a-factory-pull-request-that.md) Show a factory pull request that needs rework (after: factory#79)
+- [x] [#62](backlog/062-let-a-headless-review-read-its.md) Let a headless review read its job records for review reuse (after: factory#77) → 552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9
+- [x] [#63](backlog/063-show-a-factory-pull-request-that.md) Show a factory pull request that needs rework (after: factory#79) → 552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9
 - [x] [#64](backlog/064-offer-merge-for-a-round-whose.md) Offer Merge for a round whose only findings are nits (after: factory#171) → 572-nit-only-merge-tap.bae8861ab772451ca0251833a4bb2398
 - [ ] [#65](backlog/065-show-on-the-pr-row-when.md) Show on the PR row when the brake holds a Merge or Cancel tap
 - [x] [#66](backlog/066-test-a-trusted-auto-merge-by.md) Test a trusted auto-merge by hand after the release with #54 (after: #54; factory#128)
 - [ ] [#67](backlog/067-watch-factory-pull-requests-into-develop.md) Watch factory pull requests into develop
 - [?] [#68](backlog/068-install-updates-automatically-switch-in-prwatch.md) Install updates automatically switch in PRWatch settings
-- [?] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean
-- [?] [#70](backlog/070-let-a-merge-tap-pass-the.md) Let a Merge tap pass the runs-per-hour brake
+- [x] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean → 572-nit-only-merge-tap.bae8861ab772451ca0251833a4bb2398
 - [x] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64) → 576-low-nit-automerge-start.0d87be3152a349a18a5393a06ed144a3
 - [ ] [#72](backlog/072-require-passed-tests-before-offering-merge.md) Require passed tests before offering Merge
 - [ ] [#73](backlog/073-per-root-lastpoll-in-the-status.md) Per-root lastPoll in the status
 - [x] [#74](backlog/074-pin-the-game-pr-argv-and.md) Pin the /game pr argv and permission lists so game PR reviews can start → 574-game-pr-argv-pin.ffac1183f92c4657a4af9a9935112c07
-- [?] [#75](backlog/075-say-on-the-game-root-that.md) Say on the game root that low-nit rounds still need the Merge tap
