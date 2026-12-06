@@ -71,7 +71,7 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [?] [#68](backlog/068-install-updates-automatically-switch-in-prwatch.md) Install updates automatically switch in PRWatch settings
 - [?] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean
 - [?] [#70](backlog/070-let-a-merge-tap-pass-the.md) Let a Merge tap pass the runs-per-hour brake
-- [ ] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64)
+- [x] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64) → 576-low-nit-automerge-start.0d87be3152a349a18a5393a06ed144a3
 - [ ] [#72](backlog/072-require-passed-tests-before-offering-merge.md) Require passed tests before offering Merge
 - [ ] [#73](backlog/073-per-root-lastpoll-in-the-status.md) Per-root lastPoll in the status
 - [x] [#74](backlog/074-pin-the-game-pr-argv-and.md) Pin the /game pr argv and permission lists so game PR reviews can start → 574-game-pr-argv-pin.ffac1183f92c4657a4af9a9935112c07
