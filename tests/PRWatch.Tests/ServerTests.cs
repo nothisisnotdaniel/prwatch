@@ -133,7 +133,7 @@ public sealed class ServerTests
         using System.Text.Json.JsonDocument error =
             System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("invalid_settings", error.RootElement.GetProperty("error").GetString());
-        Assert.Contains("factoryRoot",
+        Assert.Contains("roots.claude.path",
             error.RootElement.GetProperty("fields").EnumerateArray().Select(field => field.GetString()));
     }
 

@@ -53,11 +53,12 @@ public sealed class SettingsTests
 
         using JsonDocument body = JsonDocument.Parse(await client.GetStringAsync(Route));
 
-        Assert.Equal(empty, body.RootElement.GetProperty("factoryRoot").GetString());
-        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("effectiveMode").ValueKind);
-        Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("effectiveModel").ValueKind);
-        Assert.Equal(0, body.RootElement.GetProperty("knownProjects").GetArrayLength());
-        Assert.Equal(0, body.RootElement.GetProperty("knownModes").GetArrayLength());
+        JsonElement claude = body.RootElement.GetProperty("roots").GetProperty("claude");
+        Assert.Equal(empty, claude.GetProperty("path").GetString());
+        Assert.Equal(JsonValueKind.Null, claude.GetProperty("effectiveMode").ValueKind);
+        Assert.Equal(JsonValueKind.Null, claude.GetProperty("effectiveModel").ValueKind);
+        Assert.Equal(0, claude.GetProperty("knownProjects").GetArrayLength());
+        Assert.Equal(0, claude.GetProperty("knownModes").GetArrayLength());
     }
 
     [Fact]
@@ -66,10 +67,11 @@ public sealed class SettingsTests
         using PrWatchFactory factory = NewHost(out string root, out _);
         JsonObject expected = Defaults(root);
         expected["pollMinutes"] = 7;
-        expected["projects"] = new JsonArray("Alpha");
+        expected["roots"]!["claude"]!["projects"] = new JsonArray("Alpha");
         using (HttpClient client = await Start(factory))
         {
-            using HttpResponseMessage posted = await Post(client, "{\"pollMinutes\":7,\"projects\":[\"Alpha\"]}");
+            using HttpResponseMessage posted = await Post(client,
+                "{\"pollMinutes\":7,\"roots\":{\"claude\":{\"projects\":[\"Alpha\"]}}}");
             Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
             AssertJson(expected, await posted.Content.ReadAsStringAsync());
             AssertJson(expected, await client.GetStringAsync(Route));
@@ -87,8 +89,12 @@ public sealed class SettingsTests
         using PrWatchFactory factory = NewHost(out string root, out string claude);
         using HttpClient client = await Start(factory);
         string body = Fill("""
-            {"enabled":true,"factoryRoot":"{root}","projects":["Beta","factory"],"pollMinutes":60,
-             "quietMinutes":0,"autoReviewTrusted":false,"autoMergeTrusted":true,"reviewerMode":"cheap",
+            {"enabled":true,"roots":{
+               "claude":{"path":"{root}","projects":["Beta","factory"],"reviewerMode":"cheap",
+                         "autoReviewTrusted":false,"autoMergeTrusted":true},
+               "game":{"path":"{game}","projects":["Gamma"],"reviewerMode":null,
+                       "autoReviewTrusted":true,"autoMergeTrusted":false}},
+             "pollMinutes":60,"quietMinutes":0,
              "maxBudgetUsd":0.1,"brakeFiveHourPercent":1,"brakeSevenDayPercent":100,"brakeFiveHourUsd":500,
              "brakeSevenDayUsd":0.5,"brakeRunsPerHour":10,"claudePath":"{claude}"}
             """, factory.TempFolder, root, claude);
@@ -97,10 +103,16 @@ public sealed class SettingsTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         JsonObject expected = (JsonObject)JsonNode.Parse(body)!;
-        expected["effectiveMode"] = "cheap";
-        expected["effectiveModel"] = "haiku";
-        expected["knownProjects"] = new JsonArray("Alpha", "Beta", "factory");
-        expected["knownModes"] = new JsonArray("cheap", "quality");
+        JsonObject claudeRoot = (JsonObject)expected["roots"]!["claude"]!;
+        claudeRoot["effectiveMode"] = "cheap";
+        claudeRoot["effectiveModel"] = "haiku";
+        claudeRoot["knownProjects"] = new JsonArray("Alpha", "Beta", "factory");
+        claudeRoot["knownModes"] = new JsonArray("cheap", "quality");
+        JsonObject gameRoot = (JsonObject)expected["roots"]!["game"]!;
+        gameRoot["effectiveMode"] = "quality";
+        gameRoot["effectiveModel"] = "sonnet";
+        gameRoot["knownProjects"] = new JsonArray("Alpha", "factory", "Gamma", "Kessa");
+        gameRoot["knownModes"] = new JsonArray("cheap", "quality");
         AssertJson(expected, await response.Content.ReadAsStringAsync());
         AssertJson(expected, await client.GetStringAsync(Route));
     }
@@ -111,14 +123,13 @@ public sealed class SettingsTests
         using PrWatchFactory factory = NewHost(out _, out _);
         using HttpClient client = await Start(factory);
 
-        using HttpResponseMessage response = await Post(client, "{\"projects\":[\"factory\"]}");
+        using HttpResponseMessage response = await Post(client, "{\"roots\":{\"claude\":{\"projects\":[\"factory\"]}}}");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using JsonDocument saved = JsonDocument.Parse(await client.GetStringAsync(Route));
-        Assert.Equal(["factory"],
-            saved.RootElement.GetProperty("projects").EnumerateArray().Select(item => item.GetString()));
-        Assert.Contains("factory",
-            saved.RootElement.GetProperty("knownProjects").EnumerateArray().Select(item => item.GetString()));
+        JsonElement claude = saved.RootElement.GetProperty("roots").GetProperty("claude");
+        Assert.Equal(["factory"], claude.GetProperty("projects").EnumerateArray().Select(item => item.GetString()));
+        Assert.Contains("factory", claude.GetProperty("knownProjects").EnumerateArray().Select(item => item.GetString()));
     }
 
     [Fact]
@@ -126,10 +137,12 @@ public sealed class SettingsTests
     {
         using PrWatchFactory factory = NewHost(out string root, out _);
         using HttpClient client = await Start(factory);
-        using HttpResponseMessage first = await Post(client, "{\"projects\":[\"Alpha\"],\"reviewerMode\":\"cheap\"}");
+        using HttpResponseMessage first = await Post(client,
+            "{\"roots\":{\"claude\":{\"projects\":[\"Alpha\"],\"reviewerMode\":\"cheap\"}}}");
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
 
-        using HttpResponseMessage second = await Post(client, "{\"projects\":null,\"reviewerMode\":null}");
+        using HttpResponseMessage second = await Post(client,
+            "{\"roots\":{\"claude\":{\"projects\":null,\"reviewerMode\":null}}}");
 
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         AssertJson(Defaults(root), await second.Content.ReadAsStringAsync());
@@ -158,33 +171,46 @@ public sealed class SettingsTests
         { "{\"brakeRunsPerHour\":0}", ["brakeRunsPerHour"] },
         { "{\"brakeRunsPerHour\":11}", ["brakeRunsPerHour"] },
         { "{\"enabled\":\"yes\"}", ["enabled"] },
-        { "{\"autoReviewTrusted\":1}", ["autoReviewTrusted"] },
-        { "{\"autoMergeTrusted\":null}", ["autoMergeTrusted"] },
+        { "{\"roots\":{\"claude\":{\"autoReviewTrusted\":1}}}", ["roots.claude.autoReviewTrusted"] },
+        { "{\"roots\":{\"claude\":{\"autoMergeTrusted\":null}}}", ["roots.claude.autoMergeTrusted"] },
         { "{\"secretKey123\":1}", ["_unknown"] },
         { "{\"pollMinutes\":7,\"pollMinutes\":8}", ["pollMinutes"] },
-        { "{\"factoryRoot\":\"relative/root\"}", ["factoryRoot"] },
-        { "{\"factoryRoot\":\"{temp}/root/../root\"}", ["factoryRoot"] },
-        { "{\"factoryRoot\":\"{temp}/link\"}", ["factoryRoot"] },
-        { "{\"factoryRoot\":\"{temp}/empty\"}", ["factoryRoot"] },
-        { "{\"factoryRoot\":\"{temp}/missing\"}", ["factoryRoot"] },
-        { "{\"factoryRoot\":\"\"}", ["factoryRoot"] },
-        { "{\"factoryRoot\":5}", ["factoryRoot"] },
-        { "{\"projects\":[\"Gamma\"]}", ["projects"] },
-        { "{\"projects\":[\"alpha\"]}", ["projects"] },
-        { "{\"projects\":[\"NotAProject\"]}", ["projects"] },
-        { "{\"projects\":[]}", ["projects"] },
-        { "{\"projects\":[\"Alpha\",\"Alpha\"]}", ["projects"] },
-        { "{\"projects\":\"Alpha\"}", ["projects"] },
-        { "{\"projects\":[1]}", ["projects"] },
-        { "{\"reviewerMode\":\"turbo\"}", ["reviewerMode"] },
-        { "{\"reviewerMode\":[\"cheap\"]}", ["reviewerMode"] },
+        { "{\"factoryRoot\":\"{root}\"}", ["_unknown"] },
+        { "{\"projects\":[\"Alpha\"]}", ["_unknown"] },
+        { "{\"autoMergeTrusted\":true}", ["_unknown"] },
+        { "{\"roots\":{\"wood\":{\"path\":\"{root}\"}}}", ["roots"] },
+        { "{\"roots\":{\"claude\":{\"command\":\"/game pr\"}}}", ["roots"] },
+        { "{\"roots\":{\"game\":{\"--allowedTools\":\"Bash\"}}}", ["roots"] },
+        { "{\"roots\":{\"claude\":5}}", ["roots"] },
+        { "{\"roots\":[]}", ["roots"] },
+        { "{\"roots\":null}", ["roots"] },
+        { "{\"roots\":{\"claude\":{\"path\":\"relative/root\"}}}", ["roots.claude.path"] },
+        { "{\"roots\":{\"claude\":{\"path\":\"{temp}/root/../root\"}}}", ["roots.claude.path"] },
+        { "{\"roots\":{\"claude\":{\"path\":\"{temp}/link\"}}}", ["roots.claude.path"] },
+        { "{\"roots\":{\"claude\":{\"path\":\"{temp}/empty\"}}}", ["roots.claude.path"] },
+        { "{\"roots\":{\"claude\":{\"path\":\"{temp}/missing\"}}}", ["roots.claude.path"] },
+        { "{\"roots\":{\"claude\":{\"path\":\"\"}}}", ["roots.claude.path"] },
+        { "{\"roots\":{\"claude\":{\"path\":5}}}", ["roots.claude.path"] },
+        { "{\"roots\":{\"game\":{\"path\":\"{temp}/missing\"}}}", ["roots.game.path"] },
+        { "{\"roots\":{\"claude\":{\"projects\":[\"Gamma\"]}}}", ["roots.claude.projects"] },
+        { "{\"roots\":{\"claude\":{\"projects\":[\"alpha\"]}}}", ["roots.claude.projects"] },
+        { "{\"roots\":{\"claude\":{\"projects\":[\"NotAProject\"]}}}", ["roots.claude.projects"] },
+        { "{\"roots\":{\"claude\":{\"projects\":[]}}}", ["roots.claude.projects"] },
+        { "{\"roots\":{\"claude\":{\"projects\":[\"Alpha\",\"Alpha\"]}}}", ["roots.claude.projects"] },
+        { "{\"roots\":{\"claude\":{\"projects\":\"Alpha\"}}}", ["roots.claude.projects"] },
+        { "{\"roots\":{\"claude\":{\"projects\":[1]}}}", ["roots.claude.projects"] },
+        { "{\"roots\":{\"game\":{\"path\":\"{game}\",\"projects\":[\"Beta\"]}}}", ["roots.game.projects"] },
+        { "{\"roots\":{\"game\":{\"projects\":[\"Gamma\"]}}}", ["roots.game.projects"] },
+        { "{\"roots\":{\"claude\":{\"reviewerMode\":\"turbo\"}}}", ["roots.claude.reviewerMode"] },
+        { "{\"roots\":{\"claude\":{\"reviewerMode\":[\"cheap\"]}}}", ["roots.claude.reviewerMode"] },
+        { "{\"roots\":{\"game\":{\"path\":\"{game}\",\"autoMergeTrusted\":true}}}", ["roots.game.autoMergeTrusted"] },
         { "{\"claudePath\":\"claude\"}", ["claudePath"] },
         { "{\"claudePath\":\"{temp}/plain.txt\"}", ["claudePath"] },
         { "{\"claudePath\":\"{temp}/bin\"}", ["claudePath"] },
         { "{\"claudePath\":\"{temp}/bin/../bin/claude\"}", ["claudePath"] },
         { "{\"claudePath\":\"{temp}/nothing\"}", ["claudePath"] },
         { "{\"enabled\":true}", ["enabled"] },
-        { "{\"enabled\":true,\"claudePath\":\"{claude}\",\"factoryRoot\":null}", ["enabled"] },
+        { "{\"enabled\":true,\"claudePath\":\"{claude}\",\"roots\":{\"claude\":{\"path\":null}}}", ["enabled"] },
         { "{\"quietMinutes\":999,\"brakeRunsPerHour\":0,\"pollMinutes\":0}",
             ["brakeRunsPerHour", "pollMinutes", "quietMinutes"] },
         { "{\"pollMinutes\":0,\"evil\":1}", ["_unknown", "pollMinutes"] },
@@ -279,6 +305,8 @@ public sealed class SettingsTests
     [InlineData("{\"pollMinutes\":\"x\",\"enabled\":true}")]
     [InlineData("{\"pollMinutes\":999,\"enabled\":true}")]
     [InlineData("{\"enabled\":true,\"surprise\":1}")]
+    [InlineData("{\"roots\":{},\"factoryRoot\":null}")]
+    [InlineData("{\"roots\":{\"claude\":{\"path\":null}},\"autoMergeTrusted\":true}")]
     public async Task UnreadableFile_GivesDefaults_ReportsIt_AndIsKeptUntilAValidPost(string content)
     {
         using PrWatchFactory factory = NewHost(out string root, out _);
@@ -413,10 +441,165 @@ public sealed class SettingsTests
         Assert.Empty(Directory.EnumerateFiles(factory.DataFolder, "*.tmp"));
     }
 
+    // --- job 573: one root per kind --------------------------------------------------------------------------
+
+    /// <summary>AC-1: a file of the old one-root shape loads as <c>roots.claude</c> with exactly its five values and
+    /// every shared field, and is saved back in the new shape as <c>0600</c>.</summary>
+    [Fact]
+    public async Task OldShapeFile_LoadsAsTheClaudeRoot_AndIsSavedBackInTheNewShape()
+    {
+        using PrWatchFactory factory = NewHost(out string root, out string claude);
+        string file = Path.Combine(factory.CreateDataFolder(), "prwatch-settings.json");
+        File.WriteAllText(file, Fill("""
+            {"enabled":true,"factoryRoot":"{root}","projects":["Beta"],"pollMinutes":9,"quietMinutes":4,
+             "autoReviewTrusted":false,"autoMergeTrusted":true,"reviewerMode":"cheap","maxBudgetUsd":1.5,
+             "brakeFiveHourPercent":50,"brakeSevenDayPercent":70,"brakeFiveHourUsd":4,"brakeSevenDayUsd":20,
+             "brakeRunsPerHour":2,"claudePath":"{claude}"}
+            """, factory.TempFolder, root, claude));
+        if (!OperatingSystem.IsWindows())
+        {
+            // An older PRWatch wrote the file as 0600; the save keeps an existing file's mode.
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        using HttpClient client = await Start(factory);
+
+        JsonObject expected = Defaults(root);
+        expected["enabled"] = true;
+        expected["pollMinutes"] = 9;
+        expected["quietMinutes"] = 4;
+        expected["maxBudgetUsd"] = 1.5;
+        expected["brakeFiveHourPercent"] = 50;
+        expected["brakeSevenDayPercent"] = 70;
+        expected["brakeFiveHourUsd"] = 4;
+        expected["brakeSevenDayUsd"] = 20;
+        expected["brakeRunsPerHour"] = 2;
+        expected["claudePath"] = claude;
+        JsonObject claudeRoot = (JsonObject)expected["roots"]!["claude"]!;
+        claudeRoot["projects"] = new JsonArray("Beta");
+        claudeRoot["reviewerMode"] = "cheap";
+        claudeRoot["autoReviewTrusted"] = false;
+        claudeRoot["autoMergeTrusted"] = true;
+        claudeRoot["effectiveMode"] = "cheap";
+        claudeRoot["effectiveModel"] = "haiku";
+        AssertJson(expected, await client.GetStringAsync(Route));
+
+        using JsonDocument saved = JsonDocument.Parse(File.ReadAllBytes(file));
+        Assert.False(saved.RootElement.TryGetProperty("factoryRoot", out _));
+        Assert.False(saved.RootElement.TryGetProperty("autoMergeTrusted", out _));
+        JsonElement stored = saved.RootElement.GetProperty("roots").GetProperty("claude");
+        Assert.Equal(root, stored.GetProperty("path").GetString());
+        Assert.True(stored.GetProperty("autoMergeTrusted").GetBoolean());
+        Assert.Equal(9, saved.RootElement.GetProperty("pollMinutes").GetInt32());
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+        }
+
+        // The file loaded as valid settings, so it raised no settings error. (enabled is on, so a poll or run of the
+        // test root may record its own error at any moment; that is not part of this test.)
+        using JsonDocument status = JsonDocument.Parse(await client.GetStringAsync("/api/status"));
+        JsonElement lastError = status.RootElement.GetProperty("lastError");
+        Assert.True(lastError.ValueKind == JsonValueKind.Null
+            || lastError.GetProperty("code").GetString() != StatusError.SettingsUnreadable, lastError.GetRawText());
+    }
+
+    /// <summary>AC-1: when the migrated file cannot be saved, the migrated settings are used and the old file is
+    /// left as it was.</summary>
+    [Fact]
+    public void OldShapeFile_WhenTheSaveFails_IsUsedInMemory_AndLeftAsItWas()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // Unix file modes only; CI runs on macOS.
+        }
+
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-migrate-" + Guid.NewGuid().ToString("N"));
+        string data = Directory.CreateDirectory(Path.Combine(folder, "data")).FullName;
+        try
+        {
+            string root = TestFactoryRoot.Create(folder);
+            string file = Path.Combine(data, "prwatch-settings.json");
+            File.WriteAllText(file, Fill("{\"factoryRoot\":\"{root}\",\"autoMergeTrusted\":true,\"pollMinutes\":7}",
+                folder, root, "unused"));
+            byte[] before = File.ReadAllBytes(file);
+            File.SetUnixFileMode(data, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+            SettingsStore store = new(data, null, new StatusStore(Path.Combine(folder, "status"), new FakeClock(FakeClock.DefaultNow)));
+
+            Assert.Equal(root, store.Current.Roots.Claude.Path);
+            Assert.True(store.Current.Roots.Claude.AutoMergeTrusted);
+            Assert.Equal(7, store.Current.PollMinutes);
+            Assert.Null(store.Current.Roots.Game.Path);
+            Assert.Equal(before, File.ReadAllBytes(file));
+            Assert.Equal([file], Directory.EnumerateFiles(data));
+        }
+        finally
+        {
+            File.SetUnixFileMode(data, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>AC-3: a newly added game root starts with auto-merge off (on only in a later request), and a change
+    /// of one root never changes the other.</summary>
+    [Fact]
+    public async Task AddedGameRoot_HasAutoMergeOff_UntilALaterRequest_AndLeavesTheClaudeRoot()
+    {
+        using PrWatchFactory factory = NewHost(out string root, out string claude);
+        using HttpClient client = await Start(factory);
+        using (HttpResponseMessage on = await Post(client,
+            "{\"roots\":{\"claude\":{\"autoMergeTrusted\":true,\"projects\":[\"Alpha\"]}}}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+        }
+
+        JsonNode claudeBefore = JsonNode.Parse(await client.GetStringAsync(Route))!["roots"]!["claude"]!.DeepClone();
+
+        using (HttpResponseMessage added = await Post(client,
+            Fill("{\"roots\":{\"game\":{\"path\":\"{game}\",\"projects\":[\"Gamma\"]}}}", factory.TempFolder, root, claude)))
+        {
+            Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        }
+
+        JsonNode view = JsonNode.Parse(await client.GetStringAsync(Route))!;
+        Assert.False(view["roots"]!["game"]!["autoMergeTrusted"]!.GetValue<bool>());
+        Assert.True(JsonNode.DeepEquals(claudeBefore, view["roots"]!["claude"]));
+
+        using (HttpResponseMessage later = await Post(client, "{\"roots\":{\"game\":{\"autoMergeTrusted\":true}}}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, later.StatusCode);
+        }
+
+        view = JsonNode.Parse(await client.GetStringAsync(Route))!;
+        Assert.True(view["roots"]!["game"]!["autoMergeTrusted"]!.GetValue<bool>());
+        Assert.True(JsonNode.DeepEquals(claudeBefore, view["roots"]!["claude"]));
+        Assert.Equal(["Gamma"],
+            view["roots"]!["game"]!["projects"]!.AsArray().Select(item => item!.GetValue<string>()));
+    }
+
+    /// <summary>AC-3: watching needs the claude path and at least one root; the game root alone is enough.</summary>
+    [Fact]
+    public async Task Enabled_WithOnlyTheGameRoot_IsSaved()
+    {
+        using PrWatchFactory factory = NewHost(out string root, out string claude);
+        using HttpClient client = await Start(factory);
+
+        using HttpResponseMessage response = await Post(client, Fill(
+            "{\"enabled\":true,\"claudePath\":\"{claude}\",\"roots\":{\"claude\":{\"path\":null},\"game\":{\"path\":\"{game}\"}}}",
+            factory.TempFolder, root, claude));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        JsonNode view = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.True(view["enabled"]!.GetValue<bool>());
+        Assert.Null(view["roots"]!["claude"]!["path"]);
+    }
+
     private static PrWatchFactory NewHost(out string root, out string claude)
     {
         PrWatchFactory factory = new();
         root = TestFactoryRoot.Create(factory.TempFolder);
+        TestFactoryRoot.CreateGame(factory.TempFolder);
         claude = TestFactoryRoot.FakeClaude(factory.TempFolder);
         factory.FactoryRoot = root;
         return factory;
@@ -449,6 +632,7 @@ public sealed class SettingsTests
         return template
             .Replace("{temp}", Escape(temp), StringComparison.Ordinal)
             .Replace("{root}", Escape(root), StringComparison.Ordinal)
+            .Replace("{game}", Escape(Path.Combine(temp, "game-root")), StringComparison.Ordinal)
             .Replace("{claude}", Escape(claude), StringComparison.Ordinal);
     }
 
@@ -463,13 +647,13 @@ public sealed class SettingsTests
         return new JsonObject
         {
             ["enabled"] = false,
-            ["factoryRoot"] = root,
-            ["projects"] = null,
+            ["roots"] = new JsonObject
+            {
+                ["claude"] = RootView(root, known ? new JsonArray("Alpha", "Beta", "factory") : new JsonArray()),
+                ["game"] = RootView(null, new JsonArray()),
+            },
             ["pollMinutes"] = 5,
             ["quietMinutes"] = 10,
-            ["autoReviewTrusted"] = true,
-            ["autoMergeTrusted"] = false,
-            ["reviewerMode"] = null,
             ["maxBudgetUsd"] = 2.0,
             ["brakeFiveHourPercent"] = 60,
             ["brakeSevenDayPercent"] = 80,
@@ -477,9 +661,23 @@ public sealed class SettingsTests
             ["brakeSevenDayUsd"] = 25.0,
             ["brakeRunsPerHour"] = 3,
             ["claudePath"] = null,
+        };
+    }
+
+    /// <summary>The default view of one root: its path, and the derived values of the test roots' modes.</summary>
+    private static JsonObject RootView(string? path, JsonArray knownProjects)
+    {
+        bool known = path is not null;
+        return new JsonObject
+        {
+            ["path"] = path,
+            ["projects"] = null,
+            ["reviewerMode"] = null,
+            ["autoReviewTrusted"] = true,
+            ["autoMergeTrusted"] = false,
             ["effectiveMode"] = known ? "quality" : null,
             ["effectiveModel"] = known ? "sonnet" : null,
-            ["knownProjects"] = known ? new JsonArray("Alpha", "Beta", "factory") : new JsonArray(),
+            ["knownProjects"] = knownProjects,
             ["knownModes"] = known ? new JsonArray("cheap", "quality") : new JsonArray(),
         };
     }

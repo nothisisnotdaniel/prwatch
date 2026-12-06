@@ -5,7 +5,8 @@ namespace PRWatch.Tests;
 
 /// <summary>A temporary factory root inside a test's own folder: <c>factory/tools/job.py</c> (a stub that is never
 /// run), <c>factory/modes.json</c> (default <c>quality</c>, modes <c>quality</c> and <c>cheap</c>) and the
-/// projects <c>Alpha</c> and <c>Beta</c> (each a folder with a <c>CLAUDE.md</c>), plus a folder without one.</summary>
+/// projects <c>Alpha</c> and <c>Beta</c> (each a folder with a <c>CLAUDE.md</c>), plus a folder without one; or
+/// a second (game) root with its own projects.</summary>
 internal static class TestFactoryRoot
 {
     public const string ModesJson = """
@@ -23,11 +24,23 @@ internal static class TestFactoryRoot
     /// <summary>Builds the root at <c>&lt;parent&gt;/root</c> and returns its full path.</summary>
     public static string Create(string parent)
     {
-        string root = Path.Combine(parent, "root");
+        return Create(parent, "root", ["Alpha", "Beta"]);
+    }
+
+    /// <summary>A second root (a GameFactory) at <c>&lt;parent&gt;/game-root</c>, with the projects <c>Gamma</c>
+    /// and <c>Alpha</c> (a name both roots know), the same modes and a folder without <c>CLAUDE.md</c>.</summary>
+    public static string CreateGame(string parent)
+    {
+        return Create(parent, "game-root", ["Gamma", "Alpha", "Kessa"]);
+    }
+
+    private static string Create(string parent, string name, string[] projects)
+    {
+        string root = Path.Combine(parent, name);
         Directory.CreateDirectory(Path.Combine(root, "factory", "tools"));
         File.WriteAllText(Path.Combine(root, "factory", "tools", "job.py"), "raise SystemExit(99)\n");
         File.WriteAllText(Path.Combine(root, "factory", "modes.json"), ModesJson);
-        foreach (string project in new[] { "Alpha", "Beta" })
+        foreach (string project in projects)
         {
             Directory.CreateDirectory(Path.Combine(root, project));
             File.WriteAllText(Path.Combine(root, project, "CLAUDE.md"), "# " + project + "\n");

@@ -38,6 +38,9 @@ internal sealed class WatcherRig : IDisposable
         Root = TestFactoryRoot.Create(Folder);
         CallsFile = Path.Combine(Folder, "poll-calls.jsonl");
         FakeJobPy.Write(Root, CallsFile);
+        GameRoot = TestFactoryRoot.CreateGame(Folder);
+        GameCallsFile = Path.Combine(Folder, "game-poll-calls.jsonl");
+        FakeJobPy.Write(GameRoot, GameCallsFile);
         DataFolder = Path.Combine(Folder, "data");
         Directory.CreateDirectory(DataFolder);
         Timeout = timeout ?? TimeSpan.FromSeconds(60);
@@ -55,6 +58,13 @@ internal sealed class WatcherRig : IDisposable
     public string Root { get; }
 
     public string CallsFile { get; }
+
+    /// <summary>A second (game) root with its own fake <c>job.py</c>; the settings name it only after
+    /// <see cref="AddGame"/>.</summary>
+    public string GameRoot { get; }
+
+    /// <summary>The call log of <see cref="GameRoot"/>'s fake <c>job.py</c>.</summary>
+    public string GameCallsFile { get; }
 
     public string DataFolder { get; }
 
@@ -119,6 +129,28 @@ internal sealed class WatcherRig : IDisposable
         Assert.NotNull(change.Saved);
     }
 
+    /// <summary>Sets <c>roots.game.path</c> to <see cref="GameRoot"/>.</summary>
+    public void AddGame()
+    {
+        Change("{\"roots\":{\"game\":{\"path\":" + JsonSerializer.Serialize(GameRoot) + "}}}");
+    }
+
+    /// <summary>Sets the game fake's output to these PRs and skipped entries.</summary>
+    public void GameOutput(IEnumerable<JsonObject> prs, IEnumerable<JsonObject>? skipped = null)
+    {
+        JsonObject output = new()
+        {
+            ["prs"] = new JsonArray([.. prs]),
+            ["skipped"] = new JsonArray([.. skipped ?? []]),
+        };
+        FakeJobPy.SetOutput(GameRoot, output.ToJsonString());
+    }
+
+    public IReadOnlyList<JsonElement> GameCalls()
+    {
+        return FakeJobPy.Calls(GameCallsFile);
+    }
+
     public Task Poll()
     {
         return Watcher.PollOnceAsync(CancellationToken.None);
@@ -168,10 +200,10 @@ internal sealed class WatcherRig : IDisposable
         };
     }
 
-    /// <summary>A round as <c>job.py pr poll</c> prints it; <c>nits</c> and <c>nitsOnly</c> only when given, as an
-    /// older <c>job.py</c> leaves them out.</summary>
+    /// <summary>A round as <c>job.py pr poll</c> prints it; <c>nits</c>, <c>nitsOnly</c> and <c>lowNitsOnly</c> only
+    /// when given, as an older <c>job.py</c> leaves them out.</summary>
     public static JsonObject Round(int k, string head, bool current, bool clean = false, bool commented = false,
-        int? nits = null, bool? nitsOnly = null)
+        int? nits = null, bool? nitsOnly = null, bool? lowNitsOnly = null)
     {
         JsonObject round = new()
         {
@@ -192,6 +224,11 @@ internal sealed class WatcherRig : IDisposable
         if (nitsOnly is { } only)
         {
             round["nitsOnly"] = only;
+        }
+
+        if (lowNitsOnly is { } low)
+        {
+            round["lowNitsOnly"] = low;
         }
 
         return round;

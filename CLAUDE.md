@@ -51,15 +51,19 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     | `game` | `/game pr --headless --project <P> <n>` | `develop` or `main` (a release) |
 
     - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
-      Every root is validated as `factoryRoot` is today; an unknown kind or an invalid root starts nothing.
+      Every root is validated as `factoryRoot` was (path, projects and mode against that root's own folder); an
+      unknown kind or an invalid root starts nothing.
     - PRs, status, picks, requests and taps are keyed by kind and project (both roots have a project `factory`).
       A request, consent or tap for one root never counts for the other, and a project name is matched only against its own root's list.
     - A root that fails to poll shows an error and starts nothing; the other root goes on.
     - Shared by all roots: one `claude` run at a time, the token brake, the off switch, "needs login" and the update lock.
     - Per root: auto-review and auto-merge. Auto-merge is off for a newly added root; the existing root keeps its settings.
-    - A PR of a project without CI never merges on its own, whatever the settings say; unknown counts as no CI.
-    - The `game` row starts nothing until GameFactory#14 is released to its `main` and its argv is measured and
-      pinned (program 2).
+    - A PR of a project without CI never merges on its own, whatever the settings say. For `game` unknown counts as
+      no CI: only a poll `ci` of JSON `true` lets it merge on its own. For `claude` a missing `ci` field passes until
+      the factory's `pr poll` reports `ci` (the user's decision of 6 Dec 2026); any present value but `true` blocks.
+    - Both rows are pinned (program 2): `game` PRs start `/game pr` runs as `claude` PRs start `/factory pr` runs
+      (job 574). `RootKinds.IsReady` and the `root_not_ready` path stay for any future row without a pinned argv,
+      which starts nothing.
   - **What PRWatch writes:** only its own files in `~/Library/Application Support/PRWatch/` (settings, status,
     usage ledger, logs, and the update lock `.update.lock/prwatch-run` for the whole of every `claude` run: a
     folder made with libc `mkdir`, touched every 10 min, deleted only while it holds PRWatch's marker and never
@@ -83,8 +87,17 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        job)` at `2c54b80`); a test pins them. The `--allowedTools` list gains `Read(factory/jobs/<job>/**)` as its last
        rule only for the PR's polled `job` when `PrRules.IsJobId` accepts it (a full match of job.py's `JOB_ID`,
        checked again inside `ClaudeArgs.AllowedTools`, which throws for any other value); never for any other text.
-       `game` gets its own lists, measured the same way and kept byte-equal to a file in GameFactory that a test pins; they
-       name only paths in the GameFactory root and its PR folder. Neither kind ever falls back to the other's lists. Never
+       `game` gets its own lists in `GameArgs` (pinned literally by `GameArgsTests`); they name only paths in the
+       GameFactory root and its PR folder, read no job folder and have no `Bash(*--go*)` rule (the game skill's Merge
+       tap path needs `pr merge --go <n>:<headSha>`, which GameFactory's job.py checks against its used-request log).
+       GameFactory's `job.py pr merge` never reads `FACTORY_PR_AUTOMERGE`, so the deny list ends with
+       `Bash(*job.py pr*merge*)` (also the quoted, spaced and option-first forms) unless the run would get
+       `FACTORY_PR_AUTOMERGE` or is handed a `merge` request whose last tap is a Merge tap for the pick's head
+       (`ClaudeReviewRunner.IsMergeTapForHead`). Still open until GameFactory reads `FACTORY_PR_AUTOMERGE`: a word
+       split by quotes (`mer"ge"`) passes a text rule, and a push after the run started leaves the lifted rule to
+       the game skill's stop on a stale request (`job.py pr request` exit 8).
+       GameFactory has no file holding these lists yet; until it does, `GameArgsTests` is the pin, and once it does
+       the lists are kept byte-equal to it. Neither kind ever falls back to the other's lists. Never
        `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--bare`.
     3. `git ls-remote --exit-code origin refs/pull/<n>/head` (`RepositoryCheck`; the first `git` on `FIXED_PATH`,
        cwd the project's repo, the root for `factory`, stdin closed) before every `claude` start. A project
@@ -123,7 +136,13 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     clean round always offers Merge ("Merge release") and its run never gets `FACTORY_PR_AUTOMERGE`. A nit-only
     round (poll `clean` false, `nitsOnly` true, `nits` an integer from 1 to 20; `PrRules.IsNitsOnly`) merges only on
     a Merge tap, never on auto-merge: its current round offers Merge for every author whatever `autoMergeTrusted`
-    says, and the row shows how many nits go to the backlog (only the checked count, fixed texts).
+    says, and the row shows how many nits go to the backlog (only the checked count, fixed texts). The one exception
+    is a low-nit round (also `lowNitsOnly` JSON `true`; `PrRules.IsLowNitsOnly`) of a `claude` root: `job.py pr merge`
+    merges it headless under `FACTORY_PR_AUTOMERGE=1` (factory#177), so when `PrRules.MergesAlone` holds (trusted,
+    `autoMergeTrusted` on, `ci` passes `MayAutoMerge`, no release, round current) it offers no Merge, as a clean
+    round, and the row says the nits go to the backlog "when it merges on its own". A `game` root's low-nit round
+    keeps the Merge tap until GameFactory reads `FACTORY_PR_AUTOMERGE`; a missing or malformed `lowNitsOnly` is
+    false.
   - **Untrusted text:** PR titles, authors, bodies and `claude` output are shown as text only (`textContent`,
     never `innerHTML`), capped in length, and never put in a URL, a log line, a file name or a command.
     The only run text stored is a review run's `reason`: the last `result` event's text after `RunReason.Sanitize`
@@ -177,7 +196,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   - `src/PRWatch/`: `Program.cs`, `PrWatchApp` (options and routes), the watcher, the `claude` runner, the check
     before a start (`RepositoryCheck`) and the git variables (`GitAccess`), the brake
     (`TokenBrake`, `UsageLedger`), the request writer, the taps of a PR (`PrActions`, served by `GET /api/prs`),
-    settings and status, the verdict on a run (`RunJudge`) and its reason (`RunReason`), the update lock (`UpdateLock`, shown as `updateLock` in `/api/status`); `wwwroot/`
+    settings (shared fields plus `roots.<kind>` with `path`, `projects`, `reviewerMode`, `autoReviewTrusted`,
+    `autoMergeTrusted`; a file of the old one-root shape is migrated to `roots.claude` and saved back) and status
+    (keys `<kind>/<project>-<n>`, `rootErrors` per kind), the root kinds table (`RootKinds`), the verdict on a run
+    (`RunJudge`) and its reason (`RunReason`), the update lock (`UpdateLock`, shown as `updateLock` in
+    `/api/status`); `wwwroot/`
     (`index.html`, `room.js`, `app.js`, `prwatch.css`, icons, manifest).
   - `tests/PRWatch.Tests/`: xUnit tests with a temporary factory root and fake `job.py` / `claude` scripts.
     `FakeJobPy` writes a `job.py` that prints `poll-output.json` (exit `poll-exit`, pause `poll-sleep`; while `poll-wait` exists it writes
@@ -192,7 +215,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     file), writes `stderr.txt` and exits with `exit-code`; tests supply the environment through the runners'
     test-only `ReadVariable` hook and never write the process environment. The poll timeout is the config value `PollTimeoutSeconds` (default 120; `PollRunner` disposes its kill registrations once the poll has exited, and its test-only `BeforeKill` hook counts the tree kills), the run timeout
     `RunTimeoutSeconds` (default 3600).
-  - The runner is `ClaudeReviewRunner` (argv in `ClaudeArgs`, pinned by `ClaudeArgsTests` to `prwatch_smoke.py`);
+  - The runner is `ClaudeReviewRunner` (argv by kind: `ClaudeArgs`, pinned by `ClaudeArgsTests` to
+    `prwatch_smoke.py`, and `GameArgs`, pinned by `GameArgsTests`);
     a failure after its process started (before the monitor runs) kills the run with its tree, releases the lock and
     records `run_failed` (test-only hooks `AfterProcessStart` and `StatusStore.BeforeSave`).
   - `scripts/restore.sh` (0755, PRWatch's own): the local restore with the PAT scoped to it (`RestoreScriptTests`);

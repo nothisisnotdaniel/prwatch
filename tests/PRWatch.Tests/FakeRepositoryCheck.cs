@@ -30,7 +30,7 @@ internal sealed class FakeRepositoryCheck : IRepositoryCheck
 
     public async Task<string?> CheckAsync(string root, string project, int number, CancellationToken cancellationToken)
     {
-        string key = PrRules.RunKey(project, number);
+        string key = PrRules.PrFolder(project, number);
         lock (gate)
         {
             calls.Add(key);

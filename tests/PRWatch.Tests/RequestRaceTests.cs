@@ -173,7 +173,7 @@ public sealed class RequestRaceTests
 
         public async Task PostOk(string action, int number)
         {
-            JsonObject body = new() { ["project"] = "Alpha", ["number"] = number, ["headSha"] = Sha };
+            JsonObject body = new() { ["root"] = "claude", ["project"] = "Alpha", ["number"] = number, ["headSha"] = Sha };
             if (action == "review")
             {
                 body["consent"] = true;

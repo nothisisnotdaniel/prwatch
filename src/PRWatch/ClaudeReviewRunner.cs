@@ -7,11 +7,16 @@ using System.Text.RegularExpressions;
 
 namespace PRWatch;
 
-/// <summary>The real review runner: one headless <c>claude -p "/factory pr --headless --project &lt;P&gt; &lt;n&gt;"</c>
-/// run at a time with <see cref="ClaudeArgs.Argv"/> as its <see cref="ProcessStartInfo.ArgumentList"/> (no shell),
-/// cwd the factory root, stdin closed and only <c>HOME</c>, <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c>,
-/// <c>FACTORY_PR_HEADLESS=1</c>, <c>FACTORY_PR_AUTOMERGE=1</c> (only while the <c>autoMergeTrusted</c> setting is
-/// on at the start and the PR is no release; else left out, never read from PRWatch's own environment), <c>PATH</c>
+/// <summary>The real review runner: one headless <c>claude -p</c> run at a time, with the review command of the
+/// PR's root kind: <c>/factory pr --headless --project &lt;P&gt; &lt;n&gt;</c> with <see cref="ClaudeArgs.Argv"/> for
+/// <c>claude</c>, <c>/game pr --headless --project &lt;P&gt; &lt;n&gt;</c> with <see cref="GameArgs.Argv"/> for
+/// <c>game</c> (<see cref="BuildArgv"/>; a kind whose argv is not pinned, <see cref="RootKinds.IsReady"/>, or that
+/// has no argv builder starts nothing), as its
+/// <see cref="ProcessStartInfo.ArgumentList"/> (no shell), cwd that root, stdin closed and only <c>HOME</c>,
+/// <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c> (of that root), <c>FACTORY_PR_HEADLESS=1</c>,
+/// <c>FACTORY_PR_AUTOMERGE=1</c> (only while that root's <c>autoMergeTrusted</c> setting is on at the start, the PR
+/// is no release and its <c>ci</c> passes <see cref="PrRules.MayAutoMerge"/>; else left out, never read from
+/// PRWatch's own environment), <c>PATH</c>
 /// (= <see cref="PollRunner.FixedPath"/>) and the git variables of <see cref="GitAccess.Variables"/> in its
 /// environment; without an executable <c>gh</c> nothing starts. The
 /// <c>claudePath</c> setting is resolved to its final target right before each start and only that target runs.
@@ -37,8 +42,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
     public const string HeadlessVariable = "FACTORY_PR_HEADLESS";
 
-    /// <summary>Set to <c>1</c> only while the <c>autoMergeTrusted</c> setting is on at the run's start and the PR
-    /// is no release (<see cref="ReviewPick.Release"/>): then
+    /// <summary>Set to <c>1</c> only while the PR's root has <c>autoMergeTrusted</c> on at the run's start, the PR
+    /// is no release (<see cref="ReviewPick.Release"/>) and its <c>ci</c> passes <see cref="PrRules.MayAutoMerge"/>
+    /// (for the pick and the stored PR): then
     /// <c>job.py pr merge</c> merges a trusted author's clean round headless without a merge request.</summary>
     public const string AutoMergeVariable = "FACTORY_PR_AUTOMERGE";
 
@@ -146,7 +152,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
             Settings now = settings.Current;
             if (!now.Enabled
-                || now.FactoryRoot is not { } root
+                || !RootKinds.IsReady(pick.Root)
+                || now.Root(pick.Root) is not { Path: { } root } rootSettings
                 || !SettingsRules.IsFactoryRoot(root)
                 || !PrRules.IsNumber(pick.Number)
                 || !PrRules.IsSha(pick.HeadSha)
@@ -170,7 +177,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            string? mode = now.ReviewerMode ?? info.DefaultMode;
+            string? mode = rootSettings.ReviewerMode ?? info.DefaultMode;
             string? model = mode is not null && info.ReviewerModels.TryGetValue(mode, out string? found) ? found : null;
             if (model is null || !ClaudeArgs.IsModel(model))
             {
@@ -185,14 +192,29 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            IReadOnlyList<string> argv;
+            // A release merges only on the user's Merge tap: neither the pick nor the stored PR may be a release,
+            // and the ci of both must pass the root's rule.
+            List<PrStatus> stored = [.. status.Current.Prs.Where(pr =>
+                pr.Root == pick.Root && pr.Project == pick.Project && pr.Number == pick.Number)];
+            bool release = pick.Release || stored.Any(pr => pr.Release);
+            bool ciPasses = PrRules.MayAutoMerge(pick.Root, pick.Ci)
+                && stored.All(pr => PrRules.MayAutoMerge(pr.Root, pr.Ci));
+            bool autoMerge = rootSettings.AutoMergeTrusted && !release && ciPasses;
+            IReadOnlyList<string>? argv;
             try
             {
-                argv = ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, now.MaxBudgetUsd, prs, pick.Job);
+                TapStatus? tap = status.Current.Taps.GetValueOrDefault(
+                    PrRules.RunKey(pick.Root, pick.Project, pick.Number));
+                argv = BuildArgv(pick, claude, model, now.MaxBudgetUsd, prs, autoMerge, tap);
             }
             catch (ArgumentException)
             {
                 status.RecordError(StatusError.RunFailed);
+                return false;
+            }
+
+            if (argv is null)
+            {
                 return false;
             }
 
@@ -209,10 +231,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            // A release merges only on the user's Merge tap: neither the pick nor the stored PR may be a release.
-            bool release = pick.Release || status.Current.Prs.Any(pr =>
-                pr.Project == pick.Project && pr.Number == pick.Number && pr.Release);
-            Process? process = Start(argv, root, prs, git, now.AutoMergeTrusted && !release);
+            Process? process = Start(argv, root, prs, git, autoMerge);
             if (process is null)
             {
                 updateLock.Release();
@@ -232,13 +251,14 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             try
             {
                 AfterProcessStart();
-                string key = PrRules.RunKey(pick.Project, pick.Number);
+                string key = PrRules.RunKey(pick.Root, pick.Project, pick.Number);
                 DateTimeOffset startedAt = time.GetUtcNow();
                 entry = ledger.Start(startedAt);
                 status.Update(previous => previous with
                 {
                     Runs = previous.Runs.SetItem(key, new RunStatus
                     {
+                        Root = pick.Root,
                         HeadSha = pick.HeadSha,
                         StartedAt = startedAt,
                         Request = pick.Request,
@@ -267,6 +287,40 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
         }
+    }
+
+    /// <summary>The argv of the pick's kind, never another kind's: <see cref="ClaudeArgs.Argv"/> for <c>claude</c>
+    /// (with the pick's job), <see cref="GameArgs.Argv"/> for <c>game</c>, whose merge deny rule is left out only
+    /// when <paramref name="autoMerge"/> (the rule that sets <c>FACTORY_PR_AUTOMERGE</c>) holds or the run is handed
+    /// a fresh Merge tap (<see cref="IsMergeTapForHead"/>), and <c>null</c> (no start) for any other kind. Throws as
+    /// those do.</summary>
+    internal static IReadOnlyList<string>? BuildArgv(ReviewPick pick, string claude, string model, double budget,
+        string prs, bool autoMerge, TapStatus? tap)
+    {
+        ArgumentNullException.ThrowIfNull(pick);
+        return pick.Root switch
+        {
+            RootKinds.Claude => ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs, pick.Job),
+            RootKinds.Game => GameArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs,
+                mayMerge: autoMerge || IsMergeTapForHead(pick, tap)),
+            _ => null,
+        };
+    }
+
+    /// <summary>True only when the pick hands over a <c>merge</c> request and the PR's last tap (<c>taps</c> in the
+    /// status, under the pick's key) is a Merge tap for the pick's head: a merge request without a tap, a tap of
+    /// another action, root or head keeps a game run's <c>pr merge</c> deny rule. What stays open: a push after the
+    /// run has started makes the request stale inside the run (<c>job.py pr request</c> exits 8), but the run keeps
+    /// its argv, so with the deny lifted only the game skill's own stop on that exit keeps it from merging the new
+    /// head; closing that needs GameFactory's <c>job.py pr merge</c> to read <c>FACTORY_PR_AUTOMERGE</c>.</summary>
+    internal static bool IsMergeTapForHead(ReviewPick pick, TapStatus? tap)
+    {
+        ArgumentNullException.ThrowIfNull(pick);
+        return pick.Request == RequestWriter.Merge
+            && tap is not null
+            && tap.Action == RequestWriter.Merge
+            && tap.Root == pick.Root
+            && tap.HeadSha == pick.HeadSha;
     }
 
     /// <summary>Test-only: called right after the process has started and before its ledger entry, so a test can

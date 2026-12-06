@@ -7,8 +7,9 @@ using System.Text.RegularExpressions;
 namespace PRWatch;
 
 /// <summary>PRWatch's current state (<c>status.json</c> in the data folder): the last poll, the last run per PR
-/// (keyed <c>&lt;repo&gt;-&lt;n&gt;</c>), the open PRs of the last poll, the skipped projects, the last pick, the
-/// brake, the Claude login, who holds the update lock and the last error.</summary>
+/// (keyed <c>&lt;kind&gt;/&lt;repo&gt;-&lt;n&gt;</c>, <see cref="PrRules.RunKey"/>), the open PRs of the last poll
+/// of every root, the skipped projects, the last pick, the brake, the Claude login, who holds the update lock, the
+/// last error and the last poll error per root kind.</summary>
 internal sealed record Status
 {
     public DateTimeOffset? LastPoll { get; init; }
@@ -40,6 +41,11 @@ internal sealed record Status
 
     public StatusError? LastError { get; init; }
 
+    /// <summary>The fixed poll error (one of <see cref="StatusError.PollCodes"/>) of each root kind whose last poll
+    /// failed; a later good poll of that root removes its entry.</summary>
+    public ImmutableSortedDictionary<string, StatusError> RootErrors { get; init; } =
+        ImmutableSortedDictionary.Create<string, StatusError>(StringComparer.Ordinal);
+
     public static Status Initial { get; } = new();
 }
 
@@ -66,6 +72,10 @@ internal sealed record RunStatus
     public const string NoRound = "no_round";
 
     public static readonly string[] Results = [Ok, Error, Budget, Timeout, OutputTooLarge, Auth, Stopped, NoRound];
+
+    /// <summary>The kind of the PR's root (<see cref="RootKinds"/>); an entry of the old shape is
+    /// <c>claude</c>.</summary>
+    public string Root { get; init; } = RootKinds.Claude;
 
     public string? HeadSha { get; init; }
 
@@ -103,6 +113,10 @@ internal sealed record RunStatus
 /// PRWatch wrote it (the clock's time).</summary>
 internal sealed record TapStatus
 {
+    /// <summary>The kind of the PR's root (<see cref="RootKinds"/>); an entry of the old shape is
+    /// <c>claude</c>.</summary>
+    public string Root { get; init; } = RootKinds.Claude;
+
     public required string Action { get; init; }
 
     public required string HeadSha { get; init; }
@@ -136,6 +150,10 @@ internal sealed record UsageWindow
 /// first saw <see cref="HeadSha"/> on this PR.</summary>
 internal sealed record PrStatus
 {
+    /// <summary>The kind of the root that polled the PR (<see cref="RootKinds"/>); an entry of the old shape is
+    /// <c>claude</c>.</summary>
+    public string Root { get; init; } = RootKinds.Claude;
+
     public required string Project { get; init; }
 
     public required int Number { get; init; }
@@ -183,9 +201,15 @@ internal sealed record PrStatus
     /// <summary>The <c>/factory rework</c> command for the PR's job when its round has findings, rebuilt and
     /// checked (<see cref="PrRules.IsRework"/>), else <c>null</c>; only shown.</summary>
     public ReworkStatus? Rework { get; init; }
+
+    /// <summary>The poll's <c>ci</c>: <c>null</c> when the field is missing, <c>true</c> only for the JSON value
+    /// <c>true</c>, <c>false</c> for any other present value (<see cref="PrRules.ReadCi"/>). Read only by
+    /// <see cref="PrRules.MayAutoMerge"/>.</summary>
+    public bool? Ci { get; init; }
 }
 
-/// <summary>A PR's rework hint: its job id and the exact command <c>/factory rework &lt;job&gt; --from-pr</c>.</summary>
+/// <summary>A PR's rework hint: its job id and the exact command <c>/factory rework &lt;job&gt;
+/// --from-pr</c>.</summary>
 internal sealed record ReworkStatus
 {
     public required string Job { get; init; }
@@ -211,11 +235,16 @@ internal static class PrWaiting
     public const string Timeout = "timeout";
 
     public static readonly string[] All = [Unreachable, Timeout];
+
+    /// <summary>The waiting code <c>/api/prs</c> shows for every PR of a kind whose argv is not pinned
+    /// (<see cref="RootKinds.IsReady"/>; both kinds of the table are pinned, so only a future row shows it); never
+    /// stored.</summary>
+    public const string RootNotReady = "root_not_ready";
 }
 
-/// <summary>A PR's latest review round: its number, the head it reviewed, whether that is the PR's head now,
-/// whether it came out clean and was commented (finished), its tests verdict (one of <see cref="PrRules.TestResults"/> or <c>null</c>) and
-/// whether GitHub can merge it (<c>null</c> when unknown).</summary>
+/// <summary>A PR's latest review round: its number, the head it reviewed, whether that is the PR's head now, whether it
+/// came out clean and was commented (finished), its tests verdict (one of <see cref="PrRules.TestResults"/> or
+/// <c>null</c>) and whether GitHub can merge it (<c>null</c> when unknown).</summary>
 internal sealed record RoundStatus
 {
     public required int K { get; init; }
@@ -238,8 +267,13 @@ internal sealed record RoundStatus
     public ReuseStatus? Reuse { get; init; }
 
     /// <summary>True only for a round with no problem but nits (<see cref="PrRules.ReadNitsOnly"/>): it merges
-    /// only on a Merge tap, never on auto-merge alone.</summary>
+    /// only on a Merge tap, never on auto-merge alone, unless every nit is low (<see cref="LowNitsOnly"/>).</summary>
     public bool NitsOnly { get; init; }
+
+    /// <summary>True only for a nit-only round whose nits are all <c>[nit:low]</c>
+    /// (<see cref="PrRules.ReadLowNitsOnly"/>): a trusted <c>claude</c> PR's run may merge it on its own
+    /// (<see cref="PrRules.MergesAlone"/>).</summary>
+    public bool LowNitsOnly { get; init; }
 
     /// <summary>The round's nit count from the poll when it is an integer from 0 to <see cref="PrRules.MaxNits"/>
     /// (<see cref="PrRules.ReadNits"/>), else <c>null</c>.</summary>
@@ -261,6 +295,9 @@ internal sealed record SkipStatus
 
     public static readonly string[] Reasons = [GhMissing, NoRemote, GhFailed, Unknown, JobActive];
 
+    /// <summary>The kind of the root the project belongs to; an entry of the old shape is <c>claude</c>.</summary>
+    public string Root { get; init; } = RootKinds.Claude;
+
     public required string Project { get; init; }
 
     public required string Reason { get; init; }
@@ -269,6 +306,9 @@ internal sealed record SkipStatus
 /// <summary>The PR the last poll picked for a review, and when.</summary>
 internal sealed record PickStatus
 {
+    /// <summary>The kind of the PR's root; an entry of the old shape is <c>claude</c>.</summary>
+    public string Root { get; init; } = RootKinds.Claude;
+
     public required string Project { get; init; }
 
     public required int Number { get; init; }
@@ -430,11 +470,44 @@ internal static partial class PrRules
         return tests is null || TestResults.Contains(tests, StringComparer.Ordinal);
     }
 
-    /// <summary>True for the bases <c>job.py pr fetch</c> takes: <c>main</c> for every project (for <c>factory</c>
-    /// its only base, for any other project a release PR) and <c>develop</c> for any project but <c>factory</c>.</summary>
-    public static bool IsBase(string project, string? branch)
+    /// <summary>True for the bases the PR's root kind takes. <c>claude</c> (what <c>job.py pr fetch</c> takes):
+    /// <c>main</c> for every project (for <c>factory</c> its only base, for any other project a release PR) and
+    /// <c>develop</c> for any project but <c>factory</c>. <c>game</c>: exactly <c>develop</c> or <c>main</c> for
+    /// every project. Any other kind: none.</summary>
+    public static bool IsBase(string kind, string project, string? branch)
     {
-        return branch == "main" || (project != "factory" && branch == "develop");
+        return kind switch
+        {
+            RootKinds.Claude => branch == "main" || (project != "factory" && branch == "develop"),
+            RootKinds.Game => branch is "main" or "develop",
+            _ => false,
+        };
+    }
+
+    /// <summary>Whether the PR's <c>ci</c> lets a run of its root kind get <c>FACTORY_PR_AUTOMERGE</c> (the root's
+    /// setting and "no release" are checked apart). <c>claude</c>: a missing <c>ci</c> (<c>null</c>; today's
+    /// <c>pr poll</c> has none) passes, any present value but JSON <c>true</c> blocks. <c>game</c>: only
+    /// <c>true</c> passes ("unknown counts as no CI"). Any other kind: never.</summary>
+    public static bool MayAutoMerge(string kind, bool? ci)
+    {
+        return kind switch
+        {
+            RootKinds.Claude => ci is null or true,
+            RootKinds.Game => ci is true,
+            _ => false,
+        };
+    }
+
+    /// <summary>A polled or stored PR object's <c>ci</c>: <c>null</c> when it has no such field, <c>true</c> only
+    /// for the JSON value <c>true</c>, else <c>false</c> (<c>false</c>, <c>null</c>, a string, anything).</summary>
+    public static bool? ReadCi(JsonElement pr)
+    {
+        if (pr.ValueKind != JsonValueKind.Object || !pr.TryGetProperty("ci", out JsonElement value))
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.True;
     }
 
     /// <summary>True when the PR is a release: its polled base is exactly <c>main</c> or the poll's
@@ -467,7 +540,8 @@ internal static partial class PrRules
         return request is null || Requests.Contains(request, StringComparer.Ordinal);
     }
 
-    /// <summary>True only for exactly <c>https://github.com/&lt;owner&gt;/&lt;repo&gt;/pull/&lt;number&gt;</c>.</summary>
+    /// <summary>True only for exactly
+    /// <c>https://github.com/&lt;owner&gt;/&lt;repo&gt;/pull/&lt;number&gt;</c>.</summary>
     public static bool IsPullUrl(string? url, int number)
     {
         if (url is null)
@@ -480,22 +554,55 @@ internal static partial class PrRules
             && string.Equals(match.Groups["n"].Value, number.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
-    /// <summary>The key of a PR in <c>runs</c>: <c>&lt;project&gt;-&lt;number&gt;</c>.</summary>
-    public static string RunKey(string project, int number)
+    /// <summary>The key of a PR in <c>runs</c> and <c>taps</c>: <c>&lt;kind&gt;/&lt;project&gt;-&lt;number&gt;</c>,
+    /// so the same project and number in two roots never share an entry.</summary>
+    public static string RunKey(string root, string project, int number)
+    {
+        return root + "/" + PrFolder(project, number);
+    }
+
+    /// <summary>The PR's folder name under its root's <c>factory/prs/</c>:
+    /// <c>&lt;project&gt;-&lt;number&gt;</c>.</summary>
+    public static string PrFolder(string project, int number)
     {
         return project + "-" + number.ToString(CultureInfo.InvariantCulture);
     }
 
-    /// <summary>True for a key <c>&lt;repo&gt;-&lt;n&gt;</c> with a plain repo name and n from 1 to 999999999.</summary>
+    /// <summary>True for a key <c>&lt;kind&gt;/&lt;repo&gt;-&lt;n&gt;</c> with a kind of <see cref="RootKinds"/>,
+    /// a plain repo name and n from 1 to 999999999.</summary>
     public static bool IsRunKey(string key)
+    {
+        int slash = key.IndexOf('/', StringComparison.Ordinal);
+        return slash > 0 && RootKinds.IsKind(key[..slash]) && IsFolderKey(key[(slash + 1)..]);
+    }
+
+    /// <summary>True for a key of the old shape, <c>&lt;repo&gt;-&lt;n&gt;</c> (no kind; it loads as
+    /// <c>claude</c>).</summary>
+    public static bool IsFolderKey(string key)
     {
         return RunKeyPattern().IsMatch(key);
     }
 
-    /// <summary>The project part of a valid run key (everything before the last <c>-</c>).</summary>
+    /// <summary>The kind part of a valid run key (everything before the <c>/</c>); empty for a key without
+    /// one.</summary>
+    public static string RunKeyRoot(string key)
+    {
+        int slash = key.IndexOf('/', StringComparison.Ordinal);
+        return slash < 0 ? string.Empty : key[..slash];
+    }
+
+    /// <summary>The project part of a valid run key (between the <c>/</c> and the last <c>-</c>).</summary>
     public static string RunKeyProject(string key)
     {
-        return key[..key.LastIndexOf('-')];
+        int slash = key.IndexOf('/', StringComparison.Ordinal);
+        int dash = key.LastIndexOf('-');
+        return dash > slash ? key[(slash + 1)..dash] : key[(slash + 1)..];
+    }
+
+    /// <summary>The folder part of a valid run key (everything after the <c>/</c>).</summary>
+    public static string RunKeyFolder(string key)
+    {
+        return key[(key.IndexOf('/', StringComparison.Ordinal) + 1)..];
     }
 
     /// <summary>At most <paramref name="max"/> UTF-16 units, never ending in half a surrogate pair.</summary>
@@ -628,6 +735,34 @@ internal static partial class PrRules
         return round is { Clean: false, NitsOnly: true, Nits: >= 1 and <= MaxNits };
     }
 
+    /// <summary>True when the round is nit-only (<see cref="IsNitsOnly"/>) and every nit is low
+    /// (<see cref="RoundStatus.LowNitsOnly"/>).</summary>
+    public static bool IsLowNitsOnly(RoundStatus? round)
+    {
+        return IsNitsOnly(round) && round!.LowNitsOnly;
+    }
+
+    /// <summary>True when the PR's current round merges inside its review run without a tap: the author is
+    /// trusted, the root's <c>autoMergeTrusted</c> is on, its <c>ci</c> passes <see cref="MayAutoMerge"/>, it is no
+    /// release, and the round is current and either clean (any kind) or low-nit-only (<see cref="IsLowNitsOnly"/>)
+    /// on a <c>claude</c> root, since only the factory's <c>job.py pr merge</c> merges such a round on
+    /// <c>FACTORY_PR_AUTOMERGE</c>.</summary>
+    public static bool MergesAlone(PrStatus pr, Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!pr.Trusted
+            || pr.Release
+            || !settings.Root(pr.Root).AutoMergeTrusted
+            || !MayAutoMerge(pr.Root, pr.Ci)
+            || pr.Round is not { Current: true } round)
+        {
+            return false;
+        }
+
+        return round.Clean || (IsLowNitsOnly(round) && pr.Root == RootKinds.Claude);
+    }
+
     /// <summary>The round object's <c>nits</c> when it is a JSON integer from 0 to <see cref="MaxNits"/>, else
     /// <c>null</c>.</summary>
     public static int? ReadNits(JsonElement round)
@@ -653,10 +788,20 @@ internal static partial class PrRules
             && ReadNits(round) is >= 1;
     }
 
+    /// <summary>True only when the round is nit-only by <see cref="ReadNitsOnly"/> and its <c>lowNitsOnly</c> is
+    /// the JSON value <c>true</c>.</summary>
+    public static bool ReadLowNitsOnly(JsonElement round)
+    {
+        return ReadNitsOnly(round)
+            && round.TryGetProperty("lowNitsOnly", out JsonElement value)
+            && value.ValueKind == JsonValueKind.True;
+    }
+
     /// <summary>A stored PR that keeps every rule (used when <c>status.json</c> is loaded).</summary>
     public static bool IsValid(PrStatus pr)
     {
-        return IsProjectName(pr.Project)
+        return RootKinds.IsKind(pr.Root)
+            && IsProjectName(pr.Project)
             && IsNumber(pr.Number)
             && pr.Title is not null && pr.Title.Length <= MaxTitle
             && pr.Author is not null && pr.Author.Length <= MaxAuthor

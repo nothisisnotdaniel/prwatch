@@ -1,20 +1,21 @@
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace PRWatch;
 
-/// <summary>One checked request from the web app: the action (one of <see cref="PrRules.Requests"/>), the project,
-/// the PR number and the head the user saw; <see cref="Consent"/> is the body's value for <c>review</c> and
-/// <c>false</c> otherwise.</summary>
-internal sealed record PrRequest(string Action, string Project, int Number, string HeadSha, bool Consent);
+/// <summary>One checked request from the web app: the PR's root kind (<see cref="RootKinds"/>), the action (one of
+/// <see cref="PrRules.Requests"/>), the project (one of that root's), the PR number and the head the user saw;
+/// <see cref="Consent"/> is the body's value for <c>review</c> and <c>false</c> otherwise.</summary>
+internal sealed record PrRequest(string Root, string Action, string Project, int Number, string HeadSha,
+    bool Consent);
 
 /// <summary>Checks a <c>review</c>, <c>merge</c> or <c>cancel</c> body and writes
 /// <c>factory/prs/&lt;repo&gt;-&lt;n&gt;/request.json</c> (<c>{"action","headSha","consent"}</c>, <c>0600</c>)
 /// atomically through no-follow folder descriptors (<see cref="FolderHandleWriter"/>): never through a symlink,
-/// only directly inside <c>&lt;root&gt;/factory/prs/</c>, missing folders created as <c>0700</c>. Only the checked
-/// number and the project matched against the discovered list shape the path.</summary>
+/// only directly inside <c>&lt;root&gt;/factory/prs/</c> of the request's own root, missing folders created as
+/// <c>0700</c>. Only the checked number and the project matched against that root's discovered list shape the
+/// path.</summary>
 internal static class RequestWriter
 {
     public const int MaxBodyBytes = 1024;
@@ -29,19 +30,21 @@ internal static class RequestWriter
 
     public const string Cancel = "cancel";
 
-    private static readonly string[] BaseKeys = ["project", "number", "headSha"];
+    private static readonly string[] BaseKeys = ["root", "project", "number", "headSha"];
 
-    private static readonly string[] ReviewKeys = ["project", "number", "headSha", "consent"];
+    private static readonly string[] ReviewKeys = ["root", "project", "number", "headSha", "consent"];
 
     /// <summary>The request in <paramref name="body"/> when it keeps every rule for <paramref name="action"/>, else
     /// <c>null</c>: a JSON object of at most <see cref="MaxBodyBytes"/> with only the allowed keys (each once), a
-    /// project in <paramref name="projects"/>, an integer number from 1 to <see cref="PrRules.MaxNumber"/>, a
-    /// 40-hex head and, for <c>review</c> only, a bool <c>consent</c>.</summary>
-    public static PrRequest? Parse(string action, byte[] body, IReadOnlyCollection<string> projects)
+    /// <c>root</c> that is a kind of <see cref="RootKinds"/> for which <paramref name="projectsOf"/> gives a list
+    /// (a configured root), a project in that root's list only, an integer number from 1 to
+    /// <see cref="PrRules.MaxNumber"/>, a 40-hex head and, for <c>review</c> only, a bool <c>consent</c>.</summary>
+    public static PrRequest? Parse(string action, byte[] body,
+        Func<string, IReadOnlyCollection<string>?> projectsOf)
     {
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(body);
-        ArgumentNullException.ThrowIfNull(projects);
+        ArgumentNullException.ThrowIfNull(projectsOf);
         if (!PrRules.Requests.Contains(action, StringComparer.Ordinal) || body.Length > MaxBodyBytes)
         {
             return null;
@@ -67,7 +70,12 @@ internal static class RequestWriter
                 }
             }
 
-            if (!top.TryGetProperty("project", out JsonElement projectValue)
+            if (!top.TryGetProperty("root", out JsonElement rootValue)
+                || rootValue.ValueKind != JsonValueKind.String
+                || rootValue.GetString() is not { } root
+                || !RootKinds.IsKind(root)
+                || projectsOf(root) is not { } projects
+                || !top.TryGetProperty("project", out JsonElement projectValue)
                 || projectValue.ValueKind != JsonValueKind.String
                 || projectValue.GetString() is not { } project
                 || !PrRules.IsProjectName(project)
@@ -96,7 +104,7 @@ internal static class RequestWriter
                 consent = consentValue.GetBoolean();
             }
 
-            return new PrRequest(action, project, number, headSha, consent);
+            return new PrRequest(root, action, project, number, headSha, consent);
         }
         catch (JsonException)
         {
@@ -175,6 +183,6 @@ internal static class RequestWriter
 
     private static string FolderName(PrRequest request)
     {
-        return request.Project + "-" + request.Number.ToString(CultureInfo.InvariantCulture);
+        return PrRules.PrFolder(request.Project, request.Number);
     }
 }

@@ -54,7 +54,7 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#46](backlog/046-compare-the-full-file-mode-in.md) Compare the full file mode in the release tarball check
 - [ ] [#48](backlog/048-say-when-restore-sh-can-t.md) Say when restore.sh can't reach the keychain, not only that the prompt was denied
 - [x] [#49](backlog/049-show-factory-job-pull-requests-with.md) Show factory job pull requests with their job and reused reviews (after: factory#77) → 552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9
-- [ ] [#51](backlog/051-watch-more-than-one-factory-root.md) Watch more than one factory root
+- [x] [#51](backlog/051-watch-more-than-one-factory-root.md) Watch more than one factory root → 573-multi-factory-roots.9cd3781d2405488da77b15c66209a40f
 - [x] [#52](backlog/052-count-a-review-run-without-a.md) Count a review run without a finished round as failed and allow Review again → 504-failed-review-runs.00fba8c60fbc4907ae5762a32bb84226
 - [x] [#53](backlog/053-keep-pr-reviews-working-while-the.md) Keep PR reviews working while the keychain is locked → 497-review-while-locked.11e81b4c16f8443099b5b6ea6f24dae6
 - [x] [#54](backlog/054-make-the-auto-merge-setting-decide.md) Make the auto-merge setting decide whether a clean trusted PR merges (after: factory#128) → 556-automerge-setting-gate.6c89226b574b4bef987ce58b48719f13
@@ -71,5 +71,8 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [?] [#68](backlog/068-install-updates-automatically-switch-in-prwatch.md) Install updates automatically switch in PRWatch settings
 - [?] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean
 - [?] [#70](backlog/070-let-a-merge-tap-pass-the.md) Let a Merge tap pass the runs-per-hour brake
-- [ ] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64)
+- [x] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64) → 576-low-nit-automerge-start.0d87be3152a349a18a5393a06ed144a3
 - [ ] [#72](backlog/072-require-passed-tests-before-offering-merge.md) Require passed tests before offering Merge
+- [ ] [#73](backlog/073-per-root-lastpoll-in-the-status.md) Per-root lastPoll in the status
+- [x] [#74](backlog/074-pin-the-game-pr-argv-and.md) Pin the /game pr argv and permission lists so game PR reviews can start → 574-game-pr-argv-pin.ffac1183f92c4657a4af9a9935112c07
+- [?] [#75](backlog/075-say-on-the-game-root-that.md) Say on the game root that low-nit rounds still need the Merge tap

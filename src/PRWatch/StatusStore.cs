@@ -84,14 +84,17 @@ internal sealed class StatusStore
     }
 
     /// <summary>The status in the file, or <see cref="Status.Initial"/> when it is missing or invalid. Invalid
-    /// <c>prs</c>, <c>skipped</c>, <c>pick</c> or <c>taps</c> content loads as the empty value and the rest still loads, a brake
-    /// without a reason from <see cref="TokenBrake.Reasons"/> loads as not holding;
-    /// a <c>runs</c> key that is not <c>&lt;repo&gt;-&lt;n&gt;</c> (<see cref="PrRules.IsRunKey"/>) is
-    /// dropped, and so is a run whose <c>request</c> is not one of <see cref="PrRules.Requests"/>; a run's
+    /// <c>prs</c>, <c>skipped</c>, <c>pick</c>, <c>taps</c> or <c>rootErrors</c> content loads as the empty value and
+    /// the rest still loads, a brake without a reason from <see cref="TokenBrake.Reasons"/> loads as not holding;
+    /// a <c>runs</c> or <c>taps</c> key of the old shape <c>&lt;repo&gt;-&lt;n&gt;</c> loads as
+    /// <c>claude/&lt;repo&gt;-&lt;n&gt;</c> (an entry already under the new key wins), every entry's <c>root</c> is
+    /// set from its key, and an entry without a <c>root</c> is <c>claude</c>; any other <c>runs</c> key
+    /// (<see cref="PrRules.IsRunKey"/>) is dropped, and so is a run whose <c>request</c> is not one of
+    /// <see cref="PrRules.Requests"/>; a run's
     /// <c>reason</c> goes through <see cref="RunReason.Sanitize"/> again, and an unusable one loads as
-    /// <c>null</c>. Each PR's <c>job</c>, <c>release</c>, <c>rework</c>, <c>round.reuse</c>, <c>round.nits</c> and
-    /// <c>round.nitsOnly</c> are checked again (<see cref="CleanPrs"/>): an invalid one loads as <c>null</c>
-    /// (<c>false</c>) and the PR still loads.</summary>
+    /// <c>null</c>. Each PR's <c>job</c>, <c>release</c>, <c>rework</c>, <c>round.reuse</c>, <c>round.nits</c>,
+    /// <c>round.nitsOnly</c> and <c>round.lowNitsOnly</c> are checked again (<see cref="CleanPrs"/>): an invalid
+    /// one loads as <c>null</c> (<c>false</c>) and the PR still loads.</summary>
     private static Status Load(string path)
     {
         byte[]? bytes = SafeFileReader.ReadBytes(path, MaxFileBytes);
@@ -111,6 +114,7 @@ internal sealed class StatusStore
             JsonNode? skipped = Detach(top, "skipped");
             JsonNode? pick = Detach(top, "pick");
             JsonNode? taps = Detach(top, "taps");
+            JsonNode? rootErrors = Detach(top, "rootErrors");
             Dictionary<string, string> reasons = DetachReasons(top);
             Status? loaded = top.Deserialize<Status>(PrWatchJson.FileOptions);
             if (loaded is null || !IsValid(loaded))
@@ -118,27 +122,32 @@ internal sealed class StatusStore
                 return Status.Initial;
             }
 
-            ImmutableSortedDictionary<string, RunStatus> runs = loaded.Runs
-                .Where(run => PrRules.IsRunKey(run.Key) && PrRules.IsRequest(run.Value.Request))
-                .ToImmutableSortedDictionary(run => run.Key, run => run.Value, StringComparer.Ordinal);
+            Dictionary<string, RunStatus> runs = MigrateKeys(
+                loaded.Runs
+                    .Where(run => PrRules.IsRequest(run.Value.Request))
+                    .Select(run => KeyValuePair.Create(
+                        run.Key,
+                        reasons.TryGetValue(run.Key, out string? reason) ? run.Value with { Reason = reason } : run.Value)),
+                (run, root) => run with { Root = root });
             return loaded with
             {
                 Runs = RunReason.Trim(runs.ToImmutableSortedDictionary(
-                    run => run.Key,
-                    run => reasons.TryGetValue(run.Key, out string? reason) ? run.Value with { Reason = reason } : run.Value,
-                    StringComparer.Ordinal)),
+                    run => run.Key, run => run.Value, StringComparer.Ordinal)),
                 Brake = loaded.Brake.Reason is { } reason && TokenBrake.Reasons.Contains(reason, StringComparer.Ordinal)
                     ? loaded.Brake
                     : new BrakeStatus(),
-                Prs = LoadPart<List<PrStatus>>(prs, list => list.Count <= PrRules.MaxPrs
+                Prs = LoadPart<List<PrStatus>>(prs, list => list.Count <= MaxStoredPrs
                     && list.All(pr => pr is not null && PrRules.IsValid(pr))) ?? [],
                 Skipped = LoadPart<List<SkipStatus>>(skipped, list => list.All(skip => skip is not null
+                    && RootKinds.IsKind(skip.Root)
                     && PrRules.IsProjectName(skip.Project)
                     && SkipStatus.Reasons.Contains(skip.Reason, StringComparer.Ordinal))) ?? [],
-                Pick = LoadPart<PickStatus>(pick, found => PrRules.IsProjectName(found.Project)
+                Pick = LoadPart<PickStatus>(pick, found => RootKinds.IsKind(found.Root)
+                    && PrRules.IsProjectName(found.Project)
                     && PrRules.IsNumber(found.Number)
                     && PrRules.IsSha(found.HeadSha)),
                 Taps = LoadTaps(taps),
+                RootErrors = LoadRootErrors(rootErrors),
             };
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException)
@@ -148,19 +157,62 @@ internal sealed class StatusStore
         }
     }
 
-    /// <summary>The taps in <paramref name="node"/>: at most <see cref="PrRules.MaxPrs"/>, each keyed
-    /// <c>&lt;repo&gt;-&lt;n&gt;</c> with an action from <see cref="PrRules.Requests"/> and a valid sha; anything
-    /// else loads as no taps at all.</summary>
+    /// <summary>The most PRs (and taps) <c>status.json</c> keeps: <see cref="PrRules.MaxPrs"/> per root kind.</summary>
+    public static int MaxStoredPrs => PrRules.MaxPrs * RootKinds.All.Count;
+
+    /// <summary>The taps in <paramref name="node"/>: at most <see cref="MaxStoredPrs"/>, each keyed
+    /// <c>&lt;kind&gt;/&lt;repo&gt;-&lt;n&gt;</c> (or the old <c>&lt;repo&gt;-&lt;n&gt;</c>, loaded as
+    /// <c>claude</c>) with an action from <see cref="PrRules.Requests"/> and a valid sha; anything else loads as no
+    /// taps at all.</summary>
     private static ImmutableSortedDictionary<string, TapStatus> LoadTaps(JsonNode? node)
     {
         Dictionary<string, TapStatus>? taps = LoadPart<Dictionary<string, TapStatus>>(node, found =>
-            found.Count <= PrRules.MaxPrs
-            && found.All(tap => PrRules.IsRunKey(tap.Key)
+            found.Count <= MaxStoredPrs
+            && found.All(tap => (PrRules.IsRunKey(tap.Key) || PrRules.IsFolderKey(tap.Key))
                 && tap.Value is not null
                 && tap.Value.Action is not null
                 && PrRules.Requests.Contains(tap.Value.Action, StringComparer.Ordinal)
                 && PrRules.IsSha(tap.Value.HeadSha)));
-        return (taps ?? []).ToImmutableSortedDictionary(tap => tap.Key, tap => tap.Value, StringComparer.Ordinal);
+        return MigrateKeys(taps ?? [], (tap, root) => tap with { Root = root })
+            .ToImmutableSortedDictionary(tap => tap.Key, tap => tap.Value, StringComparer.Ordinal);
+    }
+
+    /// <summary>The entries keyed the new way: an old key <c>&lt;repo&gt;-&lt;n&gt;</c> becomes
+    /// <c>claude/&lt;repo&gt;-&lt;n&gt;</c> unless that key is there too (the new one wins), any other invalid key is
+    /// dropped, and every entry gets the root of its key.</summary>
+    private static Dictionary<string, T> MigrateKeys<T>(IEnumerable<KeyValuePair<string, T>> entries,
+        Func<T, string, T> withRoot)
+    {
+        List<KeyValuePair<string, T>> list = [.. entries];
+        Dictionary<string, T> result = new(StringComparer.Ordinal);
+        foreach ((string key, T value) in list.Where(entry => PrRules.IsRunKey(entry.Key)))
+        {
+            result[key] = withRoot(value, PrRules.RunKeyRoot(key));
+        }
+
+        foreach ((string key, T value) in list.Where(entry => PrRules.IsFolderKey(entry.Key)))
+        {
+            string migrated = RootKinds.Claude + "/" + key;
+            if (!result.ContainsKey(migrated))
+            {
+                result[migrated] = withRoot(value, RootKinds.Claude);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>The root errors in <paramref name="node"/>: each keyed by a kind of <see cref="RootKinds"/> with a
+    /// code from <see cref="StatusError.PollCodes"/>; anything else loads as none.</summary>
+    private static ImmutableSortedDictionary<string, StatusError> LoadRootErrors(JsonNode? node)
+    {
+        Dictionary<string, StatusError>? errors = LoadPart<Dictionary<string, StatusError>>(node, found =>
+            found.All(error => RootKinds.IsKind(error.Key)
+                && error.Value is not null
+                && error.Value.Code is not null
+                && StatusError.PollCodes.Contains(error.Value.Code, StringComparer.Ordinal)));
+        return (errors ?? []).ToImmutableSortedDictionary(
+            error => error.Key, error => error.Value, StringComparer.Ordinal);
     }
 
     /// <summary>Takes every run's <c>reason</c> out of <paramref name="top"/> and returns the usable ones, sanitized,
@@ -200,9 +252,10 @@ internal sealed class StatusStore
     }
 
     /// <summary><paramref name="prs"/> with each PR object's <c>job</c>, <c>release</c>, <c>rework</c> and its
-    /// round's <c>reuse</c>, <c>nits</c> and <c>nitsOnly</c> replaced by what <see cref="PrRules.ReadJob"/>,
-    /// <see cref="PrRules.ReadRelease"/>, <see cref="PrRules.ReadRework"/>, <see cref="PrRules.ReadReuse"/>,
-    /// <see cref="PrRules.ReadNits"/> and <see cref="PrRules.ReadNitsOnly"/> keep of them; anything that is not an
+    /// round's <c>reuse</c>, <c>nits</c>, <c>nitsOnly</c> and <c>lowNitsOnly</c> replaced by what
+    /// <see cref="PrRules.ReadJob"/>, <see cref="PrRules.ReadRelease"/>, <see cref="PrRules.ReadRework"/>,
+    /// <see cref="PrRules.ReadReuse"/>, <see cref="PrRules.ReadNits"/>, <see cref="PrRules.ReadNitsOnly"/> and
+    /// <see cref="PrRules.ReadLowNitsOnly"/> keep of them; anything that is not an
     /// array of objects is returned unchanged for the usual checks.</summary>
     private static JsonNode? CleanPrs(JsonNode? prs)
     {
@@ -228,6 +281,7 @@ internal sealed class StatusStore
                     PrRules.ReadReuse(roundElement), PrWatchJson.FileOptions);
                 round["nits"] = PrRules.ReadNits(roundElement);
                 round["nitsOnly"] = PrRules.ReadNitsOnly(roundElement);
+                round["lowNitsOnly"] = PrRules.ReadLowNitsOnly(roundElement);
             }
         }
 

@@ -1,6 +1,7 @@
 "use strict";
 
-// PRWatch's page: the status bar, the on/off switch, the open PRs per project with their taps, and the settings.
+// PRWatch's page: the status bar, the on/off switch, the open PRs per root and project with their taps, and the
+// settings (the shared ones and a section per root kind).
 // Every message is a fixed text from the maps below: never server, PR or exception text. PR text is set through
 // textContent only.
 
@@ -29,6 +30,13 @@ const JobId = /^[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\.[0-9a-f]{12}4[0-9a-f]
 const MaxReuseReasons = 5;
 const MaxNits = 20;
 
+// The root kinds of PRWatch's fixed table, in its order, with the label each PR row and settings section shows.
+const RootKinds = ["claude", "game"];
+const RootLabels = {
+  claude: "Claude",
+  game: "Game",
+};
+
 const Texts = {
   sent: "Sent",
   loading: "Loading…",
@@ -53,6 +61,8 @@ const Texts = {
   onlyNits: "only nits",
   oneNit: "1 nit goes to the backlog when it merges",
   manyNits: " nits go to the backlog when it merges",
+  oneNitAlone: "1 nit goes to the backlog when it merges on its own",
+  manyNitsAlone: " nits go to the backlog when it merges on its own",
   current: "current",
   outdated: "outdated",
   tests: "tests ",
@@ -80,6 +90,7 @@ const Texts = {
   noChanges: "Nothing changed.",
   defaultMode: "Default mode",
   effectiveMode: "Reviews run in mode ",
+  rootError: " root: ",
   job: "job ",
   release: "release",
   needsRework: "needs rework",
@@ -92,7 +103,8 @@ const Texts = {
 
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
 const RequestErrors = {
-  invalid_request: "PRWatch could not take this request. Check the factory root in the settings.",
+  invalid_request: "PRWatch could not take this request. Check the factory roots in the settings.",
+  root_not_ready: "PRWatch does not start reviews of this root yet. Nothing was sent.",
   unknown_pr: "This pull request is no longer open. The list has been reloaded.",
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
   base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
@@ -105,16 +117,12 @@ const SettingsErrors = {
   save_failed: "PRWatch could not save the settings. Try again.",
 };
 
-// The fixed text for each field invalid_settings can name.
+// The fixed text for each shared field invalid_settings can name; "roots" is a root section of the wrong shape.
 const SettingsFieldErrors = {
-  enabled: "Watching needs a factory root and a claude path in the settings.",
-  factoryRoot: "Enter the absolute path of a folder with factory/tools/job.py and factory/modes.json.",
-  projects: "Choose projects the factory knows, or none for every project.",
+  enabled: "Watching needs at least one factory root and a claude path in the settings.",
+  roots: "PRWatch does not know one of the root settings. Reload the page.",
   pollMinutes: "Enter whole minutes from 1 to 60.",
   quietMinutes: "Enter whole minutes from 0 to 120.",
-  autoReviewTrusted: "Turn this on or off.",
-  autoMergeTrusted: "Turn this on or off.",
-  reviewerMode: "Choose a mode from factory/modes.json.",
   maxBudgetUsd: "Enter an amount from 0.1 to 20.",
   brakeFiveHourPercent: "Enter a percentage from 1 to 100.",
   brakeSevenDayPercent: "Enter a percentage from 1 to 100.",
@@ -125,8 +133,17 @@ const SettingsFieldErrors = {
   _unknown: "PRWatch does not know one of the settings. Reload the page.",
 };
 
-// Shown next to the factory root when a change of another field fails because the stored root is invalid.
-const FactoryRootFirst = "Fix the factory root first: the stored one is not valid, so no other setting can be saved.";
+// The fixed text for each field of a root that invalid_settings can name as roots.<kind>.<field>.
+const RootFieldErrors = {
+  path: "Enter the absolute path of a folder with factory/tools/job.py and factory/modes.json, or leave it empty.",
+  projects: "Choose projects this root knows, or none for every project.",
+  reviewerMode: "Choose a mode from this root's factory/modes.json.",
+  autoReviewTrusted: "Turn this on or off.",
+  autoMergeTrusted: "Save the new root first, then turn this on in a later save.",
+};
+
+// Shown next to a root's path when a change of another field fails because the stored path is invalid.
+const FactoryRootFirst = "Fix this factory root first: the stored one is not valid, so no other setting can be saved.";
 
 const NetworkError = "Can't reach PRWatch. Check the connection and try again.";
 const ErrorFallback = "Something went wrong. Try again.";
@@ -201,15 +218,17 @@ const Requests = {
 // Shown for a request the last run already used (requestUnused): only a new tap sends it again.
 const RequestUnused = "The last run did not use this request. Tap again to send it once more.";
 
-// Why a PR waits for its review (waiting): the check before the run failed.
+// Why a PR waits for its review (waiting): the check before the run failed, or its root starts no runs yet.
 const Waitings = {
   unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
   timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
+  root_not_ready: "Reviews of this root start once its permission lists are pinned",
 };
 
 // Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.
 const BaseRefusedFactory = "PRWatch reviews only pull requests into main here. Change the base branch on GitHub.";
 const BaseRefusedProject = "PRWatch reviews only pull requests into develop here. Change the base branch on GitHub.";
+const BaseRefusedGame = "PRWatch reviews only pull requests into develop or main here. Change the base branch on GitHub.";
 
 const Fallback = "unknown";
 
@@ -217,16 +236,22 @@ const NumberFields = [
   "pollMinutes", "quietMinutes", "maxBudgetUsd", "brakeFiveHourPercent", "brakeSevenDayPercent",
   "brakeFiveHourUsd", "brakeSevenDayUsd", "brakeRunsPerHour",
 ];
-const CheckFields = ["autoReviewTrusted", "autoMergeTrusted"];
-const TextFields = ["factoryRoot", "claudePath"];
+const TextFields = ["claudePath"];
+// The fields of each root section, by kind of input.
+const RootCheckFields = ["autoReviewTrusted", "autoMergeTrusted"];
 
 let refreshTimer = null;
-// The one armed Consent or Merge button: { project, number, action, headSha, until }, its button as last drawn,
+// The one armed Consent or Merge button: { root, project, number, action, headSha, until }, its button as last drawn,
 // and the timer that disarms it.
 let armed = null;
 let armedButton = null;
 let armTimer = null;
 let loadedSettings = null;
+
+// The label of a known root kind, else null.
+function rootLabel(kind) {
+  return typeof kind === "string" && RootKinds.includes(kind) ? RootLabels[kind] : null;
+}
 
 // A fixed text from map for code, else fallback; never the code itself.
 function textFor(map, code, fallback) {
@@ -314,10 +339,23 @@ function renderStatus(status) {
     errorLine.classList.remove("warn");
   }
 
+  // Each failed root's poll error, a fixed text per kind and code.
+  const rootErrors = document.getElementById("status-root-errors");
+  rootErrors.replaceChildren();
+  const failedRoots = status && status.rootErrors && typeof status.rootErrors === "object" ? status.rootErrors : {};
+  for (const kind of RootKinds) {
+    const failed = Object.prototype.hasOwnProperty.call(failedRoots, kind) ? failedRoots[kind] : null;
+    if (failed && typeof failed.code === "string") {
+      rootErrors.append(element("li", "", RootLabels[kind] + Texts.rootError
+        + textFor(StatusErrors, failed.code, ErrorFallback)));
+    }
+  }
+
   const skipped = document.getElementById("status-skipped");
   skipped.replaceChildren();
   for (const skip of Array.isArray(status && status.skipped) ? status.skipped : []) {
-    skipped.append(element("li", "", Texts.skipped + capped(skip.project, 64) + ": " +
+    const label = rootLabel(skip.root);
+    skipped.append(element("li", "", Texts.skipped + (label ? label + " · " : "") + capped(skip.project, 64) + ": " +
       textFor(SkipReasons, skip.reason, Fallback)));
   }
 }
@@ -348,13 +386,20 @@ function nitsOnly(round) {
     && Number.isInteger(round.nits) && round.nits >= 1 && round.nits <= MaxNits;
 }
 
-// The nit line of a nit-only round the user can merge, from fixed texts and the checked count only.
+// The nit line of a nit-only round the user can merge, or that merges on its own (mergesAlone), from fixed
+// texts and the checked count only.
 function nitsText(pr) {
   const actions = Array.isArray(pr.actions) ? pr.actions : [];
-  if (!actions.includes("merge") || !nitsOnly(pr.round)) {
+  if (!nitsOnly(pr.round)) {
     return "";
   }
-  return pr.round.nits === 1 ? Texts.oneNit : String(pr.round.nits) + Texts.manyNits;
+  if (actions.includes("merge")) {
+    return pr.round.nits === 1 ? Texts.oneNit : String(pr.round.nits) + Texts.manyNits;
+  }
+  if (pr.mergesAlone === true) {
+    return pr.round.nits === 1 ? Texts.oneNitAlone : String(pr.round.nits) + Texts.manyNitsAlone;
+  }
+  return "";
 }
 
 function roundText(round) {
@@ -393,7 +438,7 @@ function runText(run) {
   return parts.join(" · ");
 }
 
-// Posts a tap to its route: only the rendered row's project, number and head (Consent adds consent: true, Review
+// Posts a tap to its route: only the rendered row's root, project, number and head (Consent adds consent: true, Review
 // consent: false).
 function sendRequest(action, body) {
   const options = {
@@ -415,7 +460,8 @@ function sendRequest(action, body) {
 let sent = null;
 
 function isSent(pr) {
-  return sent !== null && sent.project === pr.project && sent.number === pr.number && sent.headSha === pr.headSha;
+  return sent !== null && sent.root === pr.root && sent.project === pr.project && sent.number === pr.number
+    && sent.headSha === pr.headSha;
 }
 
 function clearSentIfDone(prs) {
@@ -430,7 +476,7 @@ function clearSentIfDone(prs) {
 
 async function tap(action, pr) {
   showMessage("request-error", "");
-  const body = { project: pr.project, number: pr.number, headSha: pr.headSha };
+  const body = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };
   if (action === "consent") {
     body.consent = true;
   } else if (action === "review") {
@@ -449,7 +495,7 @@ async function tap(action, pr) {
     const error = await readJson(response);
     showMessage("request-error", textFor(RequestErrors, error && error.error, ErrorFallback));
   } else {
-    sent = { project: pr.project, number: pr.number, headSha: pr.headSha };
+    sent = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };
   }
   await refresh();
 }
@@ -474,7 +520,8 @@ function confirmMerge(release) {
 }
 
 function armedForPr(action, pr) {
-  return armed !== null && armed.project === pr.project && armed.number === pr.number && armed.action === action;
+  return armed !== null && armed.root === pr.root && armed.project === pr.project && armed.number === pr.number
+    && armed.action === action;
 }
 
 function armedFor(action, pr) {
@@ -524,7 +571,7 @@ function actionButton(action, pr) {
     // Consent and Merge need a second tap that names the head, within ArmSeconds of the first.
     if (!armedFor(action, pr)) {
       disarm();
-      armed = { project: pr.project, number: pr.number, action: action, headSha: pr.headSha,
+      armed = { root: pr.root, project: pr.project, number: pr.number, action: action, headSha: pr.headSha,
         release: pr.release === true, until: Date.now() + ArmSeconds * 1000 };
       armedButton = button;
       button.dataset.armed = "yes";
@@ -625,6 +672,14 @@ function failedNext(pr) {
   return pr.run.willRetry === true ? Texts.retries : Texts.waitsForTap;
 }
 
+// The base line of a refused PR: the rule of its root kind, never the base's own name.
+function baseRefusedText(pr) {
+  if (pr.root === "game") {
+    return BaseRefusedGame;
+  }
+  return pr.project === "factory" ? BaseRefusedFactory : BaseRefusedProject;
+}
+
 function prRow(pr) {
   const row = element("li", "pr");
   const head = element("p", "pr-head");
@@ -642,6 +697,7 @@ function prRow(pr) {
   row.append(head);
 
   const meta = element("p", "pr-meta");
+  meta.append(element("span", "chip chip-root", rootLabel(pr.root)));
   meta.append(element("span", "", Texts.by + capped(pr.author, MaxAuthor)));
   meta.append(element("span", pr.trusted === true ? "chip chip-trusted" : "chip chip-untrusted",
     pr.trusted === true ? Texts.trusted : Texts.untrusted));
@@ -681,7 +737,7 @@ function prRow(pr) {
     }
   }
   if (pr.baseRefused === true) {
-    row.append(element("p", "pr-base", pr.project === "factory" ? BaseRefusedFactory : BaseRefusedProject));
+    row.append(element("p", "pr-base", baseRefusedText(pr)));
   }
   if (pr.waiting) {
     row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
@@ -713,7 +769,7 @@ function renderPrs(body) {
   const list = document.getElementById("prs");
   list.replaceChildren();
   const prs = (body && Array.isArray(body.prs) ? body.prs : [])
-    .filter(pr => pr && typeof pr.project === "string" && Number.isInteger(pr.number)
+    .filter(pr => pr && rootLabel(pr.root) !== null && typeof pr.project === "string" && Number.isInteger(pr.number)
       && typeof pr.headSha === "string" && Sha.test(pr.headSha));
   clearSentIfDone(prs);
   if (prs.length === 0) {
@@ -721,12 +777,14 @@ function renderPrs(body) {
     return;
   }
   let group = null;
+  let root = null;
   let project = null;
   for (const pr of prs) {
-    if (pr.project !== project) {
+    if (pr.root !== root || pr.project !== project) {
+      root = pr.root;
       project = pr.project;
       const section = element("section", "pr-project");
-      section.append(element("h2", "", capped(project, 64)));
+      section.append(element("h2", "", rootLabel(root) + " · " + capped(project, 64)));
       group = element("ul", "pr-list");
       section.append(group);
       list.append(section);
@@ -755,11 +813,21 @@ function field(name) {
   return document.getElementById("field-" + name);
 }
 
+// The input of a root's field: field-roots-<kind>-<name>.
+function rootField(kind, name) {
+  return field("roots-" + kind + "-" + name);
+}
+
 function clearFieldErrors() {
   for (const name of Object.keys(SettingsFieldErrors)) {
     const node = document.getElementById("error-" + name);
     if (node) {
       showMessage("error-" + name, "");
+    }
+  }
+  for (const kind of RootKinds) {
+    for (const name of Object.keys(RootFieldErrors)) {
+      showMessage("error-roots-" + kind + "-" + name, "");
     }
   }
   showMessage("settings-error", "");
@@ -793,13 +861,18 @@ function fillSettings(view) {
   for (const name of NumberFields) {
     field(name).value = typeof view[name] === "number" ? String(view[name]) : "";
   }
-  for (const name of CheckFields) {
-    field(name).checked = view[name] === true;
+  const roots = view.roots && typeof view.roots === "object" ? view.roots : {};
+  for (const kind of RootKinds) {
+    const root = Object.prototype.hasOwnProperty.call(roots, kind) && roots[kind] ? roots[kind] : {};
+    rootField(kind, "path").value = typeof root.path === "string" ? root.path : "";
+    for (const name of RootCheckFields) {
+      rootField(kind, name).checked = root[name] === true;
+    }
+    fillOptions(rootField(kind, "projects"), root.knownProjects, root.projects);
+    fillOptions(rootField(kind, "reviewerMode"), root.knownModes, root.reviewerMode, Texts.defaultMode);
+    showMessage("effective-mode-" + kind,
+      typeof root.effectiveMode === "string" ? Texts.effectiveMode + capped(root.effectiveMode, 64) : "");
   }
-  fillOptions(field("projects"), view.knownProjects, view.projects);
-  fillOptions(field("reviewerMode"), view.knownModes, view.reviewerMode, Texts.defaultMode);
-  showMessage("effective-mode",
-    typeof view.effectiveMode === "string" ? Texts.effectiveMode + capped(view.effectiveMode, 64) : "");
 }
 
 // The form's values, or null with the bad number fields marked.
@@ -819,14 +892,55 @@ function formValues() {
     }
     values[name] = number;
   }
-  for (const name of CheckFields) {
-    values[name] = field(name).checked;
+  values.roots = {};
+  for (const kind of RootKinds) {
+    const root = {};
+    const path = rootField(kind, "path").value.trim();
+    root.path = path === "" ? null : path;
+    const projects = Array.from(rootField(kind, "projects").selectedOptions, option => option.value);
+    root.projects = projects.length === 0 ? null : projects;
+    const mode = rootField(kind, "reviewerMode").value;
+    root.reviewerMode = mode === "" ? null : mode;
+    for (const name of RootCheckFields) {
+      root[name] = rootField(kind, name).checked;
+    }
+    values.roots[kind] = root;
   }
-  const projects = Array.from(field("projects").selectedOptions, option => option.value);
-  values.projects = projects.length === 0 ? null : projects;
-  const mode = field("reviewerMode").value;
-  values.reviewerMode = mode === "" ? null : mode;
   return valid ? values : null;
+}
+
+// The root fields of values that differ from the loaded settings, per kind; a kind without a change is left out.
+function changedRoots(values) {
+  const loaded = loadedSettings.roots && typeof loadedSettings.roots === "object" ? loadedSettings.roots : {};
+  const changes = {};
+  for (const kind of RootKinds) {
+    const before = Object.prototype.hasOwnProperty.call(loaded, kind) && loaded[kind] ? loaded[kind] : {};
+    for (const name of Object.keys(values.roots[kind])) {
+      const value = values.roots[kind][name];
+      if (JSON.stringify(value) !== JSON.stringify(before[name] === undefined ? null : before[name])) {
+        changes[kind] = changes[kind] || {};
+        changes[kind][name] = value;
+      }
+    }
+  }
+  return changes;
+}
+
+// The error line of a field name: a shared field, or roots.<kind>.<field> of a known kind and field; else null.
+function errorFor(name) {
+  if (typeof name !== "string") {
+    return null;
+  }
+  if (Object.prototype.hasOwnProperty.call(SettingsFieldErrors, name) && document.getElementById("error-" + name)) {
+    return { id: "error-" + name, text: SettingsFieldErrors[name] };
+  }
+  const parts = name.split(".");
+  if (parts.length === 3 && parts[0] === "roots" && RootKinds.includes(parts[1])
+    && Object.prototype.hasOwnProperty.call(RootFieldErrors, parts[2])) {
+    return { id: "error-roots-" + parts[1] + "-" + parts[2], text: RootFieldErrors[parts[2]], kind: parts[1],
+      field: parts[2] };
+  }
+  return null;
 }
 
 // Shows the fixed texts of a failed settings POST; changed holds the fields the POST sent.
@@ -839,15 +953,22 @@ async function showSettingsError(response, changed, messageId) {
     return;
   }
   for (const name of fields) {
+    const target = errorFor(name);
     if (name === "enabled" && messageId === "switch-error") {
       showMessage("switch-error", SettingsFieldErrors.enabled);
-    } else if (name === "factoryRoot" && !Object.prototype.hasOwnProperty.call(changed, "factoryRoot")) {
-      showMessage("error-factoryRoot", FactoryRootFirst);
-    } else if (typeof name === "string" && Object.prototype.hasOwnProperty.call(SettingsFieldErrors, name)
-      && document.getElementById("error-" + name)) {
-      showMessage("error-" + name, SettingsFieldErrors[name]);
+    } else if (target && target.field === "path" && !sentRootPath(changed, target.kind)) {
+      showMessage(target.id, FactoryRootFirst);
+    } else if (target) {
+      showMessage(target.id, target.text);
     }
   }
+}
+
+// True when the POST sent a path for the root of kind.
+function sentRootPath(changed, kind) {
+  const roots = changed && changed.roots;
+  return Boolean(roots && Object.prototype.hasOwnProperty.call(roots, kind)
+    && Object.prototype.hasOwnProperty.call(roots[kind], "path"));
 }
 
 function postSettings(changes) {
@@ -875,9 +996,16 @@ async function saveSettings(event) {
   // Only the fields that changed are sent.
   const changes = {};
   for (const name of Object.keys(values)) {
+    if (name === "roots") {
+      continue;
+    }
     if (JSON.stringify(values[name]) !== JSON.stringify(loadedSettings[name] === undefined ? null : loadedSettings[name])) {
       changes[name] = values[name];
     }
+  }
+  const roots = changedRoots(values);
+  if (Object.keys(roots).length > 0) {
+    changes.roots = roots;
   }
   if (Object.keys(changes).length === 0) {
     showMessage("settings-status", Texts.noChanges);
