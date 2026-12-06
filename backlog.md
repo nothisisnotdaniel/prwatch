@@ -74,4 +74,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [ ] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64)
 - [ ] [#72](backlog/072-require-passed-tests-before-offering-merge.md) Require passed tests before offering Merge
 - [ ] [#73](backlog/073-per-root-lastpoll-in-the-status.md) Per-root lastPoll in the status
-- [ ] [#74](backlog/074-pin-the-game-pr-argv-and.md) Pin the /game pr argv and permission lists so game PR reviews can start
+- [x] [#74](backlog/074-pin-the-game-pr-argv-and.md) Pin the /game pr argv and permission lists so game PR reviews can start → 574-game-pr-argv-pin.ffac1183f92c4657a4af9a9935112c07
