@@ -72,3 +72,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [?] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean
 - [?] [#70](backlog/070-let-a-merge-tap-pass-the.md) Let a Merge tap pass the runs-per-hour brake
 - [ ] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64)
+- [ ] [#72](backlog/072-require-passed-tests-before-offering-merge.md) Require passed tests before offering Merge
