@@ -607,6 +607,69 @@ public sealed class StatusTests
         }
     }
 
+    // --- job 572: nits and nitsOnly survive a restart, checked again --------------------------------------
+
+    [Fact]
+    public void NitsAndNitsOnly_SurviveARestart()
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        StatusStore store = new(folder.Path, new FakeClock(FakeClock.DefaultNow));
+        PrStatus pr = new()
+        {
+            Project = "Alpha",
+            Number = 4,
+            Title = "T",
+            Author = "a",
+            HeadSha = head,
+            HeadSeenAt = FakeClock.DefaultNow,
+            Trusted = false,
+            Round = new RoundStatus { K = 1, HeadSha = head, Current = true, Clean = false, NitsOnly = true, Nits = 7 },
+        };
+        store.Update(status => status with { Prs = [pr] });
+
+        PrStatus loaded = Assert.Single(new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current.Prs);
+
+        Assert.True(loaded.Round!.NitsOnly);
+        Assert.Equal(7, loaded.Round.Nits);
+    }
+
+    // clean, stored round part → loaded NitsOnly, loaded Nits
+    [Theory]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":true", true, 2)]
+    [InlineData(false, "", false, null)]
+    [InlineData(false, "\"nits\":0,\"nitsOnly\":true", false, 0)]
+    [InlineData(false, "\"nits\":21,\"nitsOnly\":true", false, null)]
+    [InlineData(false, "\"nits\":-3,\"nitsOnly\":true", false, null)]
+    [InlineData(false, "\"nits\":2.5,\"nitsOnly\":true", false, null)]
+    [InlineData(false, "\"nits\":\"2\",\"nitsOnly\":true", false, null)]
+    [InlineData(false, "\"nits\":{},\"nitsOnly\":true", false, null)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":\"true\"", false, 2)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":1", false, 2)]
+    [InlineData(false, "\"nits\":2,\"nitsOnly\":[true]", false, 2)]
+    [InlineData(true, "\"nits\":2,\"nitsOnly\":true", false, 2)]
+    public void TamperedNitsOrNitsOnly_LoadAsNotNitOnly_AndThePrStays(bool clean, string roundPart, bool nitsOnly,
+        int? nits)
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        File.WriteAllText(Path.Combine(folder.Path, "status.json"),
+            "{\"lastPoll\":\"2026-11-26T09:00:00.000Z\",\"prs\":[{\"project\":\"Alpha\",\"number\":4,"
+            + "\"title\":\"T\",\"author\":\"a\",\"url\":null,\"headSha\":\"" + head + "\","
+            + "\"headSeenAt\":\"2026-11-26T08:00:00.000Z\",\"trusted\":false,\"request\":null,"
+            + "\"round\":{\"k\":1,\"headSha\":\"" + head + "\",\"current\":true,\"clean\":" + (clean ? "true" : "false")
+            + (roundPart.Length == 0 ? "" : "," + roundPart) + "}}]}");
+
+        Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
+
+        PrStatus pr = Assert.Single(loaded.Prs);
+        Assert.Equal(4, pr.Number);
+        Assert.NotNull(pr.Round);
+        Assert.Equal(clean, pr.Round.Clean);
+        Assert.Equal(nitsOnly, pr.Round.NitsOnly);
+        Assert.Equal(nits, pr.Round.Nits);
+    }
+
     [Fact]
     public void StoredReuseReasons_AreSanitizedAgainOnLoad()
     {

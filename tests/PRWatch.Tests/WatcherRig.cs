@@ -168,9 +168,12 @@ internal sealed class WatcherRig : IDisposable
         };
     }
 
-    public static JsonObject Round(int k, string head, bool current, bool clean = false, bool commented = false)
+    /// <summary>A round as <c>job.py pr poll</c> prints it; <c>nits</c> and <c>nitsOnly</c> only when given, as an
+    /// older <c>job.py</c> leaves them out.</summary>
+    public static JsonObject Round(int k, string head, bool current, bool clean = false, bool commented = false,
+        int? nits = null, bool? nitsOnly = null)
     {
-        return new JsonObject
+        JsonObject round = new()
         {
             ["k"] = k,
             ["headSha"] = head,
@@ -181,6 +184,17 @@ internal sealed class WatcherRig : IDisposable
             ["clean"] = clean,
             ["problems"] = new JsonArray(),
         };
+        if (nits is { } count)
+        {
+            round["nits"] = count;
+        }
+
+        if (nitsOnly is { } only)
+        {
+            round["nitsOnly"] = only;
+        }
+
+        return round;
     }
 
     /// <summary>True while a process with this id runs.</summary>

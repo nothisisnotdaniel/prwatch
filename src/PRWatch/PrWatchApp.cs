@@ -186,10 +186,10 @@ internal static class PrWatchApp
     }
 
     /// <summary>The PR list as the web app shows it: <c>{"prs":[…]}</c> ordered by project then number, each PR
-    /// with its job, release flag, rework command and round (with its <c>reuse</c>), its last run (whether it was
-    /// for the PR's head, failed, was or will be retried, and its reason; from <c>runs[&lt;project&gt;-&lt;n&gt;]</c>,
-    /// only for a valid key) and the taps of <see cref="PrActions.For"/>. A run of no listed PR never
-    /// appears.</summary>
+    /// with its job, release flag, rework command and round (with its <c>reuse</c>, <c>nitsOnly</c> and
+    /// <c>nits</c>), its last run (whether it was for the PR's head, failed, was or will be retried, and its reason;
+    /// from <c>runs[&lt;project&gt;-&lt;n&gt;]</c>, only for a valid key) and the taps of
+    /// <see cref="PrActions.For"/>. A run of no listed PR never appears.</summary>
     public static JsonObject PrsView(Status status, Settings settings)
     {
         ArgumentNullException.ThrowIfNull(status);
@@ -228,6 +228,8 @@ internal static class PrWatchApp
                         ["clean"] = round.Clean,
                         ["tests"] = round.Tests,
                         ["mergeable"] = round.Mergeable,
+                        ["nitsOnly"] = PrRules.IsNitsOnly(round),
+                        ["nits"] = PrRules.IsNits(round.Nits) ? round.Nits : null,
                         ["reuse"] = PrRules.IsReuse(round.Reuse)
                             ? new JsonObject
                             {

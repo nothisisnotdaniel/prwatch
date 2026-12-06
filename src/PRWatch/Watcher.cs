@@ -739,6 +739,8 @@ internal sealed class Watcher : BackgroundService
             Mergeable = ReadBool(value, "mergeable"),
             Commented = ReadBool(value, "commented") ?? false,
             Reuse = PrRules.ReadReuse(value),
+            NitsOnly = PrRules.ReadNitsOnly(value),
+            Nits = PrRules.ReadNits(value),
         };
         return true;
     }

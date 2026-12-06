@@ -236,6 +236,14 @@ internal sealed record RoundStatus
 
     /// <summary>The round's <c>pr reuse</c> outcome (<see cref="PrRules.ReadReuse"/>), or <c>null</c>.</summary>
     public ReuseStatus? Reuse { get; init; }
+
+    /// <summary>True only for a round with no problem but nits (<see cref="PrRules.ReadNitsOnly"/>): it merges
+    /// only on a Merge tap, never on auto-merge alone.</summary>
+    public bool NitsOnly { get; init; }
+
+    /// <summary>The round's nit count from the poll when it is an integer from 0 to <see cref="PrRules.MaxNits"/>
+    /// (<see cref="PrRules.ReadNits"/>), else <c>null</c>.</summary>
+    public int? Nits { get; init; }
 }
 
 /// <summary>A project the last poll could not read or the watcher leaves alone, with a fixed reason code.</summary>
@@ -398,6 +406,9 @@ internal static partial class PrRules
 
     /// <summary>The most <c>pr reuse</c> reasons a round keeps.</summary>
     public const int MaxReuseReasons = 5;
+
+    /// <summary>The most nits a round may report; a larger count is not trusted.</summary>
+    public const int MaxNits = 20;
 
     public static readonly string[] Requests = ["review", "merge", "cancel"];
 
@@ -602,6 +613,44 @@ internal static partial class PrRules
             .Select(reason => RunReason.Sanitize(reason.GetString()))
             .OfType<string>()];
         return new ReuseStatus { Reused = false, Reasons = kept };
+    }
+
+    /// <summary>A nit count PRWatch keeps: from 0 to <see cref="MaxNits"/>.</summary>
+    public static bool IsNits(int? nits)
+    {
+        return nits is >= 0 and <= MaxNits;
+    }
+
+    /// <summary>True when the round is nit-only by the rule <see cref="ReadNitsOnly"/> applies: not clean, marked
+    /// nit-only and with 1 to <see cref="MaxNits"/> nits.</summary>
+    public static bool IsNitsOnly(RoundStatus? round)
+    {
+        return round is { Clean: false, NitsOnly: true, Nits: >= 1 and <= MaxNits };
+    }
+
+    /// <summary>The round object's <c>nits</c> when it is a JSON integer from 0 to <see cref="MaxNits"/>, else
+    /// <c>null</c>.</summary>
+    public static int? ReadNits(JsonElement round)
+    {
+        return round.ValueKind == JsonValueKind.Object
+            && round.TryGetProperty("nits", out JsonElement value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out int nits)
+            && IsNits(nits)
+                ? nits
+                : null;
+    }
+
+    /// <summary>True only when the round object's <c>clean</c> is the JSON value <c>false</c>, its <c>nitsOnly</c>
+    /// is the JSON value <c>true</c> and its <c>nits</c> is an integer from 1 to <see cref="MaxNits"/>.</summary>
+    public static bool ReadNitsOnly(JsonElement round)
+    {
+        return round.ValueKind == JsonValueKind.Object
+            && round.TryGetProperty("clean", out JsonElement clean)
+            && clean.ValueKind == JsonValueKind.False
+            && round.TryGetProperty("nitsOnly", out JsonElement value)
+            && value.ValueKind == JsonValueKind.True
+            && ReadNits(round) is >= 1;
     }
 
     /// <summary>A stored PR that keeps every rule (used when <c>status.json</c> is loaded).</summary>
