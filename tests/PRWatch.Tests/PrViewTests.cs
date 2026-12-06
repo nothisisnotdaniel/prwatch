@@ -91,7 +91,8 @@ public sealed class PrViewTests
             + "\"url\":\"https://github.com/owner/repo/pull/12\",\"trusted\":true,\"headSha\":\"" + HeadA + "\","
             + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"waiting\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
-            + "\"round\":{\"k\":2,\"current\":true,\"clean\":true,\"tests\":\"pass\",\"mergeable\":true,\"reuse\":null},"
+            + "\"round\":{\"k\":2,\"current\":true,\"clean\":true,\"tests\":\"pass\",\"mergeable\":true,\"nitsOnly\":false,"
+            + "\"nits\":null,\"reuse\":null},"
             + "\"run\":{\"startedAt\":\"2026-11-26T09:50:00.000Z\",\"endedAt\":\"2026-11-26T09:58:00.000Z\","
             + "\"result\":\"ok\",\"costUsd\":0.42,\"current\":true,\"failed\":false,\"retried\":false,"
             + "\"willRetry\":false,\"reason\":null},\"actions\":[\"merge\",\"cancel\"]}",
@@ -413,6 +414,127 @@ public sealed class PrViewTests
         Assert.Equal("[\"merge\"]", prs[0].GetProperty("actions").GetRawText());
         Assert.False(prs[1].GetProperty("release").GetBoolean());
         Assert.Equal("[]", prs[1].GetProperty("actions").GetRawText());
+    }
+
+    // --- job 572: a nit-only round offers Merge, never auto-merge ---------------------------------------
+
+    // trusted, autoMerge, round, request, unused, refused, stage → expected taps
+    [Theory]
+    [InlineData(false, false, "nits", null, false, false, null, "merge")]
+    [InlineData(false, true, "nits", null, false, false, null, "merge")]
+    [InlineData(true, false, "nits", null, false, false, null, "merge")]
+    [InlineData(true, true, "nits", null, false, false, null, "merge")]
+    [InlineData(true, true, "nits", null, false, false, "review", "merge,cancel")]
+    [InlineData(false, false, "nits-no-tests", null, false, false, null, "consent,merge")]
+    [InlineData(true, true, "nits-not-current", null, false, false, null, "review")]
+    [InlineData(false, true, "nits-not-current", null, false, false, null, "consent")]
+    [InlineData(true, true, "problem", null, false, false, null, "")]
+    [InlineData(false, false, "problem", null, false, false, null, "")]
+    [InlineData(true, false, "nits-zero", null, false, false, null, "")]
+    [InlineData(true, false, "nits-too-many", null, false, false, null, "")]
+    [InlineData(true, false, "nits-unknown", null, false, false, null, "")]
+    [InlineData(true, true, "clean", null, false, false, null, "")]
+    [InlineData(true, false, "clean", null, false, false, null, "merge")]
+    [InlineData(false, true, "clean", null, false, false, null, "merge")]
+    [InlineData(true, true, "nits", null, false, true, null, "")]
+    [InlineData(false, false, "nits", null, false, true, "review", "cancel")]
+    [InlineData(true, true, "nits", "merge", false, false, null, "")]
+    [InlineData(false, false, "nits", "review", false, false, "review", "")]
+    [InlineData(true, true, "nits", "merge", true, false, null, "merge")]
+    [InlineData(false, false, "nits", "review", true, false, "review", "merge,cancel")]
+    public void For_NitOnlyRound_OffersMerge_ForEveryAuthor_OnlyWhenCurrent(bool trusted, bool autoMerge, string round,
+        string? request, bool unused, bool refused, string? stage, string expected)
+    {
+        RoundStatus current = new()
+        {
+            K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, Tests = "pass", NitsOnly = true, Nits = 2,
+        };
+        RoundStatus status = round switch
+        {
+            "nits-no-tests" => current with { Tests = null },
+            "nits-not-current" => current with { HeadSha = HeadB, Current = false },
+            "problem" => current with { NitsOnly = false, Nits = 0 },
+            "nits-zero" => current with { Nits = 0 },
+            "nits-too-many" => current with { Nits = PrRules.MaxNits + 1 },
+            "nits-unknown" => current with { Nits = null },
+            "clean" => current with { Clean = true, NitsOnly = false, Nits = 0 },
+            _ => current,
+        };
+        PrStatus pr = Pr("Alpha", 1, trusted, status) with
+        {
+            Request = request, RequestUnused = unused, BaseRefused = refused, Stage = stage,
+        };
+
+        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { AutoMergeTrusted = autoMerge })));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void For_CurrentCommentedNitOnlyRound_AlwaysOffersMerge(bool trusted, bool release, bool autoMerge)
+    {
+        RoundStatus round = new()
+        {
+            K = 3, HeadSha = HeadA, Current = true, Clean = false, Commented = true, Tests = "pass", NitsOnly = true, Nits = 1,
+        };
+        PrStatus pr = Pr("Alpha", 1, trusted, round) with { Release = release };
+
+        Assert.Contains(PrActions.Merge, PrActions.For(pr, new Settings { AutoMergeTrusted = autoMerge }));
+        Assert.Equal(release, (bool)PrWatchApp.PrsView(new Status { Prs = [pr] },
+            new Settings { AutoMergeTrusted = autoMerge })["prs"]![0]!["release"]!);
+    }
+
+    [Fact]
+    public async Task Get_NitOnlyRound_ShowsNitsOnlyAndNits_AndOffersMerge_WithAutoMergeOn()
+    {
+        using PrWatchFactory factory = new();
+        RoundStatus nits = new()
+        {
+            K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, Tests = "pass", NitsOnly = true, Nits = 3,
+        };
+        RoundStatus clean = new() { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass", Nits = 0 };
+        WriteStatus(factory, new Status
+        {
+            Prs =
+            [
+                Pr("Alpha", 1, trusted: true, nits),
+                Pr("Alpha", 2, trusted: true, clean),
+                Pr("Alpha", 3, trusted: false, nits) with { Release = true },
+            ],
+        });
+        File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName),
+            "{\"autoMergeTrusted\":true}");
+        using HttpClient client = await Start(factory);
+
+        using JsonDocument document = JsonDocument.Parse(await client.GetStringAsync(Route));
+
+        JsonElement[] prs = [.. document.RootElement.GetProperty("prs").EnumerateArray()];
+        Assert.True(prs[0].GetProperty("round").GetProperty("nitsOnly").GetBoolean());
+        Assert.Equal(3, prs[0].GetProperty("round").GetProperty("nits").GetInt32());
+        Assert.Equal("[\"merge\"]", prs[0].GetProperty("actions").GetRawText());
+        Assert.False(prs[1].GetProperty("round").GetProperty("nitsOnly").GetBoolean());
+        Assert.Equal(0, prs[1].GetProperty("round").GetProperty("nits").GetInt32());
+        Assert.Equal("[]", prs[1].GetProperty("actions").GetRawText());
+        Assert.True(prs[2].GetProperty("round").GetProperty("nitsOnly").GetBoolean());
+        Assert.Equal("[\"merge\"]", prs[2].GetProperty("actions").GetRawText());
+    }
+
+    [Fact]
+    public void View_RoundWithoutNits_ShowsNitsOnlyFalse_AndNitsNull()
+    {
+        RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, NitsOnly = true };
+
+        JsonNode view = PrWatchApp.PrsView(new Status { Prs = [Pr("Alpha", 1, round: round)] }, new Settings())["prs"]![0]!;
+
+        Assert.False((bool)view["round"]!["nitsOnly"]!);
+        Assert.Null(view["round"]!["nits"]);
+        Assert.Equal("[]", view["actions"]!.ToJsonString());
     }
 
     private static PrStatus Pr(string project, int number, bool trusted = true, RoundStatus? round = null)

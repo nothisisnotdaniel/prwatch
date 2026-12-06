@@ -19,7 +19,7 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [x] [#10](backlog/010-create-the-github-repo-nothisisnotdaniel-prwatch.md) Create the GitHub repo nothisisnotdaniel/prwatch and push develop
 - [x] [#34](backlog/034-switch-prwatch-to-roomkit-0-1.md) Switch PRWatch to RoomKit 0.1.0 from the roomkit repo → 432-roomkit-github-packages.9be0ff12fcfa4691be4c66d09b589556
 - [x] [#50](backlog/050-skip-the-ci-tests-for-backlog.md) Skip the CI tests for backlog and lessons changes (after: factory#85) → 522-ci-skip-backlog-lessons.4ee6b3e3fa134dbb8a992d6132aa3bd5
-- [ ] [#42](backlog/042-keep-the-login-state-after-an.md) Keep the login state after an error run that had an auth result
+- [x] [#42](backlog/042-keep-the-login-state-after-an.md) Keep the login state after an error run that had an auth result → 565-keep-login-state-error.1c7af590af0144a6869052476eb29e98
 - [x] [#11](backlog/011-test-prwatch-end-to-end-with.md) Test PRWatch end to end with a real PR (after: #9)
 - [x] [#61](backlog/061-run-the-attestation-check-from-release.md) Run the attestation check from release.yml's header on a release and on a develop prerelease
 - [h] [#60](backlog/060-add-a-signing-certificate-for-prwatch.md) Add a signing certificate for PRWatch releases and prereleases
@@ -64,7 +64,12 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [x] [#59](backlog/059-prereleases-on-every-develop-commit.md) Prereleases on every develop commit → 509-develop-prereleases.9e5dff63fa10493b87132aa4f9787e84
 - [ ] [#62](backlog/062-let-a-headless-review-read-its.md) Let a headless review read its job records for review reuse (after: factory#77)
 - [ ] [#63](backlog/063-show-a-factory-pull-request-that.md) Show a factory pull request that needs rework (after: factory#79)
-- [ ] [#64](backlog/064-offer-merge-for-a-round-whose.md) Offer Merge for a round whose only findings are nits (after: factory#171)
+- [x] [#64](backlog/064-offer-merge-for-a-round-whose.md) Offer Merge for a round whose only findings are nits (after: factory#171) → 572-nit-only-merge-tap.bae8861ab772451ca0251833a4bb2398
 - [ ] [#65](backlog/065-show-on-the-pr-row-when.md) Show on the PR row when the brake holds a Merge or Cancel tap
-- [h] [#66](backlog/066-test-a-trusted-auto-merge-by.md) Test a trusted auto-merge by hand after the release with #54 (after: #54; factory#128)
+- [x] [#66](backlog/066-test-a-trusted-auto-merge-by.md) Test a trusted auto-merge by hand after the release with #54 (after: #54; factory#128)
 - [ ] [#67](backlog/067-watch-factory-pull-requests-into-develop.md) Watch factory pull requests into develop
+- [?] [#68](backlog/068-install-updates-automatically-switch-in-prwatch.md) Install updates automatically switch in PRWatch settings
+- [?] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean
+- [?] [#70](backlog/070-let-a-merge-tap-pass-the.md) Let a Merge tap pass the runs-per-hour brake
+- [ ] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64)
+- [ ] [#72](backlog/072-require-passed-tests-before-offering-merge.md) Require passed tests before offering Merge

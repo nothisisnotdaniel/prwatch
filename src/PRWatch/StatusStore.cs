@@ -89,8 +89,9 @@ internal sealed class StatusStore
     /// a <c>runs</c> key that is not <c>&lt;repo&gt;-&lt;n&gt;</c> (<see cref="PrRules.IsRunKey"/>) is
     /// dropped, and so is a run whose <c>request</c> is not one of <see cref="PrRules.Requests"/>; a run's
     /// <c>reason</c> goes through <see cref="RunReason.Sanitize"/> again, and an unusable one loads as
-    /// <c>null</c>. Each PR's <c>job</c>, <c>release</c>, <c>rework</c> and <c>round.reuse</c> are checked again
-    /// (<see cref="CleanPrs"/>): an invalid one loads as <c>null</c> (<c>false</c>) and the PR still loads.</summary>
+    /// <c>null</c>. Each PR's <c>job</c>, <c>release</c>, <c>rework</c>, <c>round.reuse</c>, <c>round.nits</c> and
+    /// <c>round.nitsOnly</c> are checked again (<see cref="CleanPrs"/>): an invalid one loads as <c>null</c>
+    /// (<c>false</c>) and the PR still loads.</summary>
     private static Status Load(string path)
     {
         byte[]? bytes = SafeFileReader.ReadBytes(path, MaxFileBytes);
@@ -199,8 +200,9 @@ internal sealed class StatusStore
     }
 
     /// <summary><paramref name="prs"/> with each PR object's <c>job</c>, <c>release</c>, <c>rework</c> and its
-    /// round's <c>reuse</c> replaced by what <see cref="PrRules.ReadJob"/>, <see cref="PrRules.ReadRelease"/>,
-    /// <see cref="PrRules.ReadRework"/> and <see cref="PrRules.ReadReuse"/> keep of them; anything that is not an
+    /// round's <c>reuse</c>, <c>nits</c> and <c>nitsOnly</c> replaced by what <see cref="PrRules.ReadJob"/>,
+    /// <see cref="PrRules.ReadRelease"/>, <see cref="PrRules.ReadRework"/>, <see cref="PrRules.ReadReuse"/>,
+    /// <see cref="PrRules.ReadNits"/> and <see cref="PrRules.ReadNitsOnly"/> keep of them; anything that is not an
     /// array of objects is returned unchanged for the usual checks.</summary>
     private static JsonNode? CleanPrs(JsonNode? prs)
     {
@@ -224,6 +226,8 @@ internal sealed class StatusStore
             {
                 round["reuse"] = JsonSerializer.SerializeToNode(
                     PrRules.ReadReuse(roundElement), PrWatchJson.FileOptions);
+                round["nits"] = PrRules.ReadNits(roundElement);
+                round["nitsOnly"] = PrRules.ReadNitsOnly(roundElement);
             }
         }
 

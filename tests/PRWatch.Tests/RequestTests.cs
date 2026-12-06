@@ -759,6 +759,36 @@ public sealed class RequestTests
         Assert.Empty(rig.Runner.Calls);
     }
 
+    // --- job 572: a nit-only round's Merge tap writes the same merge request as a clean one -------------
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NitOnlyMerge_WithTheShownHead_WritesTheSameMergeRequestAsACleanRound(bool nitsOnly)
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 7, Sha);
+        rig.Status.Update(status => status with
+        {
+            Prs = [.. status.Prs.Select(pr => pr with
+            {
+                Trusted = true,
+                Round = new RoundStatus
+                {
+                    K = 1, HeadSha = Sha, Current = true, Clean = !nitsOnly, Commented = true, Tests = "pass",
+                    NitsOnly = nitsOnly, Nits = nitsOnly ? 2 : 0,
+                },
+            })],
+        });
+
+        using HttpResponseMessage response = await rig.Post("merge", Body("merge", "Alpha", 7, Sha, consent: false));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertRequestFile(Path.Combine(rig.Root, "factory", "prs", "Alpha-7", "request.json"), "merge", Sha, false);
+        Assert.Equal("merge", Assert.Single(rig.Status.Current.Prs).Request);
+        Assert.Empty(rig.Runner.Calls);
+    }
+
     private static string[] TapsOf(string view)
     {
         using JsonDocument document = JsonDocument.Parse(view);
