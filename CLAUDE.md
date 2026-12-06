@@ -120,7 +120,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     `merge` request only when the run's environment holds `FACTORY_PR_AUTOMERGE=1`, and the deny list forbids the
     agent to set it. A release (`PrRules.IsRelease`: polled base exactly `main` or the poll's `release` true; either
     signal is enough) merges only after a Merge tap for the head the user saw, whatever the settings say: its current
-    clean round always offers Merge ("Merge release") and its run never gets `FACTORY_PR_AUTOMERGE`.
+    clean round always offers Merge ("Merge release") and its run never gets `FACTORY_PR_AUTOMERGE`. A nit-only
+    round (poll `clean` false, `nitsOnly` true, `nits` an integer from 1 to 20; `PrRules.IsNitsOnly`) merges only on
+    a Merge tap, never on auto-merge: its current round offers Merge for every author whatever `autoMergeTrusted`
+    says, and the row shows how many nits go to the backlog (only the checked count, fixed texts).
   - **Untrusted text:** PR titles, authors, bodies and `claude` output are shown as text only (`textContent`,
     never `innerHTML`), capped in length, and never put in a URL, a log line, a file name or a command.
     The only run text stored is a review run's `reason`: the last `result` event's text after `RunReason.Sanitize`

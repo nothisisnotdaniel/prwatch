@@ -250,6 +250,38 @@ public sealed partial class WebAppTests
     }
 
     [Fact]
+    public void AppJs_ShowsANitOnlyRound_AndItsNitCount_FromFixedTextsOnly()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        // The fixed texts and the range the count must keep before it is shown.
+        Assert.Contains("  onlyNits: \"only nits\",", app, StringComparison.Ordinal);
+        Assert.Contains("  oneNit: \"1 nit goes to the backlog when it merges\",", app, StringComparison.Ordinal);
+        Assert.Contains("  manyNits: \" nits go to the backlog when it merges\",", app, StringComparison.Ordinal);
+        Assert.Contains("const MaxNits = 20;", app, StringComparison.Ordinal);
+        Assert.Contains(
+            "return Boolean(round) && round.clean !== true && round.nitsOnly === true\n"
+            + "    && Number.isInteger(round.nits) && round.nits >= 1 && round.nits <= MaxNits;",
+            Body(app, "function nitsOnly(round)"), StringComparison.Ordinal);
+
+        // The round line says "only nits" in place of "not clean"; "clean" and the good class are unchanged.
+        Assert.Contains("round.clean === true ? Texts.clean : nitsOnly(round) ? Texts.onlyNits : Texts.notClean,",
+            Body(app, "function roundText(round)"), StringComparison.Ordinal);
+        Assert.Contains("if (pr.round && pr.round.clean === true && pr.round.current === true) {\n    round.classList.add(\"good\");",
+            app, StringComparison.Ordinal);
+
+        // The nit line only with a merge tap on a nit-only round, built from the fixed texts and the number.
+        string text = Body(app, "function nitsText(pr)");
+        Assert.Contains("if (!actions.includes(\"merge\") || !nitsOnly(pr.round)) {\n    return \"\";", text,
+            StringComparison.Ordinal);
+        Assert.Contains("return pr.round.nits === 1 ? Texts.oneNit : String(pr.round.nits) + Texts.manyNits;", text,
+            StringComparison.Ordinal);
+        Assert.Contains("const nits = nitsText(pr);\n  if (nits) {\n    row.append(element(\"p\", \"pr-nits\", nits));",
+            app, StringComparison.Ordinal);
+        Assert.Contains(".pr-nits,", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AppJs_TapsPostTheRenderedRowsHead_NameItsShortHead_ConfirmConsentAndMerge_AndReload()
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");

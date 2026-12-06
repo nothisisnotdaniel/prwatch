@@ -1535,6 +1535,70 @@ public sealed class WatcherTests
         Assert.DoesNotContain(new string('s', 40), reuse.Reasons[1], StringComparison.Ordinal);
     }
 
+    // --- job 572: a polled round's nits and nitsOnly ----------------------------------------------------
+
+    // clean, nits (JSON or <missing>), nitsOnly (JSON or <missing>) → stored NitsOnly, stored Nits
+    [Theory]
+    [InlineData(false, "1", "true", true, 1)]
+    [InlineData(false, "4", "true", true, 4)]
+    [InlineData(false, "20", "true", true, 20)]
+    [InlineData(false, "0", "true", false, 0)]
+    [InlineData(false, "21", "true", false, null)]
+    [InlineData(false, "-1", "true", false, null)]
+    [InlineData(false, "1.5", "true", false, null)]
+    [InlineData(false, "\"2\"", "true", false, null)]
+    [InlineData(false, "null", "true", false, null)]
+    [InlineData(false, "<missing>", "true", false, null)]
+    [InlineData(false, "2", "<missing>", false, 2)]
+    [InlineData(false, "2", "\"true\"", false, 2)]
+    [InlineData(false, "2", "1", false, 2)]
+    [InlineData(false, "2", "false", false, 2)]
+    [InlineData(false, "2", "null", false, 2)]
+    [InlineData(true, "2", "true", false, 2)]
+    [InlineData(true, "0", "true", false, 0)]
+    [InlineData(false, "<missing>", "<missing>", false, null)]
+    public async Task Poll_ReadsNitsAndNitsOnly_AndKeepsThePr(bool clean, string nits, string nitsOnly, bool expectedOnly,
+        int? expectedNits)
+    {
+        using WatcherRig rig = new();
+        JsonObject round = WatcherRig.Round(2, Sha, current: true, clean: clean, commented: true);
+        if (nits != "<missing>")
+        {
+            round["nits"] = JsonNode.Parse(nits);
+        }
+
+        if (nitsOnly != "<missing>")
+        {
+            round["nitsOnly"] = JsonNode.Parse(nitsOnly);
+        }
+
+        rig.Output([WatcherRig.Pr("Alpha", 1, round: round)]);
+
+        await rig.Poll();
+
+        RoundStatus? stored = Assert.Single(rig.Status.Current.Prs).Round;
+        Assert.NotNull(stored);
+        Assert.Equal(2, stored.K);
+        Assert.Equal(clean, stored.Clean);
+        Assert.Equal(expectedOnly, stored.NitsOnly);
+        Assert.Equal(expectedNits, stored.Nits);
+        Assert.Equal(expectedOnly, PrRules.IsNitsOnly(stored));
+    }
+
+    [Fact]
+    public async Task Poll_RoundBuilderNits_AreReadAsNitOnly()
+    {
+        using WatcherRig rig = new();
+        rig.Output([WatcherRig.Pr("Alpha", 1,
+            round: WatcherRig.Round(1, Sha, current: true, commented: true, nits: 3, nitsOnly: true))]);
+
+        await rig.Poll();
+
+        RoundStatus stored = Assert.Single(rig.Status.Current.Prs).Round!;
+        Assert.True(stored.NitsOnly);
+        Assert.Equal(3, stored.Nits);
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("<missing>")]

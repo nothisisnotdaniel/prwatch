@@ -27,6 +27,7 @@ const ShortSha = 7;
 // job.py's JOB_ID, matched in full: the only job ids the page shows or puts in a rework command.
 const JobId = /^[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\.[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})?$/;
 const MaxReuseReasons = 5;
+const MaxNits = 20;
 
 const Texts = {
   sent: "Sent",
@@ -49,6 +50,9 @@ const Texts = {
   round: "Round ",
   clean: "clean",
   notClean: "not clean",
+  onlyNits: "only nits",
+  oneNit: "1 nit goes to the backlog when it merges",
+  manyNits: " nits go to the backlog when it merges",
   current: "current",
   outdated: "outdated",
   tests: "tests ",
@@ -338,13 +342,28 @@ function shortSha(sha) {
   return sha.slice(0, ShortSha);
 }
 
+// A round with no problem but nits, as /api/prs marks it; the count is checked again before it is shown.
+function nitsOnly(round) {
+  return Boolean(round) && round.clean !== true && round.nitsOnly === true
+    && Number.isInteger(round.nits) && round.nits >= 1 && round.nits <= MaxNits;
+}
+
+// The nit line of a nit-only round the user can merge, from fixed texts and the checked count only.
+function nitsText(pr) {
+  const actions = Array.isArray(pr.actions) ? pr.actions : [];
+  if (!actions.includes("merge") || !nitsOnly(pr.round)) {
+    return "";
+  }
+  return pr.round.nits === 1 ? Texts.oneNit : String(pr.round.nits) + Texts.manyNits;
+}
+
 function roundText(round) {
   if (!round) {
     return Texts.noRound;
   }
   const parts = [
     Texts.round + String(round.k),
-    round.clean === true ? Texts.clean : Texts.notClean,
+    round.clean === true ? Texts.clean : nitsOnly(round) ? Texts.onlyNits : Texts.notClean,
     round.current === true ? Texts.current : Texts.outdated,
     round.tests === null || round.tests === undefined
       ? Texts.testsUnknown
@@ -645,6 +664,10 @@ function prRow(pr) {
     round.classList.add("good");
   }
   row.append(round);
+  const nits = nitsText(pr);
+  if (nits) {
+    row.append(element("p", "pr-nits", nits));
+  }
   row.append(...outcomeNodes(pr));
 
   const run = runText(pr.run);
