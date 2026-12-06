@@ -71,3 +71,4 @@ Each story has one `Category: <name>` line after its story sentence, one of: fea
 - [?] [#68](backlog/068-install-updates-automatically-switch-in-prwatch.md) Install updates automatically switch in PRWatch settings
 - [?] [#69](backlog/069-let-a-nits-only-round-count.md) Let a nits-only round count as clean
 - [?] [#70](backlog/070-let-a-merge-tap-pass-the.md) Let a Merge tap pass the runs-per-hour brake
+- [ ] [#71](backlog/071-auto-merge-a-trusted-round-whose.md) Auto-merge a trusted round whose only findings are low-severity nits (after: factory#177; #64)
