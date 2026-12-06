@@ -368,7 +368,7 @@ internal sealed class Watcher : BackgroundService
     /// <summary>The first PR that needs a run now, in root order (<see cref="RootKinds"/>: <c>claude</c> before
     /// <c>game</c>) and then <c>prs</c> order, or <c>null</c> (also while the brake holds or the login is needed; both
     /// are shared by every root). <paramref name="activeProjects"/> holds <see cref="ActiveKey"/>s. A PR of a kind
-    /// whose argv is not pinned is never picked. A PR with a <c>review</c>, <c>merge</c> or <c>cancel</c> request is
+    /// whose argv is not pinned is never picked (both kinds of the table are pinned, so PRs of both roots are). A PR with a <c>review</c>, <c>merge</c> or <c>cancel</c> request is
     /// picked past the round, trust and same-head rules, but never during the quiet time or while a job of its project
     /// is active. A request a run already used (<see cref="IsRequestUsed"/>) skips no rule: the PR is judged, and
     /// handed on, as if it had no request. A failed run is started once more (<see cref="RunJudge.IsRetry"/>) with the
@@ -405,7 +405,7 @@ internal sealed class Watcher : BackgroundService
     {
         failed = null;
         requested = false;
-        // A kind whose argv is not pinned starts nothing: no check, no run, no ledger entry.
+        // A kind whose argv is not pinned (none of the table today) starts nothing: no check, no run, no ledger entry.
         if (!RootKinds.IsReady(pr.Root))
         {
             return false;

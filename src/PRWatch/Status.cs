@@ -237,7 +237,8 @@ internal static class PrWaiting
     public static readonly string[] All = [Unreachable, Timeout];
 
     /// <summary>The waiting code <c>/api/prs</c> shows for every PR of a kind whose argv is not pinned
-    /// (<see cref="RootKinds.IsReady"/>); never stored.</summary>
+    /// (<see cref="RootKinds.IsReady"/>; both kinds of the table are pinned, so only a future row shows it); never
+    /// stored.</summary>
     public const string RootNotReady = "root_not_ready";
 }
 

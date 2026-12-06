@@ -102,7 +102,7 @@ const Texts = {
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
 const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory roots in the settings.",
-  root_not_ready: "PRWatch does not start Game reviews yet. Nothing was sent.",
+  root_not_ready: "PRWatch does not start reviews of this root yet. Nothing was sent.",
   unknown_pr: "This pull request is no longer open. The list has been reloaded.",
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
   base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
@@ -220,7 +220,7 @@ const RequestUnused = "The last run did not use this request. Tap again to send 
 const Waitings = {
   unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
   timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
-  root_not_ready: "Game reviews start once their permission lists are pinned",
+  root_not_ready: "Reviews of this root start once its permission lists are pinned",
 };
 
 // Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.

@@ -7,9 +7,11 @@ using System.Text.RegularExpressions;
 
 namespace PRWatch;
 
-/// <summary>The real review runner: one headless <c>claude -p "/factory pr --headless --project &lt;P&gt; &lt;n&gt;"</c>
-/// run at a time, only for a PR of the <c>claude</c> root (a kind whose argv is not pinned,
-/// <see cref="RootKinds.IsReady"/>, starts nothing), with <see cref="ClaudeArgs.Argv"/> as its
+/// <summary>The real review runner: one headless <c>claude -p</c> run at a time, with the review command of the
+/// PR's root kind: <c>/factory pr --headless --project &lt;P&gt; &lt;n&gt;</c> with <see cref="ClaudeArgs.Argv"/> for
+/// <c>claude</c>, <c>/game pr --headless --project &lt;P&gt; &lt;n&gt;</c> with <see cref="GameArgs.Argv"/> for
+/// <c>game</c> (<see cref="BuildArgv"/>; a kind whose argv is not pinned, <see cref="RootKinds.IsReady"/>, or that
+/// has no argv builder starts nothing), as its
 /// <see cref="ProcessStartInfo.ArgumentList"/> (no shell), cwd that root, stdin closed and only <c>HOME</c>,
 /// <c>USER</c>, <c>TMPDIR</c>, <c>FACTORY_PRS_DIR</c> (of that root), <c>FACTORY_PR_HEADLESS=1</c>,
 /// <c>FACTORY_PR_AUTOMERGE=1</c> (only while that root's <c>autoMergeTrusted</c> setting is on at the start, the PR
@@ -190,14 +192,27 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            IReadOnlyList<string> argv;
+            // A release merges only on the user's Merge tap: neither the pick nor the stored PR may be a release,
+            // and the ci of both must pass the root's rule.
+            List<PrStatus> stored = [.. status.Current.Prs.Where(pr =>
+                pr.Root == pick.Root && pr.Project == pick.Project && pr.Number == pick.Number)];
+            bool release = pick.Release || stored.Any(pr => pr.Release);
+            bool ciPasses = PrRules.MayAutoMerge(pick.Root, pick.Ci)
+                && stored.All(pr => PrRules.MayAutoMerge(pr.Root, pr.Ci));
+            bool autoMerge = rootSettings.AutoMergeTrusted && !release && ciPasses;
+            IReadOnlyList<string>? argv;
             try
             {
-                argv = ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, now.MaxBudgetUsd, prs, pick.Job);
+                argv = BuildArgv(pick, claude, model, now.MaxBudgetUsd, prs, autoMerge);
             }
             catch (ArgumentException)
             {
                 status.RecordError(StatusError.RunFailed);
+                return false;
+            }
+
+            if (argv is null)
+            {
                 return false;
             }
 
@@ -214,14 +229,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            // A release merges only on the user's Merge tap: neither the pick nor the stored PR may be a release,
-            // and the ci of both must pass the root's rule.
-            List<PrStatus> stored = [.. status.Current.Prs.Where(pr =>
-                pr.Root == pick.Root && pr.Project == pick.Project && pr.Number == pick.Number)];
-            bool release = pick.Release || stored.Any(pr => pr.Release);
-            bool ciPasses = PrRules.MayAutoMerge(pick.Root, pick.Ci)
-                && stored.All(pr => PrRules.MayAutoMerge(pr.Root, pr.Ci));
-            Process? process = Start(argv, root, prs, git, rootSettings.AutoMergeTrusted && !release && ciPasses);
+            Process? process = Start(argv, root, prs, git, autoMerge);
             if (process is null)
             {
                 updateLock.Release();
@@ -277,6 +285,24 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
         }
+    }
+
+    /// <summary>The argv of the pick's kind, never another kind's: <see cref="ClaudeArgs.Argv"/> for <c>claude</c>
+    /// (with the pick's job), <see cref="GameArgs.Argv"/> for <c>game</c>, whose merge deny rule is left out only
+    /// when the run was handed a <c>merge</c> request or <paramref name="autoMerge"/> (the rule that sets
+    /// <c>FACTORY_PR_AUTOMERGE</c>) holds, and <c>null</c> (no start) for any other kind. Throws as those
+    /// do.</summary>
+    internal static IReadOnlyList<string>? BuildArgv(ReviewPick pick, string claude, string model, double budget,
+        string prs, bool autoMerge)
+    {
+        ArgumentNullException.ThrowIfNull(pick);
+        return pick.Root switch
+        {
+            RootKinds.Claude => ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs, pick.Job),
+            RootKinds.Game => GameArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs,
+                mayMerge: pick.Request == RequestWriter.Merge || autoMerge),
+            _ => null,
+        };
     }
 
     /// <summary>Test-only: called right after the process has started and before its ledger entry, so a test can

@@ -478,7 +478,7 @@ public sealed partial class WebAppTests
             "const Waitings = {\n"
             + "  unreachable: \"Waiting: the repository can't be reached. PRWatch tries again at a later poll.\",\n"
             + "  timeout: \"Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.\",\n"
-            + "  root_not_ready: \"Game reviews start once their permission lists are pinned\",\n"
+            + "  root_not_ready: \"Reviews of this root start once its permission lists are pinned\",\n"
             + "};",
             app, StringComparison.Ordinal);
         AssertMapHas(app, "Waitings", PrWaiting.All);
@@ -820,6 +820,12 @@ public sealed partial class WebAppTests
         Assert.Contains("node.textContent = text;", Body(app, "function element(tag, className, text)"),
             StringComparison.Ordinal);
         AssertMapHas(app, "RequestErrors", ["root_not_ready"]);
+        Assert.Contains(
+            "  root_not_ready: \"PRWatch does not start reviews of this root yet. Nothing was sent.\",\n", app,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("Game reviews", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("permission lists are pinned", RepoFiles.Read("src/PRWatch/wwwroot/index.html"),
+            StringComparison.Ordinal);
         Assert.Contains(".chip-root {", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"), StringComparison.Ordinal);
     }
 
