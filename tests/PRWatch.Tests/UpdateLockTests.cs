@@ -82,7 +82,7 @@ public sealed class UpdateLockTests
             if (result == RunStatus.Stopped)
             {
                 using JsonDocument saved = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dataFolder, StatusStore.FileName)));
-                JsonElement run = saved.RootElement.GetProperty("runs").GetProperty("Alpha-1");
+                JsonElement run = saved.RootElement.GetProperty("runs").GetProperty("claude/Alpha-1");
                 Assert.Equal(RunStatus.Stopped, run.GetProperty("result").GetString());
                 Assert.Equal(JsonValueKind.Null, saved.RootElement.GetProperty("updateLock").ValueKind);
                 Assert.False(Directory.Exists(Path.Combine(dataFolder, UpdateLock.FolderName)));
@@ -523,7 +523,7 @@ public sealed class UpdateLockTests
 
     private static JsonObject? Run(JsonObject status)
     {
-        return status["runs"]?["Alpha-1"] as JsonObject;
+        return status["runs"]?["claude/Alpha-1"] as JsonObject;
     }
 
     private static async Task<JsonObject> Status(HttpClient client)

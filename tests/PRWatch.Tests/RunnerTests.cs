@@ -24,7 +24,7 @@ public sealed class RunnerTests
     private static readonly string[] InterpreterVariables =
         ["SDKROOT", "LC_CTYPE", "__CF_USER_TEXT_ENCODING", "CPATH", "LIBRARY_PATH", "MANPATH"];
 
-    private static readonly ReviewPick Alpha1 = new("Alpha", 1, Sha, true, null);
+    private static readonly ReviewPick Alpha1 = new("claude", "Alpha", 1, Sha, true, null);
 
     // --- AC-3: the process -----------------------------------------------------------------------
 
@@ -50,16 +50,16 @@ public sealed class RunnerTests
         using Rig rig = new(readVariable: name => variables.TryGetValue(name, out string? value) ? value : null);
         if (mode is not null)
         {
-            rig.Watch.Change("{\"reviewerMode\":\"" + mode + "\"}");
+            rig.Watch.Change("{\"roots\":{\"claude\":{\"reviewerMode\":\"" + mode + "\"}}}");
         }
 
         rig.Watch.Change("{\"maxBudgetUsd\":0.5}");
-        rig.Watch.Change("{\"autoMergeTrusted\":" + (autoMerge ? "true" : "false") + "}");
+        rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":" + (autoMerge ? "true" : "false") + "}}}");
         FakeClaude.SetStream(rig.Claude, Result());
 
         Assert.True(rig.Runner.TryStart(Alpha1));
 
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         JsonElement call = Assert.Single(rig.Calls());
         string prs = Path.Combine(rig.Watch.Folder, "root-factory-prs");
         string[] argv = [.. call.GetProperty("argv").EnumerateArray().Select(item => item.GetString()!)];
@@ -113,7 +113,7 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1));
 
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
         Assert.False(env.TryGetProperty("HOME", out _));
         Assert.False(env.TryGetProperty("USER", out _));
@@ -132,7 +132,7 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1));
 
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
         if (Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } home)
         {
@@ -167,14 +167,14 @@ public sealed class RunnerTests
         using Rig rig = new();
         if (autoMerge)
         {
-            rig.Watch.Change("{\"autoMergeTrusted\":true}");
+            rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
         }
 
         FakeClaude.SetStream(rig.Claude, Result());
 
         Assert.True(rig.Runner.TryStart(Alpha1));
 
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
         if (autoMerge)
         {
@@ -196,7 +196,7 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1));
 
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
         Assert.False(env.TryGetProperty("FACTORY_PR_AUTOMERGE", out _));
         AssertOnlyTheFixedEnvironment(env);
@@ -206,23 +206,118 @@ public sealed class RunnerTests
     public async Task Start_TakesAutoMergeFromTheSettingAtTheStart_NotFromALaterChange()
     {
         using Rig rig = new();
-        rig.Watch.Change("{\"autoMergeTrusted\":true}");
+        rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
         FakeClaude.SetStream(rig.Claude, "#wait", Result());
 
         Assert.True(rig.Runner.TryStart(Alpha1));
         await WatcherRig.WaitFor(() => Task.FromResult(rig.Calls().Count == 1), "the first run to start");
-        rig.Watch.Change("{\"autoMergeTrusted\":false}");
+        rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":false}}}");
         FakeClaude.Release(rig.Claude);
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         FakeClaude.SetStream(rig.Claude, Result());
         Assert.True(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
-        await rig.WaitForEnd("Alpha-2");
+        await rig.WaitForEnd("claude/Alpha-2");
 
         IReadOnlyList<JsonElement> calls = rig.Calls();
         Assert.Equal(2, calls.Count);
         Assert.Equal("1", calls[0].GetProperty("env").GetProperty("FACTORY_PR_AUTOMERGE").GetString());
         Assert.False(calls[1].GetProperty("env").TryGetProperty("FACTORY_PR_AUTOMERGE", out _));
+    }
+
+    // --- job 573, AC-7: the claude root's run and the ci rule of FACTORY_PR_AUTOMERGE ------------------
+
+    /// <summary>With both roots set, a claude run starts in the claude root with its <c>FACTORY_PRS_DIR</c>;
+    /// <c>FACTORY_PR_AUTOMERGE</c> needs the setting, no release and a <c>ci</c> that passes the claude rule (missing
+    /// or <c>true</c>). <paramref name="ci"/> is the polled field ("missing" leaves it out).</summary>
+    [Theory]
+    [InlineData("true", true, false, true)]
+    [InlineData("missing", true, false, true)]
+    [InlineData("false", true, false, false)]
+    [InlineData("null", true, false, false)]
+    [InlineData("\"true\"", true, false, false)]
+    [InlineData("true", false, false, false)]
+    [InlineData("missing", false, false, false)]
+    [InlineData("true", true, true, false)]
+    public async Task Start_OfAClaudePr_RunsInTheClaudeRoot_AndPassesAutoMergeOnlyWhenTheCiRulePasses(string ci,
+        bool autoMerge, bool release, bool expected)
+    {
+        using Rig rig = new();
+        rig.Watch.AddGame();
+        rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":" + (autoMerge ? "true" : "false") + "}}}");
+        JsonObject polled = WatcherRig.Pr("Alpha", 1);
+        if (ci != "missing")
+        {
+            polled["ci"] = JsonNode.Parse(ci);
+        }
+
+        if (release)
+        {
+            polled["release"] = true;
+        }
+
+        using JsonDocument document = JsonDocument.Parse(polled.ToJsonString());
+        bool? read = PrRules.ReadCi(document.RootElement);
+        Assert.Equal(ci == "missing" ? null : ci == "true", read);
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Ci = read, Release = release }));
+
+        await rig.WaitForEnd("claude/Alpha-1");
+        JsonElement call = Assert.Single(rig.Calls());
+        Assert.Equal(Path.GetFullPath(Real(rig.Watch.Root)), Real(call.GetProperty("cwd").GetString()!));
+        JsonElement env = call.GetProperty("env");
+        Assert.Equal(Path.Combine(rig.Watch.Folder, "root-factory-prs"), env.GetProperty("FACTORY_PRS_DIR").GetString());
+        if (expected)
+        {
+            Assert.Equal("1", env.GetProperty(ClaudeReviewRunner.AutoMergeVariable).GetString());
+        }
+        else
+        {
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        }
+
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
+    [Fact]
+    public async Task Start_WithAStoredPrWhoseCiFails_PassesNoAutoMerge_ThoughThePickSaysTrue()
+    {
+        using Rig rig = new();
+        rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
+        rig.Watch.Status.Update(status => status with
+        {
+            Prs =
+            [
+                new PrStatus
+                {
+                    Project = "Alpha", Number = 1, Title = "t", Author = "a", HeadSha = Alpha1.HeadSha,
+                    HeadSeenAt = rig.Watch.Clock.GetUtcNow(), Trusted = true, Ci = false,
+                },
+            ],
+        });
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Ci = true }));
+
+        await rig.WaitForEnd("claude/Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+    }
+
+    /// <summary>AC-8: a pick of the game root starts nothing: no process, no run, no ledger entry.</summary>
+    [Fact]
+    public void Start_OfAGamePr_StartsNothing()
+    {
+        using Rig rig = new();
+        rig.Watch.AddGame();
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.False(rig.Runner.TryStart(Alpha1 with { Root = RootKinds.Game, Ci = true }));
+
+        Assert.Empty(rig.Calls());
+        Assert.Empty(rig.Watch.Status.Current.Runs);
+        Assert.Empty(rig.Watch.Ledger.Entries);
     }
 
     // --- job 560: a release PR's run never gets FACTORY_PR_AUTOMERGE ------------------------------
@@ -236,7 +331,7 @@ public sealed class RunnerTests
         bool storedRelease, bool expected)
     {
         using Rig rig = new();
-        rig.Watch.Change("{\"autoMergeTrusted\":true}");
+        rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
         rig.Watch.Status.Update(status => status with
         {
             Prs =
@@ -252,7 +347,7 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1 with { Release = pickRelease }));
 
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
         if (expected)
         {
@@ -327,7 +422,7 @@ public sealed class RunnerTests
             Assert.Null(status.Current.LastPoll);
             Assert.True(factory.Services.GetRequiredService<IReviewRunner>().TryStart(Alpha1));
             await WatcherRig.WaitFor(() => Task.FromResult(
-                status.Current.Runs.TryGetValue("Alpha-1", out RunStatus? run) && run.EndedAt is not null), "the run's end");
+                status.Current.Runs.TryGetValue("claude/Alpha-1", out RunStatus? run) && run.EndedAt is not null), "the run's end");
 
             JsonElement env = Assert.Single(FakeJobPy.Calls(calls)).GetProperty("env");
             Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
@@ -353,7 +448,7 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1 with { Job = job }));
 
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         string[] argv = [.. Assert.Single(rig.Calls()).GetProperty("argv").EnumerateArray()
             .Select(item => item.GetString()!)];
         // --allowedTools takes the rules as separate arguments, up to --disallowedTools.
@@ -438,7 +533,7 @@ public sealed class RunnerTests
         FakeClaude.SetStream(rig.Claude, Result());
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         Assert.Equal(rig.Claude, Assert.Single(rig.Calls()).GetProperty("argv")[0].GetString());
 
         string plain = Path.Combine(rig.Watch.Folder, "plain");
@@ -449,14 +544,14 @@ public sealed class RunnerTests
         Assert.Equal(StatusError.ClaudeNotFound, rig.Watch.Status.Current.LastError?.Code);
         Assert.False(rig.Runner.IsBusy);
         Assert.Single(rig.Calls());
-        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-2"));
+        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-2"));
 
         string other = FakeClaude.Write(Path.Combine(rig.Watch.Folder, "other"), rig.CallsFile);
         FakeClaude.SetStream(other, Result());
         Repoint(link, other);
         Assert.True(rig.Runner.TryStart(Alpha1 with { Number = 3 }));
         Assert.Null(rig.Watch.Status.Current.LastError);
-        await rig.WaitForEnd("Alpha-3");
+        await rig.WaitForEnd("claude/Alpha-3");
         Assert.Equal(2, rig.Calls().Count);
         Assert.Equal(other, rig.Calls()[1].GetProperty("argv")[0].GetString());
     }
@@ -521,7 +616,7 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1));
 
-        RunStatus started = rig.Watch.Status.Current.Runs["Alpha-1"];
+        RunStatus started = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
         Assert.Equal(Sha, started.HeadSha);
         Assert.Equal(rig.Watch.Clock.GetUtcNow(), started.StartedAt);
         Assert.Null(started.EndedAt);
@@ -532,9 +627,9 @@ public sealed class RunnerTests
 
         FakeClaude.Release(rig.Claude);
         await WatcherRig.WaitFor(() => Task.FromResult(!rig.Runner.IsBusy), "IsBusy is false");
-        Assert.NotNull(rig.Watch.Status.Current.Runs["Alpha-1"].EndedAt);
+        Assert.NotNull(rig.Watch.Status.Current.Runs["claude/Alpha-1"].EndedAt);
         Assert.Single(rig.Calls());
-        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-2"));
+        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-2"));
     }
 
     // --- job 449: the run records the request it was handed ---------------------------------------
@@ -551,14 +646,14 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1 with { Request = request }));
 
-        Assert.Equal(request, rig.Watch.Status.Current.Runs["Alpha-1"].Request);
+        Assert.Equal(request, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Request);
         await WatcherRig.WaitFor(
-            () => Task.FromResult(rig.Watch.Status.Current.Runs["Alpha-1"].EndedAt is not null), "the run's end");
+            () => Task.FromResult(rig.Watch.Status.Current.Runs["claude/Alpha-1"].EndedAt is not null), "the run's end");
         await WatcherRig.WaitFor(() => Task.FromResult(!rig.Runner.IsBusy), "IsBusy is false");
-        RunStatus ended = rig.Watch.Status.Current.Runs["Alpha-1"];
+        RunStatus ended = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
         Assert.Equal(request, ended.Request);
         using JsonDocument file = JsonDocument.Parse(File.ReadAllBytes(rig.Watch.Status.Path));
-        JsonElement stored = file.RootElement.GetProperty("runs").GetProperty("Alpha-1").GetProperty("request");
+        JsonElement stored = file.RootElement.GetProperty("runs").GetProperty("claude/Alpha-1").GetProperty("request");
         Assert.Equal(request, stored.ValueKind == JsonValueKind.Null ? null : stored.GetString());
     }
 
@@ -578,7 +673,7 @@ public sealed class RunnerTests
             project = "Alpha";
         }
 
-        Assert.False(rig.Runner.TryStart(new ReviewPick(project, number, Sha, true, null)));
+        Assert.False(rig.Runner.TryStart(new ReviewPick("claude", project, number, Sha, true, null)));
 
         Assert.Empty(rig.Calls());
         Assert.Empty(rig.Watch.Status.Current.Runs);
@@ -605,9 +700,9 @@ public sealed class RunnerTests
         FakeClaude.SetStderr(rig.Claude, "MARKER-STDERR something went wrong");
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(0.3, run.CostUsd);
         Assert.True(run.IsError);
@@ -655,9 +750,9 @@ public sealed class RunnerTests
         FakeClaude.SetExit(rig.Claude, exit);
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
         Assert.Equal(expected, run.Result);
         Assert.Equal(exit, run.ExitCode);
         Assert.Equal(rig.Watch.Clock.GetUtcNow(), run.EndedAt);
@@ -681,9 +776,9 @@ public sealed class RunnerTests
         FakeClaude.SetStream(rig.Claude, "#flood");
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.OutputTooLarge, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.OutputTooLarge, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         int pid = Assert.Single(rig.Calls()).GetProperty("pid").GetInt32();
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the flood to be killed");
     }
@@ -712,7 +807,7 @@ public sealed class RunnerTests
         Assert.Equal(rig.Watch.Clock.GetUtcNow(), first.At);
 
         FakeClaude.Release(rig.Claude);
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         PlanUsage last = rig.Watch.Status.Current.PlanUsage!;
         Assert.Equal(0.5, last.FiveHour?.Utilization);
@@ -734,9 +829,9 @@ public sealed class RunnerTests
             "the first event to be recorded");
         Assert.True(rig.Runner.IsBusy);
         rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         int pid = Assert.Single(rig.Calls()).GetProperty("pid").GetInt32();
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the run to be killed");
     }
@@ -752,7 +847,7 @@ public sealed class RunnerTests
         await rig.Runner.StopAsync(CancellationToken.None);
 
         Assert.False(rig.Runner.IsBusy);
-        Assert.Equal(RunStatus.Stopped, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Stopped, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         int pid = rig.Calls()[0].GetProperty("pid").GetInt32();
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the run to be killed");
         Assert.False(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
@@ -792,7 +887,7 @@ public sealed class RunnerTests
             int pid = FakeJobPy.Calls(calls)[0].GetProperty("pid").GetInt32();
             await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the run to be killed");
             using JsonDocument status = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dataFolder, StatusStore.FileName)));
-            Assert.Equal("stopped", status.RootElement.GetProperty("runs").GetProperty("Alpha-1").GetProperty("result").GetString());
+            Assert.Equal("stopped", status.RootElement.GetProperty("runs").GetProperty("claude/Alpha-1").GetProperty("result").GetString());
         }
         finally
         {
@@ -823,9 +918,9 @@ public sealed class RunnerTests
             new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
         await watcher.PollOnceAsync(CancellationToken.None);
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Auth, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Auth, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         Assert.Equal(LoginStatus.NeedsLogin, rig.Watch.Status.Current.Login.State);
 
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1), WatcherRig.Pr("Alpha", 2)]);
@@ -846,9 +941,9 @@ public sealed class RunnerTests
         FakeClaude.SetStderr(rig.Claude, "warning: please /login soon");
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
     }
 
@@ -868,9 +963,9 @@ public sealed class RunnerTests
             "the result line and the rate-limit event to be read");
         Assert.True(rig.Runner.IsBusy);
         rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         Assert.NotEqual(LoginStatus.NeedsLogin, rig.Watch.Status.Current.Login.State);
         Assert.Equal(before, rig.Watch.Status.Current.Login.State);
 
@@ -892,9 +987,9 @@ public sealed class RunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(rig.Calls().Count == 1), "the run to start");
         Assert.True(rig.Runner.IsBusy);
         rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
         Assert.Equal(RunStatus.Timeout, run.Result);
         Assert.NotEqual(0, run.ExitCode);
         Assert.Equal(before, rig.Watch.Status.Current.Login.State);
@@ -912,9 +1007,9 @@ public sealed class RunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(rig.Watch.Status.Current.PlanUsage is not null),
             "the result line and the rate-limit event to be read");
         await rig.Runner.StopAsync(CancellationToken.None);
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Stopped, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Stopped, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         Assert.NotEqual(LoginStatus.NeedsLogin, rig.Watch.Status.Current.Login.State);
         Assert.Equal(before, rig.Watch.Status.Current.Login.State);
     }
@@ -930,9 +1025,9 @@ public sealed class RunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(rig.Watch.Status.Current.PlanUsage is not null),
             "the result line and the rate-limit event to be read");
         rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
     }
 
@@ -945,9 +1040,9 @@ public sealed class RunnerTests
         Assert.NotEqual(LoginStatus.Ok, before);
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Error, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Error, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         Assert.Equal(before, rig.Watch.Status.Current.Login.State);
     }
 
@@ -959,9 +1054,9 @@ public sealed class RunnerTests
         Assert.NotEqual(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Error, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Error, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
     }
 
@@ -1008,7 +1103,7 @@ public sealed class RunnerTests
         FakeClaude.SetStream(rig.Claude, Result(extra: ",\"credential_expires_at\":" + value));
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         Assert.Equal(expires, rig.Watch.Status.Current.Login.CredentialExpiresAt);
         Assert.False(rig.Watch.Status.Current.Login.ExpiresSoon);
@@ -1030,7 +1125,7 @@ public sealed class RunnerTests
         FakeClaude.SetStream(rig.Claude, Result(extra: ",\"credential_expires_at\":\"2026-11-30T10:00:00Z\""));
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         Assert.True(rig.Watch.Status.Current.Login.ExpiresSoon);
     }
@@ -1052,7 +1147,7 @@ public sealed class RunnerTests
         Assert.False(rig.Runner.IsBusy);
         Assert.Empty(rig.Calls());
         Assert.Equal(3, rig.Watch.Ledger.Entries.Count);
-        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-1"));
+        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-1"));
         Assert.Equal(
             new BrakeStatus { Holding = true, Reason = TokenBrake.RunsPerHour, Until = now.AddMinutes(30) },
             rig.Watch.Status.Current.Brake);
@@ -1068,7 +1163,7 @@ public sealed class RunnerTests
             Result(cost: 0.6));
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         LedgerEntry entry = Assert.Single(rig.Watch.Ledger.Entries);
         Assert.Equal(rig.Watch.Clock.GetUtcNow(), entry.StartedAt);
@@ -1101,7 +1196,7 @@ public sealed class RunnerTests
         Assert.True(rig.Runner.IsBusy);
         rig.Watch.Clock.Advance(TimeSpan.FromMinutes(3));
         FakeClaude.Release(rig.Claude);
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         Assert.Equal(new LedgerEntry { StartedAt = startedAt, EndedAt = startedAt.AddMinutes(3), CostUsd = null },
             Assert.Single(rig.Watch.Ledger.Entries));
@@ -1130,10 +1225,10 @@ public sealed class RunnerTests
 
         rig.Watch.Check.Answer = _ => null;
         await watcher.PollOnceAsync(CancellationToken.None);
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         Assert.Single(rig.Calls());
-        Assert.Equal("review", rig.Watch.Status.Current.Runs["Alpha-1"].Request);
+        Assert.Equal("review", rig.Watch.Status.Current.Runs["claude/Alpha-1"].Request);
     }
 
     [Fact]
@@ -1154,7 +1249,7 @@ public sealed class RunnerTests
         }
 
         FakeClaude.Release(rig.Claude);
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         Assert.False(Directory.Exists(rig.Lock.Path));
         Assert.Null(rig.Watch.Status.Current.UpdateLock);
@@ -1176,7 +1271,7 @@ public sealed class RunnerTests
         Assert.Empty(rig.Calls());
         Assert.False(rig.Runner.IsBusy);
         Assert.Equal(UpdateLock.Updater, rig.Watch.Status.Current.UpdateLock);
-        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-1"));
+        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-1"));
         Assert.Empty(rig.Watch.Ledger.Entries);
         Assert.Equal(["updater-file"], Directory.GetFileSystemEntries(rig.Lock.Path).Select(Path.GetFileName));
         Assert.Equal("keep", File.ReadAllText(inside));
@@ -1184,7 +1279,7 @@ public sealed class RunnerTests
 
         Directory.Delete(rig.Lock.Path, recursive: true);
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         Assert.Single(rig.Calls());
         Assert.Null(rig.Watch.Status.Current.UpdateLock);
@@ -1213,7 +1308,7 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.IsBusy);
         FakeClaude.Release(rig.Claude);
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         Assert.False(Directory.Exists(rig.Lock.Path));
     }
 
@@ -1288,7 +1383,7 @@ public sealed class RunnerTests
         Assert.False(Directory.Exists(rig.Lock.Path));
         Assert.NotEqual(UpdateLock.Run, rig.Watch.Status.Current.UpdateLock);
         Assert.Equal(StatusError.RunFailed, rig.Watch.Status.Current.LastError?.Code);
-        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-1"));
+        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-1"));
         Assert.Empty(rig.Watch.Ledger.Entries);
     }
 
@@ -1314,9 +1409,9 @@ public sealed class RunnerTests
 
         FakeClaude.SetStream(rig.Claude, Result());
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
-        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
         Assert.NotEqual(pid, Assert.Single(rig.Calls()).GetProperty("pid").GetInt32());
         Assert.Null(rig.Lock.Holder());
         Assert.Null(rig.Watch.Status.Current.UpdateLock);
@@ -1351,7 +1446,7 @@ public sealed class RunnerTests
         Assert.False(rig.Runner.IsBusy);
         Assert.Null(rig.Lock.Holder());
         Assert.False(Directory.Exists(rig.Lock.Path));
-        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("Alpha-1"));
+        Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-1"));
         LedgerEntry entry = Assert.Single(rig.Watch.Ledger.Entries);
         Assert.NotNull(entry.EndedAt);
         Assert.Null(entry.CostUsd);
@@ -1374,7 +1469,7 @@ public sealed class RunnerTests
         Assert.True(rig.Runner.TryStart(Alpha1));
 
         await WatcherRig.WaitFor(() => Task.FromResult(!rig.Runner.IsBusy
-            && rig.Watch.Status.Current.Runs.TryGetValue("Alpha-1", out RunStatus? run)
+            && rig.Watch.Status.Current.Runs.TryGetValue("claude/Alpha-1", out RunStatus? run)
             && run.Result == RunStatus.Ok), "runs[Alpha-1].result is ok");
         Assert.Null(rig.Lock.Holder());
         Assert.False(Directory.Exists(rig.Lock.Path));
@@ -1383,8 +1478,8 @@ public sealed class RunnerTests
         Assert.NotNull(entry.EndedAt);
 
         Assert.True(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
-        await rig.WaitForEnd("Alpha-2");
-        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-2"].Result);
+        await rig.WaitForEnd("claude/Alpha-2");
+        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["claude/Alpha-2"].Result);
     }
 
     // --- job 443: a kill stops the output reads ----------------------------------------------------
@@ -1402,9 +1497,9 @@ public sealed class RunnerTests
             int orphan = await WaitForTheOrphan(rig);
             Assert.True(rig.Runner.IsBusy);
             rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
-            await rig.WaitForEnd("Alpha-1");
+            await rig.WaitForEnd("claude/Alpha-1");
 
-            RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+            RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
             Assert.Equal(RunStatus.Timeout, run.Result);
             Assert.NotNull(run.EndedAt);
             Assert.False(rig.Runner.IsBusy);
@@ -1415,8 +1510,8 @@ public sealed class RunnerTests
 
             FakeClaude.SetStream(rig.Claude, Result());
             Assert.True(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
-            await rig.WaitForEnd("Alpha-2");
-            Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-2"].Result);
+            await rig.WaitForEnd("claude/Alpha-2");
+            Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["claude/Alpha-2"].Result);
         }
         finally
         {
@@ -1438,7 +1533,7 @@ public sealed class RunnerTests
             // A guard, not a delay: the stop must come back long before this; a TimeoutException fails the test.
             await rig.Runner.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
 
-            RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+            RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
             Assert.Equal(RunStatus.Stopped, run.Result);
             Assert.NotNull(run.EndedAt);
             Assert.False(rig.Runner.IsBusy);
@@ -1461,9 +1556,9 @@ public sealed class RunnerTests
             FakeClaude.SetStream(rig.Claude, "#orphan", "#flood");
 
             Assert.True(rig.Runner.TryStart(Alpha1));
-            await rig.WaitForEnd("Alpha-1");
+            await rig.WaitForEnd("claude/Alpha-1");
 
-            RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+            RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
             Assert.Equal(RunStatus.OutputTooLarge, run.Result);
             Assert.NotNull(run.EndedAt);
             Assert.False(Directory.Exists(rig.Lock.Path));
@@ -1491,9 +1586,9 @@ public sealed class RunnerTests
             await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the fake claude to exit");
             Assert.True(rig.Runner.IsBusy);
             rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
-            await rig.WaitForEnd("Alpha-1");
+            await rig.WaitForEnd("claude/Alpha-1");
 
-            RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+            RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
             Assert.Equal(RunStatus.Timeout, run.Result);
             Assert.NotNull(run.EndedAt);
             Assert.False(Directory.Exists(rig.Lock.Path));
@@ -1519,9 +1614,9 @@ public sealed class RunnerTests
             Assert.True(rig.Runner.TryStart(Alpha1));
             await WaitForTheOrphan(rig);
             rig.Watch.Clock.Advance(TimeSpan.FromSeconds(61));
-            await rig.WaitForEnd("Alpha-1");
+            await rig.WaitForEnd("claude/Alpha-1");
 
-            Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+            Assert.Equal(RunStatus.Timeout, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
             Assert.NotEqual(LoginStatus.NeedsLogin, rig.Watch.Status.Current.Login.State);
             Assert.Equal(before, rig.Watch.Status.Current.Login.State);
         }
@@ -1538,13 +1633,13 @@ public sealed class RunnerTests
         FakeClaude.SetStream(rig.Claude, Result());
 
         Assert.True(rig.Runner.TryStart(Alpha1));
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
 
         Exception? stop = await Record.ExceptionAsync(() => rig.Runner.StopAsync(CancellationToken.None));
         Exception? dispose = Record.Exception(rig.Runner.Dispose);
         Assert.Null(stop);
         Assert.Null(dispose);
-        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["Alpha-1"].Result);
+        Assert.Equal(RunStatus.Ok, rig.Watch.Status.Current.Runs["claude/Alpha-1"].Result);
     }
 
     /// <summary>Waits until the grandchild of <c>#orphan</c> has written its pid and returns it.</summary>
@@ -1567,8 +1662,8 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1 with { Request = request }));
 
-        await rig.WaitForEnd("Alpha-1");
-        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        await rig.WaitForEnd("claude/Alpha-1");
+        RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
         Assert.Equal(kept ? "fetch failed [redacted]" : null, run.Reason);
         Assert.Equal(auth ? RunStatus.Auth : RunStatus.Error, run.Result);
         foreach (string file in Directory.EnumerateFiles(rig.Watch.DataFolder))
@@ -1587,8 +1682,8 @@ public sealed class RunnerTests
 
         Assert.True(rig.Runner.TryStart(Alpha1));
 
-        await rig.WaitForEnd("Alpha-1");
-        RunStatus run = rig.Watch.Status.Current.Runs["Alpha-1"];
+        await rig.WaitForEnd("claude/Alpha-1");
+        RunStatus run = rig.Watch.Status.Current.Runs["claude/Alpha-1"];
         Assert.Null(run.Reason);
         Assert.Equal(RunStatus.Ok, run.Result);
     }
@@ -1600,19 +1695,19 @@ public sealed class RunnerTests
         rig.Watch.Status.Update(status => status with
         {
             Runs = status.Runs.AddRange(Enumerable.Range(1, 20).Select(number => KeyValuePair.Create(
-                "Alpha-" + (100 + number),
+                "claude/Alpha-" + (100 + number),
                 new RunStatus { EndedAt = rig.Watch.Clock.GetUtcNow().AddHours(-number), Reason = "r" + number }))),
         });
         FakeClaude.SetStream(rig.Claude, Result(text: "newest"));
 
         Assert.True(rig.Runner.TryStart(Alpha1));
 
-        await rig.WaitForEnd("Alpha-1");
+        await rig.WaitForEnd("claude/Alpha-1");
         ImmutableSortedDictionary<string, RunStatus> runs = rig.Watch.Status.Current.Runs;
         Assert.Equal(21, runs.Count);
-        Assert.Equal("newest", runs["Alpha-1"].Reason);
-        Assert.Equal("r19", runs["Alpha-119"].Reason);
-        Assert.Null(runs["Alpha-120"].Reason);
+        Assert.Equal("newest", runs["claude/Alpha-1"].Reason);
+        Assert.Equal("r19", runs["claude/Alpha-119"].Reason);
+        Assert.Null(runs["claude/Alpha-120"].Reason);
     }
 
     [Fact]
@@ -1629,13 +1724,13 @@ public sealed class RunnerTests
         })
         {
             Assert.True(rig.Runner.TryStart(pick));
-            await rig.WaitForEnd("Alpha-1");
+            await rig.WaitForEnd("claude/Alpha-1");
             rig.Watch.Clock.Advance(TimeSpan.FromHours(1));
-            retried.Add(rig.Watch.Status.Current.Runs["Alpha-1"].Retried);
+            retried.Add(rig.Watch.Status.Current.Runs["claude/Alpha-1"].Retried);
         }
 
         Assert.Equal([false, true, true, false], retried);
-        Assert.Null(rig.Watch.Status.Current.Runs["Alpha-1"].Failed);
+        Assert.Null(rig.Watch.Status.Current.Runs["claude/Alpha-1"].Failed);
     }
 
     private static async Task<int> WaitForTheOrphan(Rig rig)

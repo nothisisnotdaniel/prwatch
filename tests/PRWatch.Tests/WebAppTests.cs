@@ -186,8 +186,13 @@ public sealed partial class WebAppTests
         Assert.True(form.Success);
         string[] names = [.. new Regex(@"<(?:input|select|textarea)[^>]*\bname=""(?<name>[^""]+)""")
             .Matches(form.Groups["body"].Value).Select(match => match.Groups["name"].Value)];
-        Assert.Equal(SettingsRules.FieldNames.Where(name => name != "enabled").Order(StringComparer.Ordinal),
-            names.Order(StringComparer.Ordinal));
+        // AC-12: one set of root fields per kind, then the shared fields.
+        string[] expected =
+        [
+            .. RootKinds.Names.SelectMany(kind => SettingsRules.RootFieldNames.Select(field => "roots-" + kind + "-" + field)),
+            .. SettingsRules.FieldNames.Where(name => name != "enabled" && name != SettingsRules.RootsKey),
+        ];
+        Assert.Equal(expected.Order(StringComparer.Ordinal), names.Order(StringComparer.Ordinal));
     }
 
     [Theory]
@@ -287,7 +292,8 @@ public sealed partial class WebAppTests
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
         Assert.Contains(
-            "const body = { project: pr.project, number: pr.number, headSha: pr.headSha };", app, StringComparison.Ordinal);
+            "const body = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };", app,
+            StringComparison.Ordinal);
         Assert.Contains("if (action === \"consent\") {\n    body.consent = true;", app, StringComparison.Ordinal);
         Assert.Contains("body: JSON.stringify(body),", app, StringComparison.Ordinal);
         Assert.Contains("const ShortSha = 7;", app, StringComparison.Ordinal);
@@ -313,7 +319,7 @@ public sealed partial class WebAppTests
         Assert.Single(Regex.Matches(app, @"const ArmSeconds = 5;"));
         Assert.Single(Regex.Matches(app, @"let armed = null;"));
         Assert.Matches(new Regex(
-            @"disarm\(\);\s*armed = \{ project: pr\.project, number: pr\.number, action: action, headSha: pr\.headSha,"
+            @"disarm\(\);\s*armed = \{ root: pr\.root, project: pr\.project, number: pr\.number, action: action, headSha: pr\.headSha,"
             + @"\s*release: pr\.release === true, until: Date\.now\(\) \+ ArmSeconds \* 1000 \};"), button);
 
         // AC-2: a timer of ArmSeconds disarms, and the disarm draws the button unarmed.
@@ -329,7 +335,8 @@ public sealed partial class WebAppTests
 
         // AC-3: the second tap sends only on a match of all four fields inside the window, and clears the state first.
         Assert.Equal(
-            "return armed !== null && armed.project === pr.project && armed.number === pr.number && armed.action === action;",
+            "return armed !== null && armed.root === pr.root && armed.project === pr.project && armed.number === pr.number\n"
+            + "    && armed.action === action;",
             Body(app, "function armedForPr(action, pr)").Trim());
         Assert.Equal(
             "return armedForPr(action, pr) && armed.headSha === pr.headSha && Date.now() < armed.until;",
@@ -367,12 +374,12 @@ public sealed partial class WebAppTests
         AssertMapHas(app, "SettingsFieldErrors", [.. SettingsRules.FieldNames, SettingsRules.UnknownKey]);
         Assert.Matches(new Regex(@"const NetworkError = ""[^""]+"";"), app);
         Assert.Matches(new Regex(@"const ErrorFallback = ""[^""]+"";"), app);
-        Assert.Matches(new Regex(@"const FactoryRootFirst = ""Fix the factory root first[^""]*"";"), app);
+        Assert.Matches(new Regex(@"const FactoryRootFirst = ""Fix this factory root first[^""]*"";"), app);
         Assert.Contains("textFor(RequestErrors, error && error.error, ErrorFallback)", app, StringComparison.Ordinal);
         Assert.Contains("textFor(SettingsErrors, code, ErrorFallback)", app, StringComparison.Ordinal);
         Assert.Contains(
-            "} else if (name === \"factoryRoot\" && !Object.prototype.hasOwnProperty.call(changed, \"factoryRoot\")) {\n"
-            + "      showMessage(\"error-factoryRoot\", FactoryRootFirst);",
+            "} else if (target && target.field === \"path\" && !sentRootPath(changed, target.kind)) {\n"
+            + "      showMessage(target.id, FactoryRootFirst);",
             app, StringComparison.Ordinal);
         // No response text is ever shown: no .text() read, and every error is looked up in a map.
         Assert.DoesNotContain(".text()", app, StringComparison.Ordinal);
@@ -453,7 +460,11 @@ public sealed partial class WebAppTests
         Assert.Contains("\"PRWatch reviews only pull requests into main here.", app, StringComparison.Ordinal);
         Assert.Contains("\"PRWatch reviews only pull requests into develop here.", app, StringComparison.Ordinal);
         Assert.Contains(
-            "row.append(element(\"p\", \"pr-base\", pr.project === \"factory\" ? BaseRefusedFactory : BaseRefusedProject));",
+            "row.append(element(\"p\", \"pr-base\", baseRefusedText(pr)));", app, StringComparison.Ordinal);
+        Assert.Contains("\"PRWatch reviews only pull requests into develop or main here.", app, StringComparison.Ordinal);
+        Assert.Contains(
+            "  if (pr.root === \"game\") {\n    return BaseRefusedGame;\n  }\n"
+            + "  return pr.project === \"factory\" ? BaseRefusedFactory : BaseRefusedProject;",
             app, StringComparison.Ordinal);
         Assert.DoesNotContain("pr.base)", app, StringComparison.Ordinal);
     }
@@ -467,6 +478,7 @@ public sealed partial class WebAppTests
             "const Waitings = {\n"
             + "  unreachable: \"Waiting: the repository can't be reached. PRWatch tries again at a later poll.\",\n"
             + "  timeout: \"Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.\",\n"
+            + "  root_not_ready: \"Game reviews start once their permission lists are pinned\",\n"
             + "};",
             app, StringComparison.Ordinal);
         AssertMapHas(app, "Waitings", PrWaiting.All);
@@ -757,6 +769,60 @@ public sealed partial class WebAppTests
         return match.Groups["body"].Value;
     }
 
+    // --- job 573, AC-12: one settings section per kind, the root label and the root errors -----------
+
+    [Fact]
+    public async Task Index_HasOneSettingsSectionPerRootKind_AndARootErrorList()
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string html = await client.GetStringAsync("/index.html");
+
+        foreach (string kind in RootKinds.Names)
+        {
+            Match section = new Regex(
+                @"<fieldset class=""root-settings"" id=""root-" + kind + @""">\s*<legend>(?<label>[^<]+)</legend>"
+                + "(?<body>.*?)</fieldset>",
+                RegexOptions.Singleline).Match(html);
+            Assert.True(section.Success, kind);
+            Assert.Equal(RootKinds.Find(kind)!.Label + " root", section.Groups["label"].Value);
+            foreach (string field in SettingsRules.RootFieldNames)
+            {
+                Assert.Contains("id=\"field-roots-" + kind + "-" + field + "\"", section.Groups["body"].Value,
+                    StringComparison.Ordinal);
+                Assert.Contains("id=\"error-roots-" + kind + "-" + field + "\"", section.Groups["body"].Value,
+                    StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Contains("<ul class=\"status-root-errors\" id=\"status-root-errors\"></ul>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsTheRootLabelAndEachFailedRootsFixedText_ThroughTextContent()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        Assert.Contains("const RootKinds = [\"claude\", \"game\"];", app, StringComparison.Ordinal);
+        Assert.Equal(RootKinds.Names, ["claude", "game"]);
+        Assert.Contains("const RootLabels = {\n  claude: \"Claude\",\n  game: \"Game\",\n};", app, StringComparison.Ordinal);
+        Assert.Contains("meta.append(element(\"span\", \"chip chip-root\", rootLabel(pr.root)));", app,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "return typeof kind === \"string\" && RootKinds.includes(kind) ? RootLabels[kind] : null;",
+            Body(app, "function rootLabel(kind)"), StringComparison.Ordinal);
+        Assert.Contains(
+            "rootErrors.append(element(\"li\", \"\", RootLabels[kind] + Texts.rootError\n"
+            + "        + textFor(StatusErrors, failed.code, ErrorFallback)));",
+            app, StringComparison.Ordinal);
+        Assert.Contains("rootErrors.replaceChildren();", app, StringComparison.Ordinal);
+        Assert.Contains("node.textContent = text;", Body(app, "function element(tag, className, text)"),
+            StringComparison.Ordinal);
+        AssertMapHas(app, "RequestErrors", ["root_not_ready"]);
+        Assert.Contains(".chip-root {", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void SentTextShowsAfterAcceptedTap()
     {
@@ -766,7 +832,7 @@ public sealed partial class WebAppTests
         Assert.Contains("element(\"p\", \"pr-sent\", Texts.sent)", app, StringComparison.Ordinal);
         int tapStart = app.IndexOf("async function tap(", StringComparison.Ordinal);
         int okCheck = app.IndexOf("if (!response.ok)", tapStart, StringComparison.Ordinal);
-        int assign = app.IndexOf("sent = { project", tapStart, StringComparison.Ordinal);
+        int assign = app.IndexOf("sent = { root: pr.root, project", tapStart, StringComparison.Ordinal);
         int refresh = app.IndexOf("await refresh();", tapStart, StringComparison.Ordinal);
         Assert.True(okCheck > 0 && okCheck < assign && assign < refresh);
         Assert.Contains("sent.headSha === pr.headSha", app, StringComparison.Ordinal);
@@ -799,6 +865,6 @@ public sealed partial class WebAppTests
     [GeneratedRegex(@"""(?<value>[^""]*)""")]
     private static partial Regex QuotedString();
 
-    [GeneratedRegex(@"<select id=""field-projects""[^>]*></select>\s*<p class=""field-help"">(?<text>[^<]*)</p>")]
+    [GeneratedRegex(@"<select id=""field-roots-claude-projects""[^>]*></select>\s*<p class=""field-help"">(?<text>[^<]*)</p>")]
     private static partial Regex ProjectsHelp();
 }

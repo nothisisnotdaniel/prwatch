@@ -13,7 +13,9 @@ public sealed class FailedRunTests
 {
     private const string Head = WatcherRig.ShaA;
 
-    private const string Key = "Alpha-1";
+    private const string Key = "claude/Alpha-1";
+
+    private const string Folder = "Alpha-1";
 
     private static readonly DateTimeOffset Now = FakeClock.DefaultNow;
 
@@ -146,7 +148,7 @@ public sealed class FailedRunTests
         Assert.Equal(failed ? "no_round" : "ok", rig.Status.Current.Runs[Key].Result);
         if (state is not null)
         {
-            Assert.Equal(state, File.ReadAllText(Path.Combine(rig.Root, "factory", "prs", Key, "state.json")));
+            Assert.Equal(state, File.ReadAllText(Path.Combine(rig.Root, "factory", "prs", Folder, "state.json")));
         }
     }
 
@@ -164,7 +166,7 @@ public sealed class FailedRunTests
         rig.Runner.Result = false;
         Seed(rig, Run());
         string factory = Path.Combine(rig.Root, "factory");
-        string file = Path.Combine(factory, "prs", Key, "state.json");
+        string file = Path.Combine(factory, "prs", Folder, "state.json");
         WriteState(rig.Root, Waiting + (at == "large" ? new string(' ', RunJudge.MaxStateBytes) : ""));
         string moved = Path.Combine(rig.Folder, "moved");
         switch (at)
@@ -178,8 +180,8 @@ public sealed class FailedRunTests
                 Directory.CreateSymbolicLink(Path.Combine(factory, "prs"), moved);
                 break;
             case "pr":
-                Directory.Move(Path.Combine(factory, "prs", Key), moved);
-                Directory.CreateSymbolicLink(Path.Combine(factory, "prs", Key), moved);
+                Directory.Move(Path.Combine(factory, "prs", Folder), moved);
+                Directory.CreateSymbolicLink(Path.Combine(factory, "prs", Folder), moved);
                 break;
             case "file":
                 File.Move(file, moved);
@@ -219,7 +221,7 @@ public sealed class FailedRunTests
 
         await rig.Poll();
 
-        Assert.Equal(new ReviewPick("Alpha", 1, Head, true, request, Retry: true), Assert.Single(rig.Runner.Calls));
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, request, Retry: true), Assert.Single(rig.Runner.Calls));
         Assert.True(rig.Status.Current.Runs[Key].Retried);
 
         End(rig);
@@ -247,7 +249,7 @@ public sealed class FailedRunTests
         });
         await rig.Poll();
 
-        Assert.Equal(new ReviewPick("Alpha", 1, Head, true, "review"), Assert.Single(rig.Runner.Calls));
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, "review"), Assert.Single(rig.Runner.Calls));
         Assert.True(rig.Status.Current.Runs[Key].Retried);
 
         End(rig);
@@ -284,7 +286,7 @@ public sealed class FailedRunTests
         switch (gate)
         {
             case "auto-off":
-                rig.Change("{\"autoReviewTrusted\":false}");
+                rig.Change("{\"roots\":{\"claude\":{\"autoReviewTrusted\":false}}}");
                 break;
             case "quiet":
                 rig.Change("{\"quietMinutes\":10}");
@@ -563,7 +565,7 @@ public sealed class FailedRunTests
 
     private static void WriteState(string root, string content)
     {
-        string folder = Path.Combine(root, "factory", "prs", Key);
+        string folder = Path.Combine(root, "factory", "prs", Folder);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "state.json"), content);
     }

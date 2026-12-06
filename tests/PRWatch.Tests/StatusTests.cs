@@ -16,7 +16,7 @@ public sealed class StatusTests
         "{\"lastPoll\":null,\"runs\":{},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,"
         + "\"brake\":{\"holding\":false,\"reason\":null,\"until\":null},"
         + "\"login\":{\"state\":\"unknown\",\"credentialExpiresAt\":null,\"expiresSoon\":false},"
-        + "\"planUsage\":null,\"updateLock\":null,\"lastError\":null}";
+        + "\"planUsage\":null,\"updateLock\":null,\"lastError\":null,\"rootErrors\":{}}";
 
     [Fact]
     public async Task Get_OnAFreshHost_IsTheInitialStatus()
@@ -42,7 +42,7 @@ public sealed class StatusTests
         store.Update(status => status with
         {
             LastPoll = now,
-            Runs = status.Runs.SetItem("Alpha-12", new RunStatus
+            Runs = status.Runs.SetItem("claude/Alpha-12", new RunStatus
             {
                 HeadSha = "abc123",
                 StartedAt = now.AddMinutes(-3).ToOffset(TimeSpan.FromHours(2)),
@@ -56,13 +56,13 @@ public sealed class StatusTests
         string body = await client.GetStringAsync(Route);
 
         Assert.Equal(
-            "{\"lastPoll\":\"2026-11-26T10:00:00.000Z\",\"runs\":{\"Alpha-12\":{\"headSha\":\"abc123\","
+            "{\"lastPoll\":\"2026-11-26T10:00:00.000Z\",\"runs\":{\"claude/Alpha-12\":{\"root\":\"claude\",\"headSha\":\"abc123\","
             + "\"startedAt\":\"2026-11-26T09:57:00.000Z\",\"request\":null,\"endedAt\":\"2026-11-26T10:00:00.000Z\",\"exitCode\":0,"
             + "\"result\":\"clean\",\"costUsd\":null,\"isError\":null,\"modelUsage\":null,"
             + "\"failed\":null,\"retried\":false,\"reason\":null}},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,\"brake\":{\"holding\":true,\"reason\":\"runs_per_hour\","
             + "\"until\":\"2026-11-26T11:00:00.000Z\"},\"login\":{\"state\":\"ok\","
             + "\"credentialExpiresAt\":\"2026-12-26T10:00:00.000Z\",\"expiresSoon\":false},\"planUsage\":null,"
-            + "\"updateLock\":null,\"lastError\":null}",
+            + "\"updateLock\":null,\"lastError\":null,\"rootErrors\":{}}",
             body);
         using JsonDocument file = JsonDocument.Parse(File.ReadAllBytes(StatusFile(factory)));
         Assert.Equal("2026-11-26T10:00:00.000Z", file.RootElement.GetProperty("lastPoll").GetString());
@@ -77,7 +77,7 @@ public sealed class StatusTests
 
         Task[] updates = [.. Enumerable.Range(1, 50).Select(number => Task.Run(() => store.Update(status => status with
         {
-            Runs = status.Runs.SetItem("Alpha-" + number, new RunStatus { ExitCode = number }),
+            Runs = status.Runs.SetItem("claude/Alpha-" + number, new RunStatus { ExitCode = number }),
         })))];
         await Task.WhenAll(updates);
 
@@ -123,7 +123,7 @@ public sealed class StatusTests
                 first.Services.GetRequiredService<StatusStore>().Update(status => status with
                 {
                     LastPoll = first.Clock.GetUtcNow(),
-                    Runs = status.Runs.SetItem("factory-7", new RunStatus { HeadSha = "def", ExitCode = 1 }),
+                    Runs = status.Runs.SetItem("claude/factory-7", new RunStatus { HeadSha = "def", ExitCode = 1 }),
                 });
             }
 
@@ -132,7 +132,7 @@ public sealed class StatusTests
             using JsonDocument body = JsonDocument.Parse(await again.GetStringAsync(Route));
 
             Assert.Equal("2026-11-26T10:00:00.000Z", body.RootElement.GetProperty("lastPoll").GetString());
-            JsonElement run = body.RootElement.GetProperty("runs").GetProperty("factory-7");
+            JsonElement run = body.RootElement.GetProperty("runs").GetProperty("claude/factory-7");
             Assert.Equal("def", run.GetProperty("headSha").GetString());
             Assert.Equal(1, run.GetProperty("exitCode").GetInt32());
         }
@@ -254,13 +254,13 @@ public sealed class StatusTests
         StatusStore store = new(folder.Path, new FakeClock(FakeClock.DefaultNow));
         store.Update(status => status with
         {
-            Runs = status.Runs.SetItem("Alpha-4", new RunStatus { HeadSha = head, StartedAt = at, Request = "merge" }),
-            Taps = status.Taps.SetItem("Alpha-4", new TapStatus { Action = "merge", HeadSha = head, At = at }),
+            Runs = status.Runs.SetItem("claude/Alpha-4", new RunStatus { HeadSha = head, StartedAt = at, Request = "merge" }),
+            Taps = status.Taps.SetItem("claude/Alpha-4", new TapStatus { Action = "merge", HeadSha = head, At = at }),
         });
 
         Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
 
-        Assert.Equal("merge", loaded.Runs["Alpha-4"].Request);
+        Assert.Equal("merge", loaded.Runs["claude/Alpha-4"].Request);
         Assert.Equal(new TapStatus { Action = "merge", HeadSha = head, At = at }, Assert.Single(loaded.Taps).Value);
     }
 
@@ -289,7 +289,7 @@ public sealed class StatusTests
             "null-tap" => "{\"Alpha-4\":null}",
             "bad-key" => "{\"Alpha-0\":" + Tap("review", head) + "}",
             "bad-time" => "{\"Alpha-4\":" + Tap("review", head, "yesterday") + "}",
-            "too-many" => "{" + string.Join(",", Enumerable.Range(1, PrRules.MaxPrs + 1)
+            "too-many" => "{" + string.Join(",", Enumerable.Range(1, StatusStore.MaxStoredPrs + 1)
                 .Select(n => "\"Alpha-" + n + "\":" + Tap("review", head))) + "}",
             "array" => "[" + Tap("review", head) + "]",
             "string" => "\"Alpha-4\"",
@@ -309,7 +309,7 @@ public sealed class StatusTests
         Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
 
         Assert.Empty(loaded.Taps);
-        Assert.Equal("review", loaded.Runs["Alpha-4"].Request);
+        Assert.Equal("review", loaded.Runs["claude/Alpha-4"].Request);
         PrStatus pr = Assert.Single(loaded.Prs);
         Assert.True(pr.RequestUnused);
         Assert.Null(pr.Waiting);
@@ -327,7 +327,7 @@ public sealed class StatusTests
 
         Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
 
-        Assert.Equal(["Alpha-5"], loaded.Runs.Keys);
+        Assert.Equal(["claude/Alpha-5"], loaded.Runs.Keys);
     }
 
     [Fact]
@@ -338,14 +338,14 @@ public sealed class StatusTests
         try
         {
             StatusStore store = new(folder, new FakeClock(FakeClock.DefaultNow));
-            foreach (string key in new[] { "beta-1", "Alpha-2", "alpha-10" })
+            foreach (string key in new[] { "game/Alpha-1", "claude/beta-1", "claude/Alpha-2", "claude/alpha-10" })
             {
                 store.Update(status => status with { Runs = status.Runs.SetItem(key, new RunStatus()) });
             }
 
             StatusStore reloaded = new(folder, new FakeClock(FakeClock.DefaultNow));
 
-            ImmutableArray<string> expected = ["Alpha-2", "alpha-10", "beta-1"];
+            ImmutableArray<string> expected = ["claude/Alpha-2", "claude/alpha-10", "claude/beta-1", "game/Alpha-1"];
             Assert.Equal(expected, store.Current.Runs.Keys);
             Assert.Equal(expected, reloaded.Current.Runs.Keys);
         }
@@ -353,6 +353,53 @@ public sealed class StatusTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    // --- job 573: a status file of the one-root shape --------------------------------------------------------
+
+    /// <summary>AC-11: a status file of the shape before roots (keys <c>&lt;project&gt;-&lt;n&gt;</c>, entries without
+    /// <c>root</c>) loads with every entry as root <c>claude</c>, losing no run, tap or reason; the run without
+    /// <c>endedAt</c> is marked <c>stopped</c> at start.</summary>
+    [Fact]
+    public async Task OldShapeFile_LoadsEveryEntryAsClaude_AndMarksTheOpenRunStopped()
+    {
+        using PrWatchFactory factory = new();
+        string head = new('a', 40);
+        string old = "{\"lastPoll\":\"2026-11-26T09:00:00.000Z\","
+            + "\"runs\":{\"Alpha-4\":{\"headSha\":\"" + head + "\",\"startedAt\":\"2026-11-26T09:00:00.000Z\","
+            + "\"request\":\"review\"},"
+            + "\"factory-2\":{\"headSha\":\"" + head + "\",\"startedAt\":\"2026-11-26T08:00:00.000Z\","
+            + "\"endedAt\":\"2026-11-26T08:10:00.000Z\",\"exitCode\":0,\"result\":\"ok\",\"reason\":\"Kept reason\"}},"
+            + "\"taps\":{\"Alpha-4\":{\"action\":\"merge\",\"headSha\":\"" + head + "\",\"at\":\"2026-11-26T09:00:00.000Z\"}},"
+            + "\"prs\":[{\"project\":\"Alpha\",\"number\":4,\"title\":\"T\",\"author\":\"a\",\"url\":null,"
+            + "\"headSha\":\"" + head + "\",\"headSeenAt\":\"2026-11-26T08:00:00.000Z\",\"trusted\":true,"
+            + "\"request\":null,\"requestUnused\":false,\"round\":null}],"
+            + "\"skipped\":[{\"project\":\"Beta\",\"reason\":\"no_remote\"}],"
+            + "\"pick\":{\"project\":\"Alpha\",\"number\":4,\"headSha\":\"" + head + "\",\"at\":\"2026-11-26T09:00:00.000Z\"}}";
+        File.WriteAllText(Path.Combine(factory.CreateDataFolder(), "status.json"), old);
+        using HttpClient client = await Start(factory);
+
+        using JsonDocument body = JsonDocument.Parse(await client.GetStringAsync(Route));
+
+        JsonElement status = body.RootElement;
+        Assert.Equal(["claude/Alpha-4", "claude/factory-2"],
+            status.GetProperty("runs").EnumerateObject().Select(run => run.Name));
+        JsonElement open = status.GetProperty("runs").GetProperty("claude/Alpha-4");
+        Assert.Equal("claude", open.GetProperty("root").GetString());
+        Assert.Equal("review", open.GetProperty("request").GetString());
+        Assert.Equal(RunStatus.Stopped, open.GetProperty("result").GetString());
+        Assert.Equal("2026-11-26T10:00:00.000Z", open.GetProperty("endedAt").GetString());
+        JsonElement ended = status.GetProperty("runs").GetProperty("claude/factory-2");
+        Assert.Equal("ok", ended.GetProperty("result").GetString());
+        Assert.Equal("Kept reason", ended.GetProperty("reason").GetString());
+        JsonElement tap = status.GetProperty("taps").GetProperty("claude/Alpha-4");
+        Assert.Equal("claude", tap.GetProperty("root").GetString());
+        Assert.Equal("merge", tap.GetProperty("action").GetString());
+        Assert.Equal("claude", Assert.Single(status.GetProperty("prs").EnumerateArray()).GetProperty("root").GetString());
+        Assert.Equal("claude",
+            Assert.Single(status.GetProperty("skipped").EnumerateArray()).GetProperty("root").GetString());
+        Assert.Equal("claude", status.GetProperty("pick").GetProperty("root").GetString());
+        Assert.Empty(status.GetProperty("rootErrors").EnumerateObject());
     }
 
     // --- job 444: every non-fatal write error is caught ---------------------------------------------
@@ -391,12 +438,12 @@ public sealed class StatusTests
         store.Writer = PrivateFileWriter.Write;
         Status latest = store.Update(status => status with
         {
-            Runs = status.Runs.SetItem("Alpha-1", new RunStatus { ExitCode = 0 }),
+            Runs = status.Runs.SetItem("claude/Alpha-1", new RunStatus { ExitCode = 0 }),
         });
 
         Status reloaded = new StatusStore(temp.Path, clock).Current;
         Assert.Equal(FakeClock.DefaultNow, reloaded.LastPoll);
-        Assert.Equal(0, reloaded.Runs["Alpha-1"].ExitCode);
+        Assert.Equal(0, reloaded.Runs["claude/Alpha-1"].ExitCode);
         Assert.Equal(StatusError.StatusWriteFailed, reloaded.LastError?.Code);
         Assert.Equal(JsonSerializer.Serialize(latest, PrWatchJson.FileOptions),
             JsonSerializer.Serialize(reloaded, PrWatchJson.FileOptions));
@@ -509,7 +556,7 @@ public sealed class StatusTests
     public void IsBase_AcceptsMainForEveryProject_AndDevelopForAllButFactory(string project, string? branch,
         bool expected)
     {
-        Assert.Equal(expected, PrRules.IsBase(project, branch));
+        Assert.Equal(expected, PrRules.IsBase("claude", project, branch));
     }
 
     [Theory]

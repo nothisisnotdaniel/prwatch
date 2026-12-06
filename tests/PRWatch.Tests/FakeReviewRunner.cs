@@ -42,13 +42,14 @@ internal sealed class FakeReviewRunner : IReviewRunner
             Status.Update(previous => previous with
             {
                 Runs = previous.Runs.SetItem(
-                    PrRules.RunKey(pick.Project, pick.Number), new RunStatus
+                    PrRules.RunKey(pick.Root, pick.Project, pick.Number), new RunStatus
                     {
+                        Root = pick.Root,
                         HeadSha = pick.HeadSha,
                         StartedAt = now,
                         Request = pick.Request,
                         Retried = pick.Retry || (previous.Runs.TryGetValue(
-                            PrRules.RunKey(pick.Project, pick.Number), out RunStatus? last)
+                            PrRules.RunKey(pick.Root, pick.Project, pick.Number), out RunStatus? last)
                             && last.HeadSha == pick.HeadSha && last.Retried),
                     }),
             });

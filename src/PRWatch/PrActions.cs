@@ -1,7 +1,8 @@
 namespace PRWatch;
 
 /// <summary>The taps the web app offers for a PR: <c>consent</c>, <c>review</c>, <c>merge</c> and <c>cancel</c>, only where
-/// they apply. Pure: it reads the PR of the last poll, its last run and the settings, nothing else.</summary>
+/// they apply. Pure: it reads the PR of the last poll, its last run and the settings of the PR's root, nothing
+/// else. A PR of a kind whose argv is not pinned (<see cref="RootKinds.IsReady"/>) gets no tap at all.</summary>
 internal static class PrActions
 {
     public const string Consent = "consent";
@@ -18,7 +19,8 @@ internal static class PrActions
     /// nothing: its PR gets the taps it would have without it). Otherwise <c>consent</c> for an untrusted author whose round
     /// is missing, not current or has no tests verdict; <c>review</c> for a trusted author whose head has no finished
     /// round (<see cref="RunJudge.IsFinished"/>) while no run of the PR is going; <c>merge</c> for a current clean round unless a trusted
-    /// author's round merges on its own (<c>autoMergeTrusted</c>), and always for a release (<see cref="PrStatus.Release"/>),
+    /// author's round merges on its own (the root's <c>autoMergeTrusted</c> and a <c>ci</c> that passes
+    /// <see cref="PrRules.MayAutoMerge"/>), and always for a release (<see cref="PrStatus.Release"/>),
     /// which merges only on a tap; <c>merge</c> also for every current nit-only round (<see cref="PrRules.IsNitsOnly"/>),
     /// trusted or not and whatever <c>autoMergeTrusted</c> says, since <c>job.py pr merge</c> merges one only on a merge
     /// request; <c>cancel</c> while the PR is in
@@ -28,6 +30,11 @@ internal static class PrActions
     {
         ArgumentNullException.ThrowIfNull(pr);
         ArgumentNullException.ThrowIfNull(settings);
+        if (!RootKinds.IsReady(pr.Root))
+        {
+            return [];
+        }
+
         bool cancel = string.Equals(pr.Stage, "review", StringComparison.Ordinal);
         if (pr.BaseRefused)
         {
@@ -51,7 +58,10 @@ internal static class PrActions
             actions.Add(Review);
         }
 
-        if ((round is { Current: true, Clean: true } && (pr.Release || !(pr.Trusted && settings.AutoMergeTrusted)))
+        bool mergesAlone = pr.Trusted
+            && settings.Root(pr.Root).AutoMergeTrusted
+            && PrRules.MayAutoMerge(pr.Root, pr.Ci);
+        if ((round is { Current: true, Clean: true } && (pr.Release || !mergesAlone))
             || (round is { Current: true } && PrRules.IsNitsOnly(round)))
         {
             actions.Add(Merge);

@@ -59,7 +59,7 @@ public sealed class PrViewTests
             ],
             Runs = ImmutableSortedDictionary.CreateRange(StringComparer.Ordinal, new Dictionary<string, RunStatus>
             {
-                ["Alpha-12"] = new()
+                ["claude/Alpha-12"] = new()
                 {
                     HeadSha = HeadA,
                     StartedAt = Now.AddMinutes(-10),
@@ -69,7 +69,7 @@ public sealed class PrViewTests
                     CostUsd = 0.42,
                     IsError = false,
                 },
-                ["Gamma-9"] = new() { Result = RunStatus.Error },
+                ["claude/Gamma-9"] = new() { Result = RunStatus.Error },
                 ["bad key"] = new() { Result = RunStatus.Error },
                 ["x-0"] = new() { Result = RunStatus.Error },
             }),
@@ -87,7 +87,7 @@ public sealed class PrViewTests
         Assert.Equal(["Alpha-2", "Alpha-12", "Beta-3"], prs.Select(pr =>
             pr.GetProperty("project").GetString() + "-" + pr.GetProperty("number").GetInt32()));
         Assert.Equal(
-            "{\"project\":\"Alpha\",\"number\":12,\"title\":\"Title 12\",\"author\":\"someone\","
+            "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":12,\"title\":\"Title 12\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/12\",\"trusted\":true,\"headSha\":\"" + HeadA + "\","
             + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"waiting\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
@@ -98,7 +98,7 @@ public sealed class PrViewTests
             + "\"willRetry\":false,\"reason\":null},\"actions\":[\"merge\",\"cancel\"]}",
             prs[1].GetRawText());
         Assert.Equal(
-            "{\"project\":\"Alpha\",\"number\":2,\"title\":\"Title 2\",\"author\":\"someone\","
+            "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":2,\"title\":\"Title 2\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/2\",\"trusted\":false,\"headSha\":\"" + HeadA + "\","
             + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"waiting\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
@@ -118,7 +118,7 @@ public sealed class PrViewTests
             {
                 ["bad key"] = new() { Result = RunStatus.Error },
                 ["x-0"] = new() { Result = RunStatus.Error },
-                ["Alpha-2"] = new() { Result = RunStatus.Error },
+                ["claude/Alpha-2"] = new() { Result = RunStatus.Error },
             }),
         };
 
@@ -133,7 +133,7 @@ public sealed class PrViewTests
     {
         using PrWatchFactory factory = new();
         File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName),
-            "{\"autoMergeTrusted\":true}");
+            "{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
         WriteStatus(factory, new Status
         {
             Prs = [Pr("Alpha", 1, round: new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true })],
@@ -183,7 +183,7 @@ public sealed class PrViewTests
         };
         PrStatus pr = Pr("Alpha", 1, trusted, rounds) with { Request = request, Stage = stage };
 
-        IReadOnlyList<string> actions = PrActions.For(pr, new Settings { AutoMergeTrusted = autoMergeTrusted });
+        IReadOnlyList<string> actions = PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMergeTrusted } } });
 
         Assert.Equal(expected, string.Join(",", actions));
         Assert.All(actions, action => Assert.Contains(action, PrActions.All));
@@ -210,7 +210,7 @@ public sealed class PrViewTests
             _ => new RoundStatus { K = 1, HeadSha = HeadB, Current = false, Clean = true, Tests = "pass" },
         };
         PrStatus plain = Pr("Alpha", 1, trusted, rounds) with { Stage = stage };
-        Settings settings = new() { AutoMergeTrusted = autoMergeTrusted };
+        Settings settings = new() { Roots = new() { Claude = new() { AutoMergeTrusted = autoMergeTrusted } } };
 
         IReadOnlyList<string> waiting = PrActions.For(plain with { Request = request }, settings);
         IReadOnlyList<string> unused = PrActions.For(plain with { Request = request, RequestUnused = true }, settings);
@@ -324,7 +324,7 @@ public sealed class PrViewTests
         Status status = new()
         {
             Prs = [Pr("Alpha", 1, trusted, round) with { BaseRefused = state == "refused" }],
-            Runs = ImmutableSortedDictionary<string, RunStatus>.Empty.Add("Alpha-1", new RunStatus
+            Runs = ImmutableSortedDictionary<string, RunStatus>.Empty.Add("claude/Alpha-1", new RunStatus
             {
                 HeadSha = state == "other-head" ? HeadB : HeadA,
                 StartedAt = Now,
@@ -336,7 +336,7 @@ public sealed class PrViewTests
             }),
         };
 
-        JsonNode run = PrWatchApp.PrsView(status, new Settings { AutoReviewTrusted = state != "auto-off" })["prs"]![0]!["run"]!;
+        JsonNode run = PrWatchApp.PrsView(status, new Settings { Roots = new() { Claude = new() { AutoReviewTrusted = state != "auto-off" } } })["prs"]![0]!["run"]!;
 
         Assert.Equal(failed, (bool)run["failed"]!);
         Assert.Equal(willRetry, (bool)run["willRetry"]!);
@@ -379,7 +379,7 @@ public sealed class PrViewTests
         };
         PrStatus pr = Pr("Alpha", 1, trusted, status) with { Release = release };
 
-        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { AutoMergeTrusted = autoMerge })));
+        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } })));
     }
 
     [Theory]
@@ -390,7 +390,7 @@ public sealed class PrViewTests
         RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass" };
         PrStatus pr = Pr("Alpha", 1, trusted: true, round) with { Release = true, BaseRefused = true, Stage = stage };
 
-        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { AutoMergeTrusted = true })));
+        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = true } } })));
         Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings())));
     }
 
@@ -404,7 +404,7 @@ public sealed class PrViewTests
             Prs = [Pr("Alpha", 1, trusted: true, round) with { Release = true }, Pr("Alpha", 2, trusted: true, round)],
         });
         File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName),
-            "{\"autoMergeTrusted\":true}");
+            "{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
         using HttpClient client = await Start(factory);
 
         using JsonDocument document = JsonDocument.Parse(await client.GetStringAsync(Route));
@@ -465,7 +465,7 @@ public sealed class PrViewTests
             Request = request, RequestUnused = unused, BaseRefused = refused, Stage = stage,
         };
 
-        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { AutoMergeTrusted = autoMerge })));
+        Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } })));
     }
 
     [Theory]
@@ -485,9 +485,9 @@ public sealed class PrViewTests
         };
         PrStatus pr = Pr("Alpha", 1, trusted, round) with { Release = release };
 
-        Assert.Contains(PrActions.Merge, PrActions.For(pr, new Settings { AutoMergeTrusted = autoMerge }));
+        Assert.Contains(PrActions.Merge, PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } }));
         Assert.Equal(release, (bool)PrWatchApp.PrsView(new Status { Prs = [pr] },
-            new Settings { AutoMergeTrusted = autoMerge })["prs"]![0]!["release"]!);
+            new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } })["prs"]![0]!["release"]!);
     }
 
     [Fact]
@@ -509,7 +509,7 @@ public sealed class PrViewTests
             ],
         });
         File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName),
-            "{\"autoMergeTrusted\":true}");
+            "{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
         using HttpClient client = await Start(factory);
 
         using JsonDocument document = JsonDocument.Parse(await client.GetStringAsync(Route));

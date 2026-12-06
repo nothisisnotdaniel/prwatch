@@ -209,7 +209,7 @@ public sealed class WatcherTests
     public async Task Poll_KeepsOnlyValidPrs_SortedAndCapped_WithCleanedText()
     {
         using WatcherRig rig = new();
-        rig.Change("{\"projects\":[\"Alpha\",\"factory\"]}");
+        rig.Change("{\"roots\":{\"claude\":{\"projects\":[\"Alpha\",\"factory\"]}}}");
         JsonObject longText = WatcherRig.Pr("Alpha", 10);
         longText["title"] = new string('t', 250);
         longText["author"] = new string('a', 150);
@@ -252,7 +252,7 @@ public sealed class WatcherTests
         Assert.Equal(rig.Clock.GetUtcNow(), status.LastPoll);
         Assert.Equal(
             ["Alpha-2", "Alpha-3", "Alpha-4", "Alpha-10", "factory-1"],
-            status.Prs.Select(pr => PrRules.RunKey(pr.Project, pr.Number)));
+            status.Prs.Select(pr => PrRules.PrFolder(pr.Project, pr.Number)));
         PrStatus capped = status.Prs[3];
         Assert.Equal(new string('t', 200), capped.Title);
         Assert.Equal(new string('a', 100), capped.Author);
@@ -471,17 +471,17 @@ public sealed class WatcherTests
                 rig.Change("{\"quietMinutes\":10}");
                 break;
             case "auto-review-off":
-                rig.Change("{\"autoReviewTrusted\":false}");
+                rig.Change("{\"roots\":{\"claude\":{\"autoReviewTrusted\":false}}}");
                 break;
             case "job-active":
                 rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"review\"}");
                 break;
             case "same-head-ran":
             case "same-head-ran-review-request":
-                SetRun(rig, "Alpha-1", Sha);
+                SetRun(rig, "claude/Alpha-1", Sha);
                 break;
             case "other-head-ran":
-                SetRun(rig, "Alpha-1", WatcherRig.ShaB);
+                SetRun(rig, "claude/Alpha-1", WatcherRig.ShaB);
                 break;
             case "runner-busy":
                 rig.Runner.IsBusy = true;
@@ -518,8 +518,8 @@ public sealed class WatcherTests
             Assert.Equal(
                 new PickStatus { Project = "Alpha", Number = 1, HeadSha = Sha, At = rig.Clock.GetUtcNow() },
                 status.Pick);
-            Assert.Equal(Sha, status.Runs["Alpha-1"].HeadSha);
-            Assert.Equal(rig.Clock.GetUtcNow(), status.Runs["Alpha-1"].StartedAt);
+            Assert.Equal(Sha, status.Runs["claude/Alpha-1"].HeadSha);
+            Assert.Equal(rig.Clock.GetUtcNow(), status.Runs["claude/Alpha-1"].StartedAt);
         }
         else
         {
@@ -541,8 +541,8 @@ public sealed class WatcherTests
         await rig.Poll();
 
         ReviewPick call = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("Alpha", 5, Sha, true, null), call);
-        Assert.Equal(["Alpha-5"], rig.Status.Current.Runs.Keys);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 5, Sha, true, null), call);
+        Assert.Equal(["claude/Alpha-5"], rig.Status.Current.Runs.Keys);
     }
 
     [Fact]
@@ -550,14 +550,14 @@ public sealed class WatcherTests
     {
         using WatcherRig rig = new();
         rig.Runner.Result = false;
-        SetRun(rig, "Alpha-1", WatcherRig.ShaB);
-        RunStatus before = rig.Status.Current.Runs["Alpha-1"];
+        SetRun(rig, "claude/Alpha-1", WatcherRig.ShaB);
+        RunStatus before = rig.Status.Current.Runs["claude/Alpha-1"];
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
 
         await rig.Poll();
 
         Assert.Single(rig.Runner.Calls);
-        Assert.Same(before, rig.Status.Current.Runs["Alpha-1"]);
+        Assert.Same(before, rig.Status.Current.Runs["claude/Alpha-1"]);
         Assert.Null(rig.Status.Current.Pick);
     }
 
@@ -572,7 +572,7 @@ public sealed class WatcherTests
 
         Assert.IsType<ClaudeReviewRunner>(runner);
         Assert.False(runner.IsBusy);
-        Assert.False(runner.TryStart(new ReviewPick("Alpha", 1, Sha, true, null)));
+        Assert.False(runner.TryStart(new ReviewPick("claude", "Alpha", 1, Sha, true, null)));
     }
 
     // --- job 425: requests in Choose ------------------------------------------------------------
@@ -636,19 +636,19 @@ public sealed class WatcherTests
         {
             Prs = [pr],
             Runs = condition == "same-head-ran"
-                ? Status.Initial.Runs.SetItem("Alpha-4", new RunStatus { HeadSha = Sha, ExitCode = 0 })
+                ? Status.Initial.Runs.SetItem("claude/Alpha-4", new RunStatus { HeadSha = Sha, ExitCode = 0 })
                 : Status.Initial.Runs,
             Brake = condition == "brake" ? new BrakeStatus { Holding = true, Reason = TokenBrake.RateLimited } : new(),
             Login = condition == "needs-login" ? new LoginStatus { State = LoginStatus.NeedsLogin } : new(),
         };
-        Settings settings = new() { QuietMinutes = 10, AutoReviewTrusted = condition != "auto-review-off" };
-        HashSet<string> active = condition == "job-active" ? ["Alpha"] : [];
+        Settings settings = new() { QuietMinutes = 10, Roots = new() { Claude = new() { AutoReviewTrusted = condition != "auto-review-off" } } };
+        HashSet<string> active = condition == "job-active" ? ["claude/Alpha"] : [];
 
         ReviewPick? pick = Watcher.Choose(status, settings, active, now);
 
         if (picked)
         {
-            Assert.Equal(new ReviewPick("Alpha", 4, Sha, condition != "untrusted", pr.Request), pick);
+            Assert.Equal(new ReviewPick("claude", "Alpha", 4, Sha, condition != "untrusted", pr.Request), pick);
         }
         else
         {
@@ -737,19 +737,19 @@ public sealed class WatcherTests
         Status status = new()
         {
             Prs = [pr],
-            Runs = run is null ? Status.Initial.Runs : Status.Initial.Runs.SetItem("Alpha-4", run),
+            Runs = run is null ? Status.Initial.Runs : Status.Initial.Runs.SetItem("claude/Alpha-4", run),
             Taps = tapped is { } at
-                ? Status.Initial.Taps.SetItem("Alpha-4", new TapStatus { Action = "review", HeadSha = tappedHead, At = at })
+                ? Status.Initial.Taps.SetItem("claude/Alpha-4", new TapStatus { Action = "review", HeadSha = tappedHead, At = at })
                 : Status.Initial.Taps,
         };
-        Settings settings = new() { QuietMinutes = 10, AutoReviewTrusted = condition != "auto-review-off" };
+        Settings settings = new() { QuietMinutes = 10, Roots = new() { Claude = new() { AutoReviewTrusted = condition != "auto-review-off" } } };
 
         ReviewPick? pick = Watcher.Choose(status, settings, new HashSet<string>(), now);
 
         Assert.Equal(!picked, Watcher.IsRequestUsed(status, pr));
         if (picked)
         {
-            Assert.Equal(new ReviewPick("Alpha", 4, Sha, condition != "untrusted", "review"), pick);
+            Assert.Equal(new ReviewPick("claude", "Alpha", 4, Sha, condition != "untrusted", "review"), pick);
         }
         else
         {
@@ -782,14 +782,14 @@ public sealed class WatcherTests
         Status status = new()
         {
             Prs = [pr],
-            Runs = Status.Initial.Runs.SetItem("Alpha-4",
+            Runs = Status.Initial.Runs.SetItem("claude/Alpha-4",
                 new RunStatus { HeadSha = WatcherRig.ShaB, StartedAt = now.AddMinutes(-5), Request = "review" }),
         };
-        Settings settings = new() { QuietMinutes = 10, AutoReviewTrusted = true };
+        Settings settings = new() { QuietMinutes = 10, Roots = new() { Claude = new() { AutoReviewTrusted = true } } };
 
         ReviewPick? pick = Watcher.Choose(status, settings, new HashSet<string>(), now);
 
-        Assert.Equal(new ReviewPick("Alpha", 4, Sha, true, null), pick);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 4, Sha, true, null), pick);
     }
 
     [Fact]
@@ -802,9 +802,9 @@ public sealed class WatcherTests
         await rig.Poll();
 
         ReviewPick first = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("Alpha", 1, Sha, false, "review"), first);
-        Assert.Equal("review", rig.Status.Current.Runs["Alpha-1"].Request);
-        EndRun(rig, "Alpha-1");
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Sha, false, "review"), first);
+        Assert.Equal("review", rig.Status.Current.Runs["claude/Alpha-1"].Request);
+        EndRun(rig, "claude/Alpha-1");
         for (int poll = 0; poll < 3; poll++)
         {
             rig.Clock.Advance(TimeSpan.FromMinutes(rig.Settings.Current.PollMinutes + 1));
@@ -826,7 +826,7 @@ public sealed class WatcherTests
         Assert.Equal(2, rig.Runner.Calls.Count);
         Assert.Equal(first, rig.Runner.Calls[1]);
         Assert.False(Assert.Single(rig.Status.Current.Prs).RequestUnused);
-        EndRun(rig, "Alpha-1");
+        EndRun(rig, "claude/Alpha-1");
         rig.Clock.Advance(TimeSpan.FromMinutes(rig.Settings.Current.PollMinutes + 1));
         await rig.Poll();
 
@@ -842,7 +842,7 @@ public sealed class WatcherTests
         Tap(rig, "Alpha", 1, "review");
         await rig.Poll();
         Assert.Single(rig.Runner.Calls);
-        EndRun(rig, "Alpha-1");
+        EndRun(rig, "claude/Alpha-1");
 
         // The author pushes; job.py still prints the leftover file's request for the new head.
         rig.Output([WatcherRig.Pr("Alpha", 1, head: WatcherRig.ShaB, trusted: false, request: "review")]);
@@ -861,7 +861,7 @@ public sealed class WatcherTests
         await rig.Poll();
 
         Assert.Equal(2, rig.Runner.Calls.Count);
-        Assert.Equal(new ReviewPick("Alpha", 1, WatcherRig.ShaB, false, "review"), rig.Runner.Calls[1]);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaB, false, "review"), rig.Runner.Calls[1]);
     }
 
     [Fact]
@@ -875,14 +875,14 @@ public sealed class WatcherTests
         rig.Status.Update(status => status with
         {
             Taps = status.Taps
-                .SetItem("Alpha-1", new TapStatus { Action = "review", HeadSha = Sha, At = at })
-                .SetItem("Alpha-2", new TapStatus { Action = "merge", HeadSha = Sha, At = at })
-                .SetItem("Beta-3", new TapStatus { Action = "cancel", HeadSha = Sha, At = at }),
+                .SetItem("claude/Alpha-1", new TapStatus { Action = "review", HeadSha = Sha, At = at })
+                .SetItem("claude/Alpha-2", new TapStatus { Action = "merge", HeadSha = Sha, At = at })
+                .SetItem("claude/Beta-3", new TapStatus { Action = "cancel", HeadSha = Sha, At = at }),
         });
 
         await rig.Poll();
 
-        Assert.Equal(["Alpha-1", "Beta-3"], rig.Status.Current.Taps.Keys);
+        Assert.Equal(["claude/Alpha-1", "claude/Beta-3"], rig.Status.Current.Taps.Keys);
     }
 
     [Fact]
@@ -908,10 +908,10 @@ public sealed class WatcherTests
         Tap(rig, "Alpha", 1, "review");
         await rig.Poll();
         Assert.Single(rig.Runner.Calls);
-        EndRun(rig, "Alpha-1");
+        EndRun(rig, "claude/Alpha-1");
 
         rig.Open();
-        Assert.Equal("review", rig.Status.Current.Runs["Alpha-1"].Request);
+        Assert.Equal("review", rig.Status.Current.Runs["claude/Alpha-1"].Request);
         Assert.Single(rig.Status.Current.Taps);
         rig.Clock.Advance(TimeSpan.FromMinutes(rig.Settings.Current.PollMinutes + 1));
         await rig.Poll();
@@ -929,27 +929,27 @@ public sealed class WatcherTests
         rig.Status.Update(status => status with
         {
             Taps = status.Taps
-                .SetItem("Alpha-1", new TapStatus { Action = "review", HeadSha = Sha, At = rig.Clock.GetUtcNow() })
-                .SetItem("Gone-1", new TapStatus { Action = "merge", HeadSha = Sha, At = rig.Clock.GetUtcNow() }),
+                .SetItem("claude/Alpha-1", new TapStatus { Action = "review", HeadSha = Sha, At = rig.Clock.GetUtcNow() })
+                .SetItem("claude/Gone-1", new TapStatus { Action = "merge", HeadSha = Sha, At = rig.Clock.GetUtcNow() }),
         });
 
         await rig.Poll();
 
-        Assert.Equal(["Alpha-1"], rig.Status.Current.Taps.Keys);
+        Assert.Equal(["claude/Alpha-1"], rig.Status.Current.Taps.Keys);
     }
 
     /// <summary>What a successful <c>POST /api/prs/&lt;action&gt;</c> stores: the noted request, the PR's
     /// request and the tap at the clock's time.</summary>
     private static void Tap(WatcherRig rig, string project, int number, string action, string head = Sha)
     {
-        rig.Watcher.NoteRequest(new PrRequest(action, project, number, head, false));
+        rig.Watcher.NoteRequest(new PrRequest("claude", action, project, number, head, false));
         DateTimeOffset at = rig.Clock.GetUtcNow();
         rig.Status.Update(status => status with
         {
             Prs = [.. status.Prs.Select(pr => pr.Project == project && pr.Number == number && pr.HeadSha == head
                 ? pr with { Request = action, RequestUnused = false }
                 : pr)],
-            Taps = status.Taps.SetItem(PrRules.RunKey(project, number),
+            Taps = status.Taps.SetItem(PrRules.RunKey("claude", project, number),
                 new TapStatus { Action = action, HeadSha = head, At = at }),
         });
     }
@@ -1085,8 +1085,8 @@ public sealed class WatcherTests
         await rig.Poll();
 
         Status status = rig.Status.Current;
-        Assert.Null(rig.Settings.Current.Projects);
-        Assert.Equal(["Alpha-1", "factory-2"], status.Prs.Select(pr => PrRules.RunKey(pr.Project, pr.Number)));
+        Assert.Null(rig.Settings.Current.Roots.Claude.Projects);
+        Assert.Equal(["Alpha-1", "factory-2"], status.Prs.Select(pr => PrRules.PrFolder(pr.Project, pr.Number)));
         ReviewPick pick = Assert.Single(rig.Runner.Calls);
         Assert.Equal(("Alpha", 1), (pick.Project, pick.Number));
     }
@@ -1112,7 +1112,7 @@ public sealed class WatcherTests
     public async Task ProjectsWithoutFactory_StoresNoFactoryPr_PicksNone_AndSkipsNoFactoryEntry(string? request)
     {
         using WatcherRig rig = new();
-        rig.Change("{\"projects\":[\"Alpha\"]}");
+        rig.Change("{\"roots\":{\"claude\":{\"projects\":[\"Alpha\"]}}}");
         rig.Output([WatcherRig.Pr("factory", 1, trusted: false, request: request)],
             [Skip("factory", "gh is not installed"), Skip("Alpha", "no origin remote")]);
         rig.Job("1-f", "{\"project\":\"factory\",\"stage\":\"build\"}");
@@ -1132,13 +1132,13 @@ public sealed class WatcherTests
     public async Task ProjectsWithFactory_KeepsAndPicksFactoryPrs_AndLeavesOutOthers(string projects)
     {
         using WatcherRig rig = new();
-        rig.Change("{\"projects\":" + projects + "}");
+        rig.Change("{\"roots\":{\"claude\":{\"projects\":" + projects + "}}}");
         rig.Output([WatcherRig.Pr("Beta", 1), WatcherRig.Pr("factory", 3)]);
 
         await rig.Poll();
 
         Status status = rig.Status.Current;
-        Assert.Equal(["factory-3"], status.Prs.Select(pr => PrRules.RunKey(pr.Project, pr.Number)));
+        Assert.Equal(["factory-3"], status.Prs.Select(pr => PrRules.PrFolder(pr.Project, pr.Number)));
         ReviewPick pick = Assert.Single(rig.Runner.Calls);
         Assert.Equal(("factory", 3), (pick.Project, pick.Number));
     }
@@ -1147,14 +1147,14 @@ public sealed class WatcherTests
     public async Task ProjectsWithoutFactory_KeepsItsStoredRuns()
     {
         using WatcherRig rig = new();
-        SetRun(rig, "factory-1", Sha);
-        SetRun(rig, "Alpha-1", Sha);
-        rig.Change("{\"projects\":[\"Alpha\"]}");
+        SetRun(rig, "claude/factory-1", Sha);
+        SetRun(rig, "claude/Alpha-1", Sha);
+        rig.Change("{\"roots\":{\"claude\":{\"projects\":[\"Alpha\"]}}}");
         rig.Output([]);
 
         await rig.Poll();
 
-        Assert.Equal(["Alpha-1", "factory-1"], rig.Status.Current.Runs.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["claude/Alpha-1", "claude/factory-1"], rig.Status.Current.Runs.Keys.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -1181,8 +1181,8 @@ public sealed class WatcherTests
         await rig.Poll();
 
         Status status = rig.Status.Current;
-        Assert.Null(rig.Settings.Current.Projects);
-        Assert.Equal(["factory-2"], status.Prs.Select(pr => PrRules.RunKey(pr.Project, pr.Number)));
+        Assert.Null(rig.Settings.Current.Roots.Claude.Projects);
+        Assert.Equal(["factory-2"], status.Prs.Select(pr => PrRules.PrFolder(pr.Project, pr.Number)));
         Assert.Null(status.Pick);
         Assert.Empty(rig.Runner.Calls);
     }
@@ -1198,7 +1198,7 @@ public sealed class WatcherTests
 
         await rig.Poll();
 
-        Assert.Null(rig.Settings.Current.Projects);
+        Assert.Null(rig.Settings.Current.Roots.Claude.Projects);
         ReviewPick pick = Assert.Single(rig.Runner.Calls);
         Assert.Equal(("factory", 2, Sha), (pick.Project, pick.Number, pick.HeadSha));
     }
@@ -1213,7 +1213,7 @@ public sealed class WatcherTests
         await rig.Poll();
 
         Assert.Equal(["Alpha-1", "factory-2"],
-            rig.Status.Current.Prs.Select(pr => PrRules.RunKey(pr.Project, pr.Number)));
+            rig.Status.Current.Prs.Select(pr => PrRules.PrFolder(pr.Project, pr.Number)));
         ReviewPick pick = Assert.Single(rig.Runner.Calls);
         Assert.Equal(("Alpha", 1), (pick.Project, pick.Number));
     }
@@ -1222,14 +1222,14 @@ public sealed class WatcherTests
     public async Task ProjectsChangedBackToNull_WatchesAndPicksTheFactoryPrAgain()
     {
         using WatcherRig rig = new();
-        rig.Change("{\"projects\":[\"Alpha\"]}");
-        rig.Change("{\"projects\":null}");
+        rig.Change("{\"roots\":{\"claude\":{\"projects\":[\"Alpha\"]}}}");
+        rig.Change("{\"roots\":{\"claude\":{\"projects\":null}}}");
         rig.Output([WatcherRig.Pr("factory", 2)]);
 
         await rig.Poll();
 
-        Assert.Null(rig.Settings.Current.Projects);
-        Assert.Equal(["factory-2"], rig.Status.Current.Prs.Select(pr => PrRules.RunKey(pr.Project, pr.Number)));
+        Assert.Null(rig.Settings.Current.Roots.Claude.Projects);
+        Assert.Equal(["factory-2"], rig.Status.Current.Prs.Select(pr => PrRules.PrFolder(pr.Project, pr.Number)));
         ReviewPick pick = Assert.Single(rig.Runner.Calls);
         Assert.Equal(("factory", 2), (pick.Project, pick.Number));
     }
@@ -1248,12 +1248,12 @@ public sealed class WatcherTests
         rig.Open();
         rig.Change("{\"quietMinutes\":0}");
 
-        Assert.Equal(["Alpha-1", "Gamma-3", "factory-2"], rig.Status.Current.Runs.Keys);
+        Assert.Equal(["claude/Alpha-1", "claude/Gamma-3", "claude/factory-2"], rig.Status.Current.Runs.Keys);
         Assert.Equal(FakeClock.DefaultNow.AddHours(-1), rig.Status.Current.LastPoll);
 
         await rig.Poll();
 
-        Assert.Equal(["Alpha-1", "factory-2"], rig.Status.Current.Runs.Keys);
+        Assert.Equal(["claude/Alpha-1", "claude/factory-2"], rig.Status.Current.Runs.Keys);
     }
 
     [Theory]
@@ -1276,7 +1276,7 @@ public sealed class WatcherTests
         Assert.Empty(status.Skipped);
         Assert.Null(status.Pick);
         Assert.Equal(FakeClock.DefaultNow.AddHours(-1), status.LastPoll);
-        Assert.Equal(["Alpha-1"], status.Runs.Keys);
+        Assert.Equal(["claude/Alpha-1"], status.Runs.Keys);
     }
 
     [Fact]
@@ -1794,7 +1794,7 @@ public sealed class WatcherTests
     public void Choose_IsTheSameWithAndWithoutTheNewFields()
     {
         DateTimeOffset now = FakeClock.DefaultNow;
-        Settings settings = new() { Enabled = true, QuietMinutes = 0, AutoReviewTrusted = true };
+        Settings settings = new() { Enabled = true, QuietMinutes = 0, Roots = new() { Claude = new() { AutoReviewTrusted = true } } };
         RoundStatus round = new() { K = 1, HeadSha = Sha, Current = true, Clean = true, Commented = true };
         PrStatus[] prs =
         [
@@ -1905,7 +1905,7 @@ public sealed class WatcherTests
     public async Task Poll_TrustedReleasePr_WithAutoReviewOff_StartsNothing()
     {
         using WatcherRig rig = new();
-        rig.Change("{\"autoReviewTrusted\":false}");
+        rig.Change("{\"roots\":{\"claude\":{\"autoReviewTrusted\":false}}}");
         JsonObject pr = WatcherRig.Pr("Alpha", 1);
         pr["base"] = "main";
         rig.Output([pr]);

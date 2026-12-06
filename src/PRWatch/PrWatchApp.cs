@@ -57,12 +57,11 @@ internal static class PrWatchApp
         return Path.Combine(data, Options.DataFolderName);
     }
 
-    /// <summary>Registers the status and settings stores, the usage ledger and the update lock (all in the data
-    /// folder, clock from the container),
-    /// loads the settings at start, so an unreadable file shows in the status at once, removes an update lock that
-    /// PRWatch left behind, and adds the watcher with
-    /// its poll runner, the repository check and the review runner (<see cref="ClaudeReviewRunner"/> with the config value
-    /// <c>RunTimeoutSeconds</c>, unless one is already registered), which is stopped with the app.</summary>
+    /// <summary>Registers the status and settings stores, the usage ledger and the update lock (all in the data folder,
+    /// clock from the container), loads the settings at start, so an unreadable file shows in the status at once,
+    /// removes an update lock that PRWatch left behind, and adds the watcher with its poll runner, the repository check
+    /// and the review runner (<see cref="ClaudeReviewRunner"/> with the config value <c>RunTimeoutSeconds</c>, unless
+    /// one is already registered), which is stopped with the app.</summary>
     public static void AddServices(RoomServices services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -114,30 +113,33 @@ internal static class PrWatchApp
             TimeProvider time) => SubmitRequest(context, RequestWriter.Cancel, settings, status, watcher, time));
     }
 
-    /// <summary>Checks the body (<c>400 invalid_request</c>, also without a valid factory root), finds the PR in
-    /// the last poll (<c>404 unknown_pr</c>) with the head the user saw (<c>409 stale_request</c>) and a base PRWatch reviews
-    /// (<c>409 base_refused</c>, a cancel needs none), writes the
-    /// request file (<c>500 write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the
-    /// clock's time) in the status and, while
-    /// <c>enabled</c> is on, has the watcher poll at once. Only fixed texts go into the response.</summary>
+    /// <summary>Checks the body (<c>400 invalid_request</c>, also for a missing or unknown <c>root</c>, a root without
+    /// a valid path, or a project outside that root's list), refuses a root whose argv is not pinned (<c>409
+    /// root_not_ready</c>), finds the PR among that root's PRs of the last poll (<c>404 unknown_pr</c>) with the head
+    /// the user saw (<c>409 stale_request</c>) and a base PRWatch reviews (<c>409 base_refused</c>, a cancel needs
+    /// none), writes the request file under that root only (<c>500 write_failed</c>), sets the PR's <c>request</c> and
+    /// its tap (<c>taps</c>, at the clock's time) in the status and, while <c>enabled</c> is on, has the watcher poll
+    /// at once. Only fixed texts go into the response.</summary>
     private static async Task<IResult> SubmitRequest(HttpContext context, string action, SettingsStore settings,
         StatusStore status, Watcher watcher, TimeProvider time)
     {
         byte[]? body = await ReadCapped(context.Request, RequestWriter.MaxBodyBytes);
-        string? root = settings.Current.FactoryRoot;
-        if (body is null || root is null || !SettingsRules.IsFactoryRoot(root))
+        Settings current = settings.Current;
+        PrRequest? request = body is null ? null : RequestWriter.Parse(action, body, kind =>
+            current.Root(kind).Path is { } path && SettingsRules.IsFactoryRoot(path)
+                ? FactoryInfo.Read(path).Projects
+                : null);
+        if (request is null || current.Root(request.Root).Path is not { } root)
         {
             return RequestError(context, "invalid_request", StatusCodes.Status400BadRequest);
         }
 
-        PrRequest? request = RequestWriter.Parse(action, body, FactoryInfo.Read(root).Projects);
-        if (request is null)
+        if (!RootKinds.IsReady(request.Root))
         {
-            return RequestError(context, "invalid_request", StatusCodes.Status400BadRequest);
+            return RequestError(context, "root_not_ready", StatusCodes.Status409Conflict);
         }
 
-        PrStatus? pr = status.Current.Prs.FirstOrDefault(
-            item => item.Project == request.Project && item.Number == request.Number);
+        PrStatus? pr = status.Current.Prs.FirstOrDefault(item => IsFor(item, request));
         if (pr is null)
         {
             return RequestError(context, "unknown_pr", StatusCodes.Status404NotFound);
@@ -163,12 +165,18 @@ internal static class PrWatchApp
         status.Update(previous => previous with
         {
             Prs = [.. previous.Prs.Select(item =>
-                item.Project == request.Project && item.Number == request.Number && item.HeadSha == request.HeadSha
+                IsFor(item, request) && item.HeadSha == request.HeadSha
                     ? item with { Request = request.Action, RequestUnused = false }
                     : item)],
             Taps = previous.Taps.SetItem(
-                PrRules.RunKey(request.Project, request.Number),
-                new TapStatus { Action = request.Action, HeadSha = request.HeadSha, At = tappedAt }),
+                PrRules.RunKey(request.Root, request.Project, request.Number),
+                new TapStatus
+                {
+                    Root = request.Root,
+                    Action = request.Action,
+                    HeadSha = request.HeadSha,
+                    At = tappedAt,
+                }),
         });
         if (settings.Current.Enabled)
         {
@@ -177,6 +185,7 @@ internal static class PrWatchApp
 
         JsonObject done = new()
         {
+            ["root"] = request.Root,
             ["action"] = request.Action,
             ["project"] = request.Project,
             ["number"] = request.Number,
@@ -185,24 +194,33 @@ internal static class PrWatchApp
         return Json(context, done.ToJsonString(), StatusCodes.Status200OK);
     }
 
-    /// <summary>The PR list as the web app shows it: <c>{"prs":[…]}</c> ordered by project then number, each PR
-    /// with its job, release flag, rework command and round (with its <c>reuse</c>, <c>nitsOnly</c> and
-    /// <c>nits</c>), its last run (whether it was for the PR's head, failed, was or will be retried, and its reason;
-    /// from <c>runs[&lt;project&gt;-&lt;n&gt;]</c>, only for a valid key) and the taps of
-    /// <see cref="PrActions.For"/>. A run of no listed PR never appears.</summary>
+    /// <summary>True when <paramref name="pr"/> is the request's PR: the same root, project and number.</summary>
+    private static bool IsFor(PrStatus pr, PrRequest request)
+    {
+        return pr.Root == request.Root && pr.Project == request.Project && pr.Number == request.Number;
+    }
+
+    /// <summary>The PR list as the web app shows it: <c>{"prs":[…]}</c> ordered by root kind (<see cref="RootKinds"/>
+    /// order), project and number, each PR with its <c>root</c>, its job, release flag, rework command and round (with
+    /// its <c>reuse</c>, <c>nitsOnly</c> and <c>nits</c>), its last run (whether it was for the PR's head, failed, was
+    /// or will be retried, and its reason; from <c>runs[&lt;kind&gt;/&lt;project&gt;-&lt;n&gt;]</c>, only for a valid
+    /// key) and the taps of <see cref="PrActions.For"/>. A PR of a kind whose argv is not pinned waits with the fixed
+    /// code <see cref="PrWaiting.RootNotReady"/>. A run of no listed PR never appears.</summary>
     public static JsonObject PrsView(Status status, Settings settings)
     {
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(settings);
         JsonArray prs = [];
         foreach (PrStatus pr in status.Prs
-            .OrderBy(item => item.Project, StringComparer.Ordinal)
+            .OrderBy(item => RootKinds.Order(item.Root))
+            .ThenBy(item => item.Project, StringComparer.Ordinal)
             .ThenBy(item => item.Number))
         {
-            string key = PrRules.RunKey(pr.Project, pr.Number);
+            string key = PrRules.RunKey(pr.Root, pr.Project, pr.Number);
             RunStatus? run = PrRules.IsRunKey(key) && status.Runs.TryGetValue(key, out RunStatus? found) ? found : null;
             prs.Add(new JsonObject
             {
+                ["root"] = pr.Root,
                 ["project"] = pr.Project,
                 ["number"] = pr.Number,
                 ["title"] = pr.Title,
@@ -213,7 +231,7 @@ internal static class PrWatchApp
                 ["stage"] = pr.Stage,
                 ["request"] = pr.Request,
                 ["requestUnused"] = pr.RequestUnused,
-                ["waiting"] = pr.Waiting,
+                ["waiting"] = RootKinds.IsReady(pr.Root) ? pr.Waiting : PrWaiting.RootNotReady,
                 ["baseRefused"] = pr.BaseRefused,
                 ["job"] = PrRules.IsJobId(pr.Job) ? pr.Job : null,
                 ["release"] = pr.Release,
@@ -364,9 +382,9 @@ internal static class PrWatchApp
     }
 
     /// <summary>At start, before the watcher, ends the runs no instance is going to end (recorded as <c>stopped</c>,
-    /// unless a run of another instance holds the lock) after it removes a <c>.update.lock</c> that holds PRWatch's marker when the
-    /// marker's owner is no longer running (a run that never reached its end; a second instance never removes a
-    /// live run's lock) and writes the lock's holder to the status when it changed. Any other
+    /// unless a run of another instance holds the lock) after it removes a <c>.update.lock</c> that holds PRWatch's
+    /// marker when the marker's owner is no longer running (a run that never reached its end; a second instance never
+    /// removes a live run's lock) and writes the lock's holder to the status when it changed. Any other
     /// <c>.update.lock</c> is the updater's and stays.</summary>
     private sealed class UpdateLockCleaner : IHostedService
     {

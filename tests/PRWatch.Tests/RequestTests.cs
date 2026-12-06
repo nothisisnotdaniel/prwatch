@@ -45,8 +45,9 @@ public sealed class RequestTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using JsonDocument answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.Equal(["action", "project", "number", "headSha"],
+        Assert.Equal(["root", "action", "project", "number", "headSha"],
             answer.RootElement.EnumerateObject().Select(property => property.Name));
+        Assert.Equal("claude", answer.RootElement.GetProperty("root").GetString());
         Assert.Equal(action, answer.RootElement.GetProperty("action").GetString());
         Assert.Equal(project, answer.RootElement.GetProperty("project").GetString());
         Assert.Equal(7, answer.RootElement.GetProperty("number").GetInt32());
@@ -109,6 +110,12 @@ public sealed class RequestTests
     [InlineData("review", "consent-null")]
     [InlineData("merge", "consent-present")]
     [InlineData("cancel", "consent-present")]
+    [InlineData("review", "root-missing")]
+    [InlineData("merge", "root-missing")]
+    [InlineData("cancel", "root-unknown")]
+    [InlineData("review", "root-upper")]
+    [InlineData("merge", "root-null")]
+    [InlineData("review", "root-unset")]
     [InlineData("merge", "extra-key")]
     [InlineData("cancel", "sha-upper")]
     public async Task Invalid_Is400InvalidRequest_AndWritesNothing(string action, string rule)
@@ -119,29 +126,34 @@ public sealed class RequestTests
         string consent = action == "review" ? ",\"consent\":true" : "";
         string body = rule switch
         {
-            "big" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + new string(' ', 1100) + "}",
+            "big" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + new string(' ', 1100) + "}",
             "[]" or "\"text\"" or "{not json" or "" => rule,
-            "extra-key" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + ",\"x\":1}",
-            "duplicate-key" => "{\"project\":\"Alpha\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",
-            "unknown-project" => "{\"project\":\"Gamma\",\"number\":1,\"headSha\":" + sha + consent + "}",
-            "not-a-project-folder" => "{\"project\":\"NotAProject\",\"number\":1,\"headSha\":" + sha + consent + "}",
-            "project-number" => "{\"project\":1,\"number\":1,\"headSha\":" + sha + consent + "}",
-            "project-missing" => "{\"number\":1,\"headSha\":" + sha + consent + "}",
-            "number-zero" => "{\"project\":\"Alpha\",\"number\":0,\"headSha\":" + sha + consent + "}",
-            "number-negative" => "{\"project\":\"Alpha\",\"number\":-1,\"headSha\":" + sha + consent + "}",
-            "number-too-big" => "{\"project\":\"Alpha\",\"number\":1000000000,\"headSha\":" + sha + consent + "}",
-            "number-fraction" => "{\"project\":\"Alpha\",\"number\":1.0,\"headSha\":" + sha + consent + "}",
-            "number-exponent" => "{\"project\":\"Alpha\",\"number\":1e0,\"headSha\":" + sha + consent + "}",
-            "number-string" => "{\"project\":\"Alpha\",\"number\":\"1\",\"headSha\":" + sha + consent + "}",
-            "number-missing" => "{\"project\":\"Alpha\",\"headSha\":" + sha + consent + "}",
-            "sha-upper" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":\"" + Sha.ToUpperInvariant() + "\"" + consent + "}",
-            "sha-short" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":\"" + Sha[..39] + "\"" + consent + "}",
-            "sha-number" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":1" + consent + "}",
-            "sha-missing" => "{\"project\":\"Alpha\",\"number\":1" + consent + "}",
-            "consent-missing" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + "}",
-            "consent-string" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + ",\"consent\":\"true\"}",
-            "consent-null" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + ",\"consent\":null}",
-            "consent-present" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + ",\"consent\":false}",
+            "extra-key" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + ",\"x\":1}",
+            "duplicate-key" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "unknown-project" => "{\"root\":\"claude\",\"project\":\"Gamma\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "not-a-project-folder" => "{\"root\":\"claude\",\"project\":\"NotAProject\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "project-number" => "{\"root\":\"claude\",\"project\":1,\"number\":1,\"headSha\":" + sha + consent + "}",
+            "project-missing" => "{\"root\":\"claude\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "root-missing" => "{\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "root-unknown" => "{\"root\":\"wood\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "root-upper" => "{\"root\":\"Claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "root-null" => "{\"root\":null,\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "root-unset" => "{\"root\":\"game\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",
+            "number-zero" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":0,\"headSha\":" + sha + consent + "}",
+            "number-negative" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":-1,\"headSha\":" + sha + consent + "}",
+            "number-too-big" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1000000000,\"headSha\":" + sha + consent + "}",
+            "number-fraction" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1.0,\"headSha\":" + sha + consent + "}",
+            "number-exponent" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1e0,\"headSha\":" + sha + consent + "}",
+            "number-string" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":\"1\",\"headSha\":" + sha + consent + "}",
+            "number-missing" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"headSha\":" + sha + consent + "}",
+            "sha-upper" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":\"" + Sha.ToUpperInvariant() + "\"" + consent + "}",
+            "sha-short" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":\"" + Sha[..39] + "\"" + consent + "}",
+            "sha-number" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":1" + consent + "}",
+            "sha-missing" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1" + consent + "}",
+            "consent-missing" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + "}",
+            "consent-string" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + ",\"consent\":\"true\"}",
+            "consent-null" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + ",\"consent\":null}",
+            "consent-present" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + ",\"consent\":false}",
             _ => throw new ArgumentException(rule),
         };
 
@@ -320,7 +332,7 @@ public sealed class RequestTests
             string root = TestFactoryRoot.Create(folder);
             string hash = TestFactoryRoot.Hash(folder);
 
-            bool written = RequestWriter.Write(root, new PrRequest("review", project, 1, Sha, true));
+            bool written = RequestWriter.Write(root, new PrRequest("claude", "review", project, 1, Sha, true));
 
             Assert.False(written);
             Assert.Equal(hash, TestFactoryRoot.Hash(folder));
@@ -350,7 +362,7 @@ public sealed class RequestTests
             string file = Path.Combine(pr, "request.json");
             File.WriteAllText(file, "{\"old\":true}");
             File.SetUnixFileMode(file, Mode600 | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
-            PrRequest request = new("merge", "Alpha", 2, Sha, false);
+            PrRequest request = new("claude", "merge", "Alpha", 2, Sha, false);
 
             Assert.True(RequestWriter.Write(root, request));
 
@@ -450,7 +462,7 @@ public sealed class RequestTests
             Assert.Equal("{\"keep\":true}", File.ReadAllText(target));
             Assert.Null(new FileInfo(file).LinkTarget);
             Assert.Equal(Mode600, File.GetUnixFileMode(file));
-            Assert.Equal(RequestWriter.FileBytes(new PrRequest("review", "Alpha", 1, Sha, true)), File.ReadAllBytes(file));
+            Assert.Equal(RequestWriter.FileBytes(new PrRequest("claude", "review", "Alpha", 1, Sha, true)), File.ReadAllBytes(file));
             Assert.Equal(["request.json"], Directory.GetFileSystemEntries(Path.GetDirectoryName(file)!).Select(Path.GetFileName));
         }
         finally
@@ -502,7 +514,7 @@ public sealed class RequestTests
             string root = TestFactoryRoot.Create(folder);
             string hash = TestFactoryRoot.Hash(folder);
 
-            bool written = RequestWriter.Write(root, new PrRequest("review", "Alpha", 1, Sha, true));
+            bool written = RequestWriter.Write(root, new PrRequest("claude", "review", "Alpha", 1, Sha, true));
 
             Assert.False(written);
             Assert.False(Directory.Exists(Path.Combine(root, "factory", "prs")));
@@ -554,7 +566,7 @@ public sealed class RequestTests
         }
 
         Assert.Equal(new TapStatus { Action = "review", HeadSha = Sha, At = first },
-            Assert.Single(rig.Status.Current.Taps, tap => tap.Key == "Alpha-1").Value);
+            Assert.Single(rig.Status.Current.Taps, tap => tap.Key == "claude/Alpha-1").Value);
         rig.Factory.Clock.Advance(TimeSpan.FromSeconds(30));
         DateTimeOffset second = rig.Factory.Clock.GetUtcNow();
 
@@ -564,10 +576,10 @@ public sealed class RequestTests
         }
 
         KeyValuePair<string, TapStatus> tap = Assert.Single(rig.Status.Current.Taps);
-        Assert.Equal("Alpha-1", tap.Key);
+        Assert.Equal("claude/Alpha-1", tap.Key);
         Assert.Equal(new TapStatus { Action = action, HeadSha = Sha, At = second }, tap.Value);
         using JsonDocument status = JsonDocument.Parse(await rig.Client.GetStringAsync("/api/status"));
-        JsonElement stored = status.RootElement.GetProperty("taps").GetProperty("Alpha-1");
+        JsonElement stored = status.RootElement.GetProperty("taps").GetProperty("claude/Alpha-1");
         Assert.Equal(action, stored.GetProperty("action").GetString());
         Assert.Equal(Sha, stored.GetProperty("headSha").GetString());
         Assert.Equal(second, stored.GetProperty("at").GetDateTimeOffset());
@@ -733,7 +745,7 @@ public sealed class RequestTests
         await WatcherRig.WaitFor(
             () => Task.FromResult(rig.Status.Current.Prs is [{ HeadSha: var head }] && head == B), "the poll of head B");
         Assert.Equal(new TapStatus { Action = "merge", HeadSha = Sha, At = rig.Factory.Clock.GetUtcNow() },
-            rig.Status.Current.Taps["Alpha-1"]);
+            rig.Status.Current.Taps["claude/Alpha-1"]);
         string view = await rig.Client.GetStringAsync("/api/prs");
         using (JsonDocument document = JsonDocument.Parse(view))
         {
@@ -796,9 +808,122 @@ public sealed class RequestTests
             .GetProperty("actions").EnumerateArray().Select(action => action.GetString()!)];
     }
 
+    // --- job 573, AC-6: requests stay within their root -------------------------------------------
+
+    [Theory]
+    [MemberData(nameof(Actions))]
+    public async Task ClaudeRequest_WritesOnlyUnderTheClaudeRoot_AndTapsOnlyTheClaudePr(string action)
+    {
+        using Rig rig = await Rig.Start();
+        string game = await rig.AddGame();
+        rig.SeedPr("factory", 3, Sha, RootKinds.Game);
+        rig.SeedPr("factory", 3, Sha);
+
+        using HttpResponseMessage response = await rig.Post(action, Body(action, "factory", 3, Sha, false));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(File.Exists(Path.Combine(rig.Root, "factory", "prs", "factory-3", "request.json")));
+        Assert.False(Directory.Exists(Path.Combine(game, "factory", "prs")));
+        Status status = rig.Status.Current;
+        Assert.Equal(["claude/factory-3"], status.Taps.Keys);
+        Assert.Equal(RootKinds.Claude, status.Taps["claude/factory-3"].Root);
+        Assert.Equal(action, Assert.Single(status.Prs, pr => pr.Root == RootKinds.Claude).Request);
+        Assert.Null(Assert.Single(status.Prs, pr => pr.Root == RootKinds.Game).Request);
+    }
+
+    [Fact]
+    public async Task ClaudeRequest_ForAPrOnlyTheGameRootLists_IsUnknown_AndWritesNothing()
+    {
+        using Rig rig = await Rig.Start();
+        string game = await rig.AddGame();
+        rig.SeedPr("Alpha", 5, Sha, RootKinds.Game);
+
+        using HttpResponseMessage response = await rig.Post("review", Body("review", "Alpha", 5, Sha, false));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs", "Alpha-5")));
+        Assert.False(Directory.Exists(Path.Combine(game, "factory", "prs")));
+        Assert.Empty(rig.Status.Current.Taps);
+    }
+
+    [Fact]
+    public async Task ClaudeRequest_ForAProjectOnlyTheGameRootHas_IsAnInvalidRequest()
+    {
+        using Rig rig = await Rig.Start();
+        await rig.AddGame();
+        rig.SeedPr("Gamma", 2, Sha);
+
+        using HttpResponseMessage response = await rig.Post("review", Body("review", "Gamma", 2, Sha, false));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalid_request", answer.RootElement.GetProperty("error").GetString());
+        Assert.Empty(rig.Status.Current.Taps);
+    }
+
+    // --- job 573, AC-8: the game root starts nothing yet -------------------------------------------
+
+    [Theory]
+    [InlineData("review", true)]
+    [InlineData("review", false)]
+    [InlineData("merge", false)]
+    [InlineData("cancel", false)]
+    public async Task GameRequest_Is409RootNotReady_AndWritesNothing(string action, bool consent)
+    {
+        using Rig rig = await Rig.Start();
+        string game = await rig.AddGame();
+        rig.SeedPr("Gamma", 2, Sha, RootKinds.Game);
+        JsonObject body = (JsonObject)JsonNode.Parse(Body(action, "Gamma", 2, Sha, consent))!;
+        body["root"] = RootKinds.Game;
+
+        using HttpResponseMessage response = await rig.Post(action, body.ToJsonString());
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using JsonDocument answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("root_not_ready", answer.RootElement.GetProperty("error").GetString());
+        Assert.False(Directory.Exists(Path.Combine(game, "factory", "prs")));
+        Assert.False(Directory.Exists(Path.Combine(rig.Root, "factory", "prs")));
+        Assert.Empty(rig.Status.Current.Taps);
+        Assert.Null(Assert.Single(rig.Status.Current.Prs).Request);
+        Assert.Empty(rig.Runner.Calls);
+    }
+
+    [Fact]
+    public void PrsView_AGamePr_WaitsForPinnedLists_AndOffersNoTap()
+    {
+        PrStatus pr = new()
+        {
+            Root = RootKinds.Game,
+            Project = "Gamma",
+            Number = 2,
+            Title = "t",
+            Author = "a",
+            HeadSha = Sha,
+            HeadSeenAt = FakeClock.DefaultNow,
+            Trusted = true,
+            Request = "review",
+        };
+        Status status = new()
+        {
+            Prs = [pr, pr with { Root = RootKinds.Claude, Project = "Alpha" }],
+        };
+        Settings settings = new() { Roots = new() { Claude = new() { AutoMergeTrusted = true } } };
+
+        JsonObject view = PrWatchApp.PrsView(status, settings);
+
+        JsonArray prs = view["prs"]!.AsArray();
+        JsonObject claude = prs[0]!.AsObject();
+        JsonObject gamePr = prs[1]!.AsObject();
+        Assert.Equal("claude", claude["root"]!.GetValue<string>());
+        Assert.Null(claude["waiting"]);
+        Assert.Equal("game", gamePr["root"]!.GetValue<string>());
+        Assert.Equal(PrWaiting.RootNotReady, gamePr["waiting"]!.GetValue<string>());
+        Assert.Empty(gamePr["actions"]!.AsArray());
+    }
+
     private static string Body(string action, string project, int number, string head, bool consent)
     {
-        JsonObject body = new() { ["project"] = project, ["number"] = number, ["headSha"] = head };
+        JsonObject body = new() { ["root"] = "claude", ["project"] = project, ["number"] = number, ["headSha"] = head };
         if (action == "review")
         {
             body["consent"] = consent;
@@ -902,12 +1027,13 @@ public sealed class RequestTests
         }
 
         /// <summary>Adds an open PR to the status as a poll would, with the seeded title and author.</summary>
-        public void SeedPr(string project, int number, string head)
+        public void SeedPr(string project, int number, string head, string root = RootKinds.Claude)
         {
             Status.Update(status => status with
             {
                 Prs = [.. status.Prs, new PrStatus
                 {
+                    Root = root,
                     Project = project,
                     Number = number,
                     Title = Title,
@@ -917,6 +1043,21 @@ public sealed class RequestTests
                     Trusted = false,
                 }],
             });
+        }
+
+        /// <summary>Sets <c>roots.game.path</c> to a new game root (projects Gamma and Alpha) and returns it.</summary>
+        public async Task<string> AddGame()
+        {
+            string game = TestFactoryRoot.CreateGame(Factory.TempFolder);
+            FakeJobPy.Write(game, Path.Combine(Factory.TempFolder, "game-calls.jsonl"));
+            JsonObject change = new()
+            {
+                ["roots"] = new JsonObject { ["game"] = new JsonObject { ["path"] = game } },
+            };
+            using StringContent content = new(change.ToJsonString(), Encoding.UTF8, "application/json");
+            using HttpResponseMessage response = await Client.PostAsync("/api/settings", content);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return game;
         }
 
         public Task<HttpResponseMessage> Post(string action, string body)
