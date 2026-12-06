@@ -91,7 +91,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        GameFactory root and its PR folder, read no job folder and have no `Bash(*--go*)` rule (the game skill's Merge
        tap path needs `pr merge --go <n>:<headSha>`, which GameFactory's job.py checks against its used-request log).
        GameFactory's `job.py pr merge` never reads `FACTORY_PR_AUTOMERGE`, so the deny list ends with
-       `Bash(*job.py pr merge*)` unless the run was handed a `merge` request or would get `FACTORY_PR_AUTOMERGE`.
+       `Bash(*job.py pr*merge*)` (also the quoted, spaced and option-first forms) unless the run would get
+       `FACTORY_PR_AUTOMERGE` or is handed a `merge` request whose last tap is a Merge tap for the pick's head
+       (`ClaudeReviewRunner.IsMergeTapForHead`). Still open until GameFactory reads `FACTORY_PR_AUTOMERGE`: a word
+       split by quotes (`mer"ge"`) passes a text rule, and a push after the run started leaves the lifted rule to
+       the game skill's stop on a stale request (`job.py pr request` exit 8).
        GameFactory has no file holding these lists yet; until it does, `GameArgsTests` is the pin, and once it does
        the lists are kept byte-equal to it. Neither kind ever falls back to the other's lists. Never
        `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--bare`.

@@ -11,8 +11,14 @@ internal static partial class GameArgs
 {
     /// <summary>The deny rule that keeps a trusted clean round from merging on its own: GameFactory's
     /// <c>job.py pr merge</c> never reads <c>FACTORY_PR_AUTOMERGE</c>, so only this rule enforces PRWatch's
-    /// per-root auto-merge setting for a game run.</summary>
-    public const string MergeRule = "Bash(*job.py pr merge*)";
+    /// per-root auto-merge setting for a game run. It denies every command with <c>merge</c> anywhere after
+    /// <c>job.py pr</c>, so the quoted (<c>pr "merge"</c>), spaced (<c>pr  merge</c>) and option-first
+    /// (<c>pr --project P merge</c>) forms are denied too; the allow rule only lets commands that start
+    /// <c>python3 factory/tools/job.py pr </c> through. None of the game skill's other <c>job.py pr</c> commands
+    /// (poll, sync, fetch, scope, reuse, request, test, git, comment, clean) holds <c>merge</c>, unless a project
+    /// name or a path the run passes does. A word split by quotes (<c>mer"ge"</c>) still passes a text
+    /// rule.</summary>
+    public const string MergeRule = "Bash(*job.py pr*merge*)";
 
     /// <summary>The <c>--append-system-prompt</c> text: <see cref="ClaudeArgs.Headless"/> with its fourth sentence
     /// (git and reading files) extended by the rule for <c>--go</c>; every other sentence is the same, word for
@@ -58,7 +64,7 @@ internal static partial class GameArgs
 
     /// <summary>The deny rules: consent and the headless and auto-merge variables never by flag or environment,
     /// and <see cref="MergeRule"/> unless the run may merge (<paramref name="mayMerge"/>: it was handed a
-    /// <c>merge</c> request, or the root's auto-merge rule lets it merge). No <c>--go</c> rule: the game skill's
+    /// <c>merge</c> request with a Merge tap for its head, or the root's auto-merge rule lets it merge). No <c>--go</c> rule: the game skill's
     /// merge tap path runs <c>pr merge --go &lt;n&gt;:&lt;headSha&gt;</c>, which job.py checks against its own
     /// used-request log.</summary>
     public static IReadOnlyList<string> DisallowedTools(bool mayMerge)

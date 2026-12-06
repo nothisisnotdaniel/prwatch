@@ -350,19 +350,24 @@ public sealed class RunnerTests
     /// <c>FACTORY_PR_AUTOMERGE</c> follows today's rule in every case. <paramref name="ci"/> is the polled field
     /// ("missing" leaves it out).</summary>
     [Theory]
-    [InlineData(false, "true", false, null, true, false)]
-    [InlineData(true, "missing", false, null, true, false)]
-    [InlineData(true, "null", false, null, true, false)]
-    [InlineData(true, "false", false, null, true, false)]
-    [InlineData(true, "true", true, null, true, false)]
-    [InlineData(true, "true", false, null, false, true)]
-    [InlineData(true, "true", false, "review", false, true)]
-    [InlineData(false, "missing", false, "merge", false, false)]
-    [InlineData(false, "true", true, "merge", false, false)]
-    [InlineData(false, "true", false, "review", true, false)]
-    [InlineData(false, "true", false, "cancel", true, false)]
+    [InlineData(false, "true", false, null, "none", true, false)]
+    [InlineData(true, "missing", false, null, "none", true, false)]
+    [InlineData(true, "null", false, null, "none", true, false)]
+    [InlineData(true, "false", false, null, "none", true, false)]
+    [InlineData(true, "true", true, null, "none", true, false)]
+    [InlineData(true, "true", false, null, "none", false, true)]
+    [InlineData(true, "true", false, "review", "same", false, true)]
+    [InlineData(false, "missing", false, "merge", "same", false, false)]
+    [InlineData(false, "true", true, "merge", "same", false, false)]
+    [InlineData(false, "true", false, "review", "same", true, false)]
+    [InlineData(false, "true", false, "cancel", "same", true, false)]
+    // Round 2: a merge request whose tap named another head (stale) or that has no tap keeps the deny rule.
+    [InlineData(false, "true", false, "merge", "other", true, false)]
+    [InlineData(false, "missing", true, "merge", "other", true, false)]
+    [InlineData(false, "true", false, "merge", "none", true, false)]
+    [InlineData(true, "true", false, "merge", "other", false, true)]
     public async Task Start_OfAGamePr_DeniesPrMerge_UnlessTheRunMayMerge(bool autoMerge, string ci, bool release,
-        string? request, bool denied, bool autoMergeVariable)
+        string? request, string tapHead, bool denied, bool autoMergeVariable)
     {
         using Rig rig = new();
         rig.Watch.AddGame();
@@ -375,6 +380,20 @@ public sealed class RunnerTests
 
         using JsonDocument document = JsonDocument.Parse(polled.ToJsonString());
         bool? read = PrRules.ReadCi(document.RootElement);
+        if (tapHead != "none")
+        {
+            rig.Watch.Status.Update(status => status with
+            {
+                Taps = status.Taps.SetItem("game/Kessa-2", new TapStatus
+                {
+                    Root = RootKinds.Game,
+                    Action = request ?? "review",
+                    HeadSha = tapHead == "same" ? Sha : WatcherRig.ShaB,
+                    At = rig.Watch.Clock.GetUtcNow(),
+                }),
+            });
+        }
+
         FakeClaude.SetStream(rig.Claude, Result());
 
         Assert.True(rig.Runner.TryStart(Kessa2 with { Ci = read, Release = release, Request = request }));
@@ -396,8 +415,9 @@ public sealed class RunnerTests
             Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
         }
 
-        // The deny rule is present whenever FACTORY_PR_AUTOMERGE is left out and no merge request was handed over.
-        if (!autoMergeVariable && request != RequestWriter.Merge)
+        // The deny rule is present whenever FACTORY_PR_AUTOMERGE is left out and no merge request with a Merge tap
+        // for the pick's head was handed over.
+        if (!autoMergeVariable && !(request == RequestWriter.Merge && tapHead == "same"))
         {
             Assert.True(denied);
         }

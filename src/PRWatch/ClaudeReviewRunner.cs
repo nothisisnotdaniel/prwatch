@@ -203,7 +203,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             IReadOnlyList<string>? argv;
             try
             {
-                argv = BuildArgv(pick, claude, model, now.MaxBudgetUsd, prs, autoMerge);
+                TapStatus? tap = status.Current.Taps.GetValueOrDefault(
+                    PrRules.RunKey(pick.Root, pick.Project, pick.Number));
+                argv = BuildArgv(pick, claude, model, now.MaxBudgetUsd, prs, autoMerge, tap);
             }
             catch (ArgumentException)
             {
@@ -289,20 +291,36 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
     /// <summary>The argv of the pick's kind, never another kind's: <see cref="ClaudeArgs.Argv"/> for <c>claude</c>
     /// (with the pick's job), <see cref="GameArgs.Argv"/> for <c>game</c>, whose merge deny rule is left out only
-    /// when the run was handed a <c>merge</c> request or <paramref name="autoMerge"/> (the rule that sets
-    /// <c>FACTORY_PR_AUTOMERGE</c>) holds, and <c>null</c> (no start) for any other kind. Throws as those
-    /// do.</summary>
+    /// when <paramref name="autoMerge"/> (the rule that sets <c>FACTORY_PR_AUTOMERGE</c>) holds or the run is handed
+    /// a fresh Merge tap (<see cref="IsMergeTapForHead"/>), and <c>null</c> (no start) for any other kind. Throws as
+    /// those do.</summary>
     internal static IReadOnlyList<string>? BuildArgv(ReviewPick pick, string claude, string model, double budget,
-        string prs, bool autoMerge)
+        string prs, bool autoMerge, TapStatus? tap)
     {
         ArgumentNullException.ThrowIfNull(pick);
         return pick.Root switch
         {
             RootKinds.Claude => ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs, pick.Job),
             RootKinds.Game => GameArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs,
-                mayMerge: pick.Request == RequestWriter.Merge || autoMerge),
+                mayMerge: autoMerge || IsMergeTapForHead(pick, tap)),
             _ => null,
         };
+    }
+
+    /// <summary>True only when the pick hands over a <c>merge</c> request and the PR's last tap (<c>taps</c> in the
+    /// status, under the pick's key) is a Merge tap for the pick's head: a merge request without a tap, a tap of
+    /// another action, root or head keeps a game run's <c>pr merge</c> deny rule. What stays open: a push after the
+    /// run has started makes the request stale inside the run (<c>job.py pr request</c> exits 8), but the run keeps
+    /// its argv, so with the deny lifted only the game skill's own stop on that exit keeps it from merging the new
+    /// head; closing that needs GameFactory's <c>job.py pr merge</c> to read <c>FACTORY_PR_AUTOMERGE</c>.</summary>
+    internal static bool IsMergeTapForHead(ReviewPick pick, TapStatus? tap)
+    {
+        ArgumentNullException.ThrowIfNull(pick);
+        return pick.Request == RequestWriter.Merge
+            && tap is not null
+            && tap.Action == RequestWriter.Merge
+            && tap.Root == pick.Root
+            && tap.HeadSha == pick.HeadSha;
     }
 
     /// <summary>Test-only: called right after the process has started and before its ledger entry, so a test can
