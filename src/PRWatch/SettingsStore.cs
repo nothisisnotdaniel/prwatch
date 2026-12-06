@@ -26,7 +26,8 @@ internal sealed class SettingsChangedEventArgs : EventArgs
 /// overwritten on load: the settings are the defaults (so <c>enabled</c> is off) and the status gets
 /// <c>settings_unreadable</c>. A file of the old shape (one root, no <c>roots</c>) becomes <c>roots.claude</c> and
 /// is saved back in the new shape; if that save fails, the migrated settings are used and the file is left as it
-/// was. Saves are atomic through <see cref="SafeFileWriter"/>, as <c>0600</c>.</summary>
+/// was. Saves are atomic through <see cref="PrivateFileWriter"/>: a new file is <c>0600</c>, an existing one (a
+/// migrated one too) keeps its mode.</summary>
 internal sealed class SettingsStore
 {
     public const string FileName = "prwatch-settings.json";
@@ -139,7 +140,8 @@ internal sealed class SettingsStore
         return view;
     }
 
-    /// <summary>Writes the settings atomically as <c>0600</c>; false when the save fails.</summary>
+    /// <summary>Writes the settings atomically (a new file as <c>0600</c>, an existing one keeps its mode); false
+    /// when the save fails.</summary>
     private static bool Save(string path, Settings settings)
     {
         try
