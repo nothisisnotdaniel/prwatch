@@ -48,7 +48,16 @@ public sealed class CompareReleaseTests : IDisposable
     [InlineData("missing", "member missing from downloaded: \"" + Top + "/wwwroot/index.html\"")]
     [InlineData("extra", "extra member in downloaded: \"" + Top + "/extra.txt\"")]
     [InlineData("bytes", "file bytes differ: \"" + Top + "/PRWatch\"")]
-    [InlineData("exec", "exec bit differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("exec", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("user-exec", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("setuid", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("setgid", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("group-write", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("other-write", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("group-exec", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("other-exec", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("dir-sticky", "mode differs: \"" + Top + "/wwwroot\"")]
+    [InlineData("dir-other-write", "mode differs: \"" + Top + "/wwwroot\"")]
     [InlineData("type", "member type differs: \"" + Top + "/wwwroot/index.html\"")]
     [InlineData("symlink", "downloaded has a symlink: \"" + Top + "/link\"")]
     [InlineData("hardlink", "downloaded has a hard link or device: \"" + Top + "/hard\"")]
@@ -83,8 +92,34 @@ public sealed class CompareReleaseTests : IDisposable
                 Replace(downloaded, Top + "/PRWatch", "app!\n");
                 break;
             case "exec":
-                int at = downloaded.FindIndex(member => member.Name == Top + "/PRWatch");
-                downloaded[at] = downloaded[at] with { Mode = FileMode };
+                SetMode(downloaded, Top + "/PRWatch", FileMode);
+                break;
+            case "user-exec":
+                SetMode(downloaded, Top + "/PRWatch", ExecMode & ~UnixFileMode.UserExecute);
+                break;
+            case "setuid":
+                SetMode(downloaded, Top + "/PRWatch", ExecMode | UnixFileMode.SetUser);
+                break;
+            case "setgid":
+                SetMode(downloaded, Top + "/PRWatch", ExecMode | UnixFileMode.SetGroup);
+                break;
+            case "group-write":
+                SetMode(downloaded, Top + "/PRWatch", ExecMode | UnixFileMode.GroupWrite);
+                break;
+            case "other-write":
+                SetMode(downloaded, Top + "/PRWatch", ExecMode | UnixFileMode.OtherWrite);
+                break;
+            case "group-exec":
+                SetMode(downloaded, Top + "/PRWatch", ExecMode & ~UnixFileMode.GroupExecute);
+                break;
+            case "other-exec":
+                SetMode(downloaded, Top + "/PRWatch", ExecMode & ~UnixFileMode.OtherExecute);
+                break;
+            case "dir-sticky":
+                SetMode(downloaded, Top + "/wwwroot", ExecMode | UnixFileMode.StickyBit);
+                break;
+            case "dir-other-write":
+                SetMode(downloaded, Top + "/wwwroot", ExecMode | UnixFileMode.OtherWrite);
                 break;
             case "type":
                 downloaded.RemoveAll(member => member.Name == Top + "/wwwroot/index.html");
@@ -150,6 +185,43 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal(1, code);
         Assert.Equal("", output);
         Assert.Equal(line + "\n", error);
+    }
+
+    [Fact]
+    public void SameUnusualModesOnBothSides_Pass()
+    {
+        List<Member> built = Base();
+        List<Member> downloaded = Base();
+        foreach (List<Member> members in new[] { built, downloaded })
+        {
+            SetMode(members, Top + "/PRWatch", ExecMode | UnixFileMode.GroupWrite);
+            SetMode(members, Top + "/wwwroot", ExecMode | UnixFileMode.StickyBit);
+            SetMode(members, Top + "/wwwroot/index.html", FileMode | UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.OtherWrite);
+        }
+
+        (int code, string output, string error) = Compare(built, downloaded);
+
+        Assert.Equal(0, code);
+        Assert.Equal("", output);
+        Assert.Equal("", error);
+    }
+
+    [Fact]
+    public void FileTypeBitsAboveThePermissionBits_AreIgnored()
+    {
+        string plain = WriteUstarArchive("built.tar.gz", Top + "/PRWatch", null);
+        string typed = WriteUstarArchive("downloaded.tar.gz", Top + "/PRWatch", "0100755");
+        string typedSetuid = WriteUstarArchive("setuid.tar.gz", Top + "/PRWatch", "0104755");
+
+        (int code, string output, string error) = Run([plain, typed]);
+        (int setuidCode, _, string setuidError) = Run([plain, typedSetuid]);
+
+        Assert.NotEqual(System.IO.File.ReadAllBytes(plain), System.IO.File.ReadAllBytes(typed));
+        Assert.Equal(0, code);
+        Assert.Equal("", output);
+        Assert.Equal("", error);
+        Assert.Equal(1, setuidCode);
+        Assert.Equal("mode differs: \"" + Top + "/PRWatch\"\n", setuidError);
     }
 
     [Theory]
@@ -259,6 +331,76 @@ public sealed class CompareReleaseTests : IDisposable
     {
         int at = members.FindIndex(member => member.Name == name);
         members[at] = members[at] with { Content = content };
+    }
+
+    private static void SetMode(List<Member> members, string name, UnixFileMode mode)
+    {
+        int at = members.FindIndex(member => member.Name == name);
+        members[at] = members[at] with { Mode = mode };
+    }
+
+    /// <summary>Writes <see cref="Base"/> as a ustar archive and, when <paramref name="rawMode"/> is given, puts
+    /// those seven octal digits into the mode field of the header of <paramref name="member"/> (with a new header
+    /// checksum), which <see cref="TarWriter"/> cannot do itself for bits above 0o7777.</summary>
+    private string WriteUstarArchive(string name, string member, string? rawMode)
+    {
+        byte[] tar;
+        using (MemoryStream buffer = new())
+        {
+            using (TarWriter writer = new(buffer, TarEntryFormat.Ustar, leaveOpen: true))
+            {
+                foreach (Member item in Base())
+                {
+                    UstarTarEntry entry = new(item.Type, item.Name) { Mode = item.Mode };
+                    if (item.Type == TarEntryType.RegularFile)
+                    {
+                        entry.DataStream = new MemoryStream(Encoding.UTF8.GetBytes(item.Content));
+                    }
+
+                    writer.WriteEntry(entry);
+                }
+            }
+
+            tar = buffer.ToArray();
+        }
+
+        if (rawMode is not null)
+        {
+            int header = FindHeader(tar, member);
+            Encoding.ASCII.GetBytes(rawMode + "\0").CopyTo(tar, header + 100);
+            Encoding.ASCII.GetBytes("        ").CopyTo(tar, header + 148);
+            int sum = 0;
+            for (int i = 0; i < 512; i++)
+            {
+                sum += tar[header + i];
+            }
+
+            Encoding.ASCII.GetBytes(Convert.ToString(sum, 8).PadLeft(6, '0') + "\0 ").CopyTo(tar, header + 148);
+        }
+
+        string path = Path.Combine(folder, name);
+        using FileStream file = System.IO.File.Create(path);
+        using GZipStream zip = new(file, CompressionLevel.Optimal);
+        zip.Write(tar);
+        return path;
+    }
+
+    private static int FindHeader(byte[] tar, string member)
+    {
+        int at = 0;
+        while (at + 512 <= tar.Length && tar[at] != 0)
+        {
+            string entryName = Encoding.ASCII.GetString(tar, at, 100).TrimEnd('\0');
+            if (entryName == member)
+            {
+                return at;
+            }
+
+            long size = Convert.ToInt64(Encoding.ASCII.GetString(tar, at + 124, 12).Trim('\0', ' '), 8);
+            at += 512 + (int)((size + 511) / 512 * 512);
+        }
+
+        throw new InvalidOperationException("no header for " + member);
     }
 
     private string WriteArchive(string name, List<Member> members)
