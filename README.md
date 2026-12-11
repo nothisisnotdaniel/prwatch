@@ -11,7 +11,7 @@ over SSH: `gh` must be installed and logged in (`gh auth status`).
 
 A review run that ends without a finished review shows as failed, with a short reason. For a trusted author PRWatch
 tries once more on its own; after that, Review again in the PR's row starts another run. PRWatch reviews only pull
-requests into `develop` (`main` for the factory); on any other the row says so and nothing is started.
+requests into `develop` (and releases into `main`); on any other the row says so and nothing is started.
 
 Measured on 2026-11-29 with the screen locked, from an interactive session's shell with the check's environment:
 `gh auth token` succeeded, and `git ls-remote` of a private repo succeeded with `gh` as git's credential helper and

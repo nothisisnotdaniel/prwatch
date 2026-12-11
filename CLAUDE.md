@@ -47,7 +47,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 
     | Kind | Review command | Branch PRs must target |
     |---|---|---|
-    | `claude` | `/factory pr --headless --project <P> <n>` | `main` for `factory`, `develop` or `main` (a release) for any other project |
+    | `claude` | `/factory pr --headless --project <P> <n>` | `develop` or `main` (a release) for every project |
     | `game` | `/game pr --headless --project <P> <n>` | `develop` or `main` (a release) |
 
     - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
@@ -178,10 +178,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   run of that head keeps: never a second time. After that the Review tap (`consent: false`) is the way on. A current
   unfinished round without a run of its head starts nothing. At start, a run without `endedAt` becomes `stopped`
   unless a live instance's run holds the update lock.
-- **Refused bases:** a PR whose polled `base` is not exactly `main` (any project; a release for any but `factory`)
-  or `develop` (any project but `factory`), as `pr fetch` demands, is `baseRefused`: no check, run or retry (a
-  `cancel` request still runs), only Cancel is offered, and `POST` review or merge answers `409 base_refused`. The
-  base's name is never kept.
+- **Refused bases:** a PR whose polled `base` is not exactly `develop` or `main` (a release), any project, as
+  `pr fetch` demands, is `baseRefused`: no check, run or retry (a `cancel` request still runs), only Cancel is
+  offered, and `POST` review or merge answers `409 base_refused`. The base's name is never kept.
 - **Check before a start:** runs outside the status lock and only for the PR that would start next. A failed check
   (`waiting`: `unreachable` or `timeout`) starts nothing and uses neither the ledger, a run entry nor the request;
   the project is not checked again in that poll, the next project's PR is. After a passed check the settings, jobs

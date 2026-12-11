@@ -551,9 +551,14 @@ public sealed class StatusTests
     [InlineData("Alpha", "", false)]
     [InlineData("Alpha", null, false)]
     [InlineData("factory", "main", true)]
-    [InlineData("factory", "develop", false)]
+    [InlineData("factory", "develop", true)]
     [InlineData("factory", "feature", false)]
-    public void IsBase_AcceptsMainForEveryProject_AndDevelopForAllButFactory(string project, string? branch,
+    [InlineData("factory", "Develop", false)]
+    [InlineData("factory", "Main", false)]
+    [InlineData("factory", "main ", false)]
+    [InlineData("factory", "", false)]
+    [InlineData("factory", null, false)]
+    public void IsBase_ForTheClaudeKind_TakesExactlyDevelopOrMain_ForEveryProject(string project, string? branch,
         bool expected)
     {
         Assert.Equal(expected, PrRules.IsBase("claude", project, branch));

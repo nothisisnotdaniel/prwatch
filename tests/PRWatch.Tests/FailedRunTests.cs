@@ -332,7 +332,9 @@ public sealed class FailedRunTests
     [InlineData("Alpha", "", true)]
     [InlineData("Alpha", null, true)]
     [InlineData("factory", "main", false)]
-    [InlineData("factory", "develop", true)]
+    [InlineData("factory", "develop", false)]
+    [InlineData("factory", "feature", true)]
+    [InlineData("factory", "Develop", true)]
     public async Task Base_ThatIsNotTheReviewedBranch_IsRefused(string project, string? name, bool refused)
     {
         using WatcherRig rig = new();
