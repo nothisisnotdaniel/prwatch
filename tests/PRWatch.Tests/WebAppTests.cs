@@ -1017,7 +1017,11 @@ public sealed partial class WebAppTests
         Assert.DoesNotContain("HTML", panel, StringComparison.Ordinal);
         Assert.DoesNotContain(".innerText", panel, StringComparison.Ordinal);
         Assert.DoesNotContain("append(text", panel, StringComparison.Ordinal);
-        Assert.Single(new Regex(@"\.textContent =").Matches(panel));
+        Assert.Equal(["node.textContent = text;", "node.textContent = LimitTexts.stale;"],
+            new Regex(@"\S+\.textContent = [^;]+;").Matches(panel).Select(match => match.Value));
+        // A failed load shows a fixed text in place of a stale headline.
+        Assert.Contains("stale: \"Can't load the limits right now.\",", app, StringComparison.Ordinal);
+        Assert.Equal(2, new Regex(@"renderLimitsFailed\(\);\n\s+return false;").Matches(panel).Count);
     }
 
     /// <summary>AC-8: the panel wraps (no fixed width over 320 px) in light and dark mode; the docs exist and are

@@ -67,5 +67,7 @@ a run's `reason` or a token.
 `app.js` renders the panel from fixed text maps (`LimitStates`, `LimitBrakes`, `LimitBlockers`, `LockHolders`,
 `SkipReasons`, `StatusErrors`) through `textContent` only; project names are capped at 64 characters. Money shows
 as `$` plus 2 decimals (the threshold drops a trailing `.00`), percentages as whole numbers, `until` as the local
-short weekday and `HH:MM`. The styles in `prwatch.css` wrap every line (no fixed width) for 320-390 px screens, in
+short weekday and `HH:MM`. The headline reads "Loading…" until the first load; a failed load replaces it with
+"Can't load the limits right now." and empties the lists, so no stale "Ready" stays. `off` is shown without the
+warning colour, as it is the user's choice. The styles in `prwatch.css` wrap every line (no fixed width) for 320-390 px screens, in
 light and dark mode.

@@ -272,6 +272,7 @@ const LimitTexts = {
   notReached: "not reached",
   noData: "no data yet",
   unknown: "unknown",
+  stale: "Can't load the limits right now.",
 };
 
 // What else stops a review (blockers[].code); update_lock, root_error and skipped add their details.
@@ -485,7 +486,7 @@ function renderLimitsHeadline(headline) {
   }
   node.textContent = text;
   node.classList.toggle("limits-ready", state === "ready");
-  node.classList.toggle("warn", state !== "ready" && state !== "running");
+  node.classList.toggle("warn", state !== "ready" && state !== "running" && state !== "off");
 }
 
 function renderLimitsBrakes(brakes) {
@@ -547,6 +548,15 @@ function renderLimitsBlockers(blockers) {
   list.hidden = list.childElementCount === 0;
 }
 
+// A failed load: no stale "Ready", only a fixed text and empty lists.
+function renderLimitsFailed() {
+  const node = document.getElementById("limits-headline");
+  node.textContent = LimitTexts.stale;
+  node.classList.remove("limits-ready", "warn");
+  renderLimitsBrakes([]);
+  renderLimitsBlockers([]);
+}
+
 function renderLimits(limits) {
   renderLimitsHeadline(limits && limits.headline);
   renderLimitsBrakes(limits && limits.brakes);
@@ -558,9 +568,11 @@ async function loadLimits() {
   try {
     response = await authFetch(LimitsRoute, { cache: "no-store" });
   } catch {
+    renderLimitsFailed();
     return false;
   }
   if (!response.ok) {
+    renderLimitsFailed();
     return false;
   }
   renderLimits(await readJson(response));
