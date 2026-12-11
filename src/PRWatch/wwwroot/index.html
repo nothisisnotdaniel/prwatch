@@ -25,6 +25,12 @@
   </header>
   <nav class="nav tab-bar" aria-label="Sections" hidden></nav>
   <main id="home">
+    <section class="limits" id="limits" aria-label="Limits">
+      <h2 class="limits-title">Limits</h2>
+      <p class="limits-headline" id="limits-headline" role="status"></p>
+      <ul class="limits-brakes" id="limits-brakes"></ul>
+      <ul class="limits-blockers" id="limits-blockers" hidden></ul>
+    </section>
     <section class="status-bar" id="status-bar" aria-label="Status">
       <p class="status-line" id="status-brake"></p>
       <p class="status-line" id="status-login"></p>
@@ -145,7 +151,7 @@
       </div>
       <div class="field">
         <label for="field-brakeRunsPerHour">Most runs per hour</label>
-        <input id="field-brakeRunsPerHour" name="brakeRunsPerHour" type="number" inputmode="decimal" min="1" max="10" step="1">
+        <input id="field-brakeRunsPerHour" name="brakeRunsPerHour" type="number" inputmode="decimal" min="1" max="60" step="1">
         <p class="field-error" id="error-brakeRunsPerHour" role="alert" hidden></p>
       </div>
       <div class="field">
