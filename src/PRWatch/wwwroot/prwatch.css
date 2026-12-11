@@ -24,6 +24,58 @@
   }
 }
 
+/* The Limits panel: always visible above the PR list; every line wraps, nothing has a fixed width. */
+.limits {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.limits-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.limits-headline {
+  margin: 4px 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.limits-headline.limits-ready {
+  background: var(--pr-trusted-bg);
+  color: var(--pr-trusted-fg);
+}
+
+.limits-headline.warn {
+  background: var(--pr-warn-bg);
+  color: var(--pr-warn-fg);
+}
+
+.limits-brakes,
+.limits-blockers {
+  margin: 4px 0 0;
+  padding: 0 0 0 18px;
+  font-size: 0.9rem;
+}
+
+.limits-brakes li.warn {
+  color: var(--pr-warn-fg);
+  font-weight: 600;
+}
+
+.limits-blockers {
+  color: var(--muted);
+}
+
+.limits-blockers[hidden] {
+  display: none;
+}
+
 .status-bar {
   margin: 0 0 12px;
   padding: 10px 12px;

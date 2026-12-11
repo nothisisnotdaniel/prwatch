@@ -3,9 +3,10 @@
 Usage: python3 -I .github/scripts/compare-release.py <built.tar.gz> <downloaded.tar.gz>
 
 Exits 0 only when both archives hold the same member names under one top folder, each a regular file or a
-directory, with the same type, the same owner-execute bit and the same bytes. The one exception is
-PRWatch.staticwebassets.endpoints.json in the top folder: its two JSON documents must be equal once every
-ResponseHeaders entry named Last-Modified has its value replaced, and each replaced value must be an HTTP date.
+directory, with the same type, the same mode (permission, setuid, setgid and sticky bits: mode & 0o7777, so file
+type bits above them are ignored) and the same bytes. The one exception is PRWatch.staticwebassets.endpoints.json
+in the top folder: its two JSON documents must be equal once every ResponseHeaders entry named Last-Modified has
+its value replaced, and each replaced value must be an HTTP date.
 
 Exits 1 with one fixed line on stderr (naming the member, escaped, never its contents) on any difference, on a
 symlink, hard link, device or other member type, on an absolute name, a ".." or "." component, a name outside the
@@ -26,6 +27,8 @@ PLACEHOLDER = "Last-Modified"
 CHUNK = 1 << 16
 MAX_JSON = 64 << 20
 MAX_SHOWN = 200
+# Permission bits plus setuid, setgid and sticky; some tar writers keep file type bits above these.
+MODE_BITS = 0o7777
 
 
 class Mismatch(Exception):
@@ -163,8 +166,8 @@ def compare(built_path, downloaded_path):
             right = downloaded_members[name]
             if left.isdir() != right.isdir():
                 raise Mismatch(f"member type differs: {shown(name)}")
-            if (left.mode & 0o100) != (right.mode & 0o100):
-                raise Mismatch(f"exec bit differs: {shown(name)}")
+            if (left.mode & MODE_BITS) != (right.mode & MODE_BITS):
+                raise Mismatch(f"mode differs: {shown(name)}")
             if left.isdir():
                 continue
             try:

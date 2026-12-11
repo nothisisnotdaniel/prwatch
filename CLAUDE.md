@@ -47,7 +47,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 
     | Kind | Review command | Branch PRs must target |
     |---|---|---|
-    | `claude` | `/factory pr --headless --project <P> <n>` | `main` for `factory`, `develop` or `main` (a release) for any other project |
+    | `claude` | `/factory pr --headless --project <P> <n>` | `develop` or `main` (a release) for every project |
     | `game` | `/game pr --headless --project <P> <n>` | `develop` or `main` (a release) |
 
     - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
@@ -162,7 +162,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   for 10 min (setting) and whose round is missing or not `current` (a `review`, `merge` or `cancel` request from
   `POST /api/prs/<action>`, written by `RequestWriter`, skips the round, trust and same-head rules, but only once per tap: a request counts as no request and shows as `requestUnused` when the PR's last tap (`taps` in the status) named another head, or when its last run was handed a request and there is no tap or that run was for the same head and started no earlier than the tap); one run at a time in total, never while a
   factory job of that project is in `spec`, `build`, `review` or `approve` (read-only check of
-  the root's `factory/jobs/*/state.json`), and never while the off switch is set or the token brake holds. A run's exit and
+  the root's `factory/jobs/*/state.json`; skip `job_active`), except for a project whose row in the root's
+  `factory/projects.json` (read-only, 64 KiB, no-follow, only `merge` read, never stored, shown or logged) has
+  `merge` the exact string `"pr"`: its jobs have their own worktrees, so its PRs start as usual, but never a
+  release PR (`PrRules.IsRelease`) while the job is active, request or not; anything else, a missing, linked or
+  invalid file included, counts as local; and never while the off switch is set or the token brake holds. A run's exit and
   its stream-json `result` events are recorded in the status file.
 - **Failed runs (`RunJudge`):** a round is finished for a head when it is the head's and the poll says `commented`
   (`current` is not enough). A successful poll judges each review run (request none or `review`; never `merge` or
@@ -174,10 +178,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   run of that head keeps: never a second time. After that the Review tap (`consent: false`) is the way on. A current
   unfinished round without a run of its head starts nothing. At start, a run without `endedAt` becomes `stopped`
   unless a live instance's run holds the update lock.
-- **Refused bases:** a PR whose polled `base` is not exactly `main` (any project; a release for any but `factory`)
-  or `develop` (any project but `factory`), as `pr fetch` demands, is `baseRefused`: no check, run or retry (a
-  `cancel` request still runs), only Cancel is offered, and `POST` review or merge answers `409 base_refused`. The
-  base's name is never kept.
+- **Refused bases:** a PR whose polled `base` is not exactly `develop` or `main` (a release), any project, as
+  `pr fetch` demands, is `baseRefused`: no check, run or retry (a `cancel` request still runs), only Cancel is
+  offered, and `POST` review or merge answers `409 base_refused`. The base's name is never kept.
 - **Check before a start:** runs outside the status lock and only for the PR that would start next. A failed check
   (`waiting`: `unreachable` or `timeout`) starts nothing and uses neither the ledger, a run entry nor the request;
   the project is not checked again in that poll, the next project's PR is. After a passed check the settings, jobs
@@ -250,3 +253,6 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - In scripts and workflows, capture a command's output and check its exit status before using it: a pipe or an empty result hides a failure.
 - Wrap comment and doc lines at the file's usual width before committing.
 - Run dotnet test with NUGET_PACKAGES set to the machine's NuGet package folder; without it two ScriptTests fail for the setup, not the code.
+
+## Docs
+- [Limits panel](docs/limits.md): the panel on the main page, its headline order and the `/api/limits` shape.

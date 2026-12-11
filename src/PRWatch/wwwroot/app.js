@@ -1,7 +1,7 @@
 "use strict";
 
-// PRWatch's page: the status bar, the on/off switch, the open PRs per root and project with their taps, and the
-// settings (the shared ones and a section per root kind).
+// PRWatch's page: the Limits panel, the status bar, the on/off switch, the open PRs per root and project with their
+// taps, and the settings (the shared ones and a section per root kind).
 // Every message is a fixed text from the maps below: never server, PR or exception text. PR text is set through
 // textContent only.
 
@@ -11,6 +11,7 @@ const SettingsRoute = "/api/settings";
 const ReviewRoute = "/api/prs/review";
 const MergeRoute = "/api/prs/merge";
 const CancelRoute = "/api/prs/cancel";
+const LimitsRoute = "/api/limits";
 
 // Status and PRs reload this often while the page is visible.
 const RefreshSeconds = 30;
@@ -128,7 +129,7 @@ const SettingsFieldErrors = {
   brakeSevenDayPercent: "Enter a percentage from 1 to 100.",
   brakeFiveHourUsd: "Enter an amount from 0.5 to 500.",
   brakeSevenDayUsd: "Enter an amount from 0.5 to 500.",
-  brakeRunsPerHour: "Enter a whole number from 1 to 10.",
+  brakeRunsPerHour: "Enter a whole number from 1 to 60.",
   claudePath: "Enter the absolute path of an executable claude program.",
   _unknown: "PRWatch does not know one of the settings. Reload the page.",
 };
@@ -226,11 +227,70 @@ const Waitings = {
 };
 
 // Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.
-const BaseRefusedFactory = "PRWatch reviews only pull requests into main here. Change the base branch on GitHub.";
 const BaseRefusedProject = "PRWatch reviews only pull requests into develop here. Change the base branch on GitHub.";
 const BaseRefusedGame = "PRWatch reviews only pull requests into develop or main here. Change the base branch on GitHub.";
 
 const Fallback = "unknown";
+
+// The Limits panel's headline per state (GET /api/limits headline.state); a brake adds its reason, value and time.
+const LimitStates = {
+  off: "Off: watching is turned off.",
+  needs_login: "Held: Claude needs a login.",
+  claude_not_found: "Held: claude not found.",
+  model_unknown: "Held: the reviewer mode has no model.",
+  brake: "Held: ",
+  update_lock: "Held: an update is running.",
+  running: "A review is running.",
+  ready: "Ready",
+};
+
+// The name of each brake reason in the Limits panel.
+const LimitBrakes = {
+  rate_limited: "Rate limit",
+  five_hour_usage: "5-hour plan usage",
+  seven_day_usage: "Weekly plan usage",
+  five_hour_cost: "5-hour cost",
+  seven_day_cost: "7-day cost",
+  runs_per_hour: "Runs in the last hour",
+};
+
+// How each brake reason's value and threshold are shown.
+const LimitUnits = {
+  rate_limited: "none",
+  five_hour_usage: "percent",
+  seven_day_usage: "percent",
+  five_hour_cost: "money",
+  seven_day_cost: "money",
+  runs_per_hour: "count",
+};
+
+const LimitTexts = {
+  of: " of ",
+  until: " until ",
+  holds: " · holds",
+  reached: "reached",
+  notReached: "not reached",
+  noData: "no data yet",
+  unknown: "unknown",
+  stale: "Can't load the limits right now.",
+};
+
+// What else stops a review (blockers[].code); update_lock, root_error and skipped add their details.
+const LimitBlockers = {
+  off: "Watching is off.",
+  needs_login: "Claude needs a login.",
+  claude_not_found: "claude not found. Check the claude path in the settings.",
+  model_unknown: "The reviewer mode has no model. Check the reviewer mode in the settings.",
+  update_lock: "Update lock: ",
+  root_error: " root: ",
+  skipped: "Skipped: ",
+};
+
+// Who holds the update lock (blockers[].reason of update_lock).
+const LockHolders = {
+  updater: "the updater is installing a new version.",
+  run: "a review run is going on.",
+};
 
 const NumberFields = [
   "pollMinutes", "quietMinutes", "maxBudgetUsd", "brakeFiveHourPercent", "brakeSevenDayPercent",
@@ -358,6 +418,165 @@ function renderStatus(status) {
     skipped.append(element("li", "", Texts.skipped + (label ? label + " · " : "") + capped(skip.project, 64) + ": " +
       textFor(SkipReasons, skip.reason, Fallback)));
   }
+}
+
+// --- Limits panel ---
+
+function isNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+// "$40.13"; a threshold drops a trailing ".00" ("$40").
+function formatMoney(value, threshold) {
+  const text = value.toFixed(2);
+  return "$" + (threshold && text.endsWith(".00") ? text.slice(0, -3) : text);
+}
+
+// A brake reason's value or threshold in its unit, or "" when there is none.
+function formatLimit(reason, value, threshold) {
+  if (!isNumber(value)) {
+    return "";
+  }
+  switch (textFor(LimitUnits, reason, "none")) {
+    case "percent":
+      return Math.round(value) + "%";
+    case "money":
+      return formatMoney(value, threshold);
+    case "count":
+      return String(Math.round(value));
+    default:
+      return "";
+  }
+}
+
+// Local short weekday and HH:MM ("Sat 08:44"), or "".
+function formatUntil(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const day = date.toLocaleDateString([], { weekday: "short" });
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return day + " " + hours + ":" + minutes;
+}
+
+// "$40.13 of $40", "42% of 60%", or "" when the reason has no value.
+function limitAmount(reason, value, threshold) {
+  const current = formatLimit(reason, value, false);
+  if (!current) {
+    return "";
+  }
+  const limit = formatLimit(reason, threshold, true);
+  return limit ? current + LimitTexts.of + limit : current;
+}
+
+function renderLimitsHeadline(headline) {
+  const node = document.getElementById("limits-headline");
+  const state = headline && typeof headline.state === "string" ? headline.state : "";
+  let text = textFor(LimitStates, state, LimitTexts.unknown);
+  if (state === "brake") {
+    const amount = limitAmount(headline.reason, headline.value, headline.threshold);
+    const until = formatUntil(headline.until);
+    text += textFor(LimitBrakes, headline.reason, Fallback) + (amount ? " " + amount : "")
+      + (until ? LimitTexts.until + until : "");
+  }
+  node.textContent = text;
+  node.classList.toggle("limits-ready", state === "ready");
+  node.classList.toggle("warn", state !== "ready" && state !== "running" && state !== "off");
+}
+
+function renderLimitsBrakes(brakes) {
+  const list = document.getElementById("limits-brakes");
+  list.replaceChildren();
+  for (const brake of Array.isArray(brakes) ? brakes : []) {
+    if (!brake || !Object.prototype.hasOwnProperty.call(LimitBrakes, brake.reason)) {
+      continue;
+    }
+    const amount = limitAmount(brake.reason, brake.value, brake.threshold);
+    const until = formatUntil(brake.until);
+    let text = LimitBrakes[brake.reason] + ": ";
+    if (brake.reason === "rate_limited") {
+      text += brake.holding === true ? LimitTexts.reached : LimitTexts.notReached;
+    } else {
+      text += amount || LimitTexts.noData;
+      if (brake.holding === true) {
+        text += LimitTexts.holds;
+      }
+    }
+    if (brake.holding === true && until) {
+      text += LimitTexts.until + until;
+    }
+    const item = element("li", brake.holding === true ? "warn" : "", text);
+    list.append(item);
+  }
+}
+
+function blockerText(blocker) {
+  const code = blocker && typeof blocker.code === "string" ? blocker.code : "";
+  const text = textFor(LimitBlockers, code, null);
+  if (text === null) {
+    return null;
+  }
+  switch (code) {
+    case "update_lock":
+      return text + textFor(LockHolders, blocker.reason, Fallback);
+    case "root_error":
+      return (rootLabel(blocker.root) || Fallback) + text + textFor(StatusErrors, blocker.reason, ErrorFallback);
+    case "skipped": {
+      const label = rootLabel(blocker.root);
+      return text + (label ? label + " · " : "") + capped(blocker.project, 64) + ": "
+        + textFor(SkipReasons, blocker.reason, Fallback);
+    }
+    default:
+      return text;
+  }
+}
+
+function renderLimitsBlockers(blockers) {
+  const list = document.getElementById("limits-blockers");
+  list.replaceChildren();
+  for (const blocker of Array.isArray(blockers) ? blockers : []) {
+    const text = blockerText(blocker);
+    if (text !== null) {
+      list.append(element("li", "", text));
+    }
+  }
+  list.hidden = list.childElementCount === 0;
+}
+
+// A failed load: no stale "Ready", only a fixed text and empty lists.
+function renderLimitsFailed() {
+  const node = document.getElementById("limits-headline");
+  node.textContent = LimitTexts.stale;
+  node.classList.remove("limits-ready", "warn");
+  renderLimitsBrakes([]);
+  renderLimitsBlockers([]);
+}
+
+function renderLimits(limits) {
+  renderLimitsHeadline(limits && limits.headline);
+  renderLimitsBrakes(limits && limits.brakes);
+  renderLimitsBlockers(limits && limits.blockers);
+}
+
+async function loadLimits() {
+  let response;
+  try {
+    response = await authFetch(LimitsRoute, { cache: "no-store" });
+  } catch {
+    renderLimitsFailed();
+    return false;
+  }
+  if (!response.ok) {
+    renderLimitsFailed();
+    return false;
+  }
+  renderLimits(await readJson(response));
+  return true;
 }
 
 async function loadStatus() {
@@ -677,7 +896,7 @@ function baseRefusedText(pr) {
   if (pr.root === "game") {
     return BaseRefusedGame;
   }
-  return pr.project === "factory" ? BaseRefusedFactory : BaseRefusedProject;
+  return BaseRefusedProject;
 }
 
 function prRow(pr) {
@@ -1083,7 +1302,7 @@ async function refresh() {
   if (!hasToken() || tokenViewShown()) {
     return;
   }
-  const results = await Promise.all([loadStatus(), loadPrs()]);
+  const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);
   if (results.every(ok => ok)) {
     showMessage("home-status", "");
   } else if (!tokenViewShown()) {

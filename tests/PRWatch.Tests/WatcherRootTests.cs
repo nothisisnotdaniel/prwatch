@@ -164,7 +164,8 @@ public sealed class WatcherRootTests
     [InlineData("game", "Gamma", null, true)]
     [InlineData("claude", "Alpha", "develop", false)]
     [InlineData("claude", "factory", "main", false)]
-    [InlineData("claude", "factory", "develop", true)]
+    [InlineData("claude", "factory", "develop", false)]
+    [InlineData("claude", "factory", "feature", true)]
     public async Task Poll_JudgesTheBaseByThePrsKind(string kind, string project, string? branch, bool refused)
     {
         using WatcherRig rig = new();

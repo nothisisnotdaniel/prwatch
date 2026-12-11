@@ -16,6 +16,8 @@ internal static class PrWatchApp
 
     public const string PrsRoute = "/api/prs";
 
+    public const string LimitsRoute = "/api/limits";
+
     public const string ReviewRoute = "/api/prs/review";
 
     public const string MergeRoute = "/api/prs/merge";
@@ -91,7 +93,8 @@ internal static class PrWatchApp
         services.Services.AddHostedService(provider => provider.GetRequiredService<Watcher>());
     }
 
-    /// <summary>Maps <c>GET</c>/<c>POST /api/settings</c>, <c>GET /api/status</c>, <c>GET /api/prs</c> and the
+    /// <summary>Maps <c>GET</c>/<c>POST /api/settings</c>, <c>GET /api/status</c>, <c>GET /api/prs</c>,
+    /// <c>GET /api/limits</c> (<see cref="Limits.Build"/> at the clock's time) and the
     /// request routes
     /// <c>POST /api/prs/review</c>, <c>/api/prs/merge</c> and <c>/api/prs/cancel</c>.</summary>
     public static void Map(RoomRoutes routes)
@@ -105,6 +108,10 @@ internal static class PrWatchApp
                 PrWatchJson.Options), StatusCodes.Status200OK));
         routes.App.MapGet(PrsRoute, (HttpContext context, SettingsStore settings, StatusStore status) =>
             Json(context, PrsView(status.Current, settings.Current).ToJsonString(), StatusCodes.Status200OK));
+        routes.App.MapGet(LimitsRoute, (HttpContext context, StatusStore status, UsageLedger ledger,
+            SettingsStore settings, UpdateLock updateLock, TimeProvider time) => Json(context, JsonSerializer.Serialize(
+                Limits.Build(status.Current, ledger.Entries, settings.Current, updateLock.Holder(), time.GetUtcNow()),
+                PrWatchJson.Options), StatusCodes.Status200OK));
         routes.MapPost(ReviewRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher,
             TimeProvider time) => SubmitRequest(context, RequestWriter.Review, settings, status, watcher, time));
         routes.MapPost(MergeRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher,

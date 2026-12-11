@@ -651,18 +651,26 @@ public sealed class RequestTests
 
     // --- job 504: a refused base -------------------------------------------------------------------
 
+    /// <summary>Job 600: also for a stored refused <c>factory</c> PR (a PR into <c>feature</c>; the base's name is
+    /// never kept, only <c>BaseRefused</c>).</summary>
     [Theory]
-    [MemberData(nameof(Actions))]
-    public async Task RefusedBase_Is409ForReviewAndMerge_WithNothingWritten_ButNotForCancel(string action)
+    [InlineData("review", "Alpha")]
+    [InlineData("merge", "Alpha")]
+    [InlineData("cancel", "Alpha")]
+    [InlineData("review", "factory")]
+    [InlineData("merge", "factory")]
+    [InlineData("cancel", "factory")]
+    public async Task RefusedBase_Is409ForReviewAndMerge_WithNothingWritten_ButNotForCancel(string action,
+        string project)
     {
         using Rig rig = await Rig.Start();
-        rig.SeedPr("Alpha", 7, Sha);
+        rig.SeedPr(project, 7, Sha);
         rig.Status.Update(status => status with
         {
             Prs = [.. status.Prs.Select(pr => pr with { BaseRefused = true })],
         });
 
-        using HttpResponseMessage response = await rig.Post(action, Body(action, "Alpha", 7, Sha, consent: false));
+        using HttpResponseMessage response = await rig.Post(action, Body(action, project, 7, Sha, consent: false));
 
         if (action == "cancel")
         {

@@ -382,6 +382,21 @@ public sealed class PrViewTests
         Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } })));
     }
 
+    /// <summary>Job 600: a <c>factory</c> release into <c>main</c> offers Merge on its current clean round whatever
+    /// <c>autoMergeTrusted</c> says, as a project's release does.</summary>
+    [Fact]
+    public void For_FactoryReleasePr_OffersMergeOnACurrentCleanRound()
+    {
+        RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass" };
+        PrStatus pr = Pr("factory", 1, trusted: true, round) with { Release = true };
+
+        foreach (bool autoMerge in new[] { true, false })
+        {
+            Settings settings = new() { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } };
+            Assert.Equal("merge", string.Join(",", PrActions.For(pr, settings)));
+        }
+    }
+
     [Theory]
     [InlineData(null, "")]
     [InlineData("review", "cancel")]

@@ -471,14 +471,13 @@ internal static partial class PrRules
     }
 
     /// <summary>True for the bases the PR's root kind takes. <c>claude</c> (what <c>job.py pr fetch</c> takes):
-    /// <c>main</c> for every project (for <c>factory</c> its only base, for any other project a release PR) and
-    /// <c>develop</c> for any project but <c>factory</c>. <c>game</c>: exactly <c>develop</c> or <c>main</c> for
-    /// every project. Any other kind: none.</summary>
+    /// exactly <c>develop</c> or <c>main</c> (a release PR) for every project, <c>factory</c> included.
+    /// <c>game</c>: exactly <c>develop</c> or <c>main</c> for every project. Any other kind: none.</summary>
     public static bool IsBase(string kind, string project, string? branch)
     {
         return kind switch
         {
-            RootKinds.Claude => branch == "main" || (project != "factory" && branch == "develop"),
+            RootKinds.Claude => branch is "main" or "develop",
             RootKinds.Game => branch is "main" or "develop",
             _ => false,
         };

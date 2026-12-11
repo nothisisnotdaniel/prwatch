@@ -11,7 +11,7 @@
 #   release commit and repeats macos's Restore, RoomKit check, Publish, Smoke check and Pack steps byte for byte.
 #   It downloads macos's artifact, checks that downloaded/ holds exactly the tarball, reports its own SHA-256 of
 #   that download as the job output tarball_sha256, and compares the two tarballs member by member with
-#   .github/scripts/compare-release.py (same names, types, exec bits and bytes; in
+#   .github/scripts/compare-release.py (same names, types, modes and bytes; in
 #   PRWatch.staticwebassets.endpoints.json only the Last-Modified header values, which come from file times, may
 #   differ). It fails, and nothing is released, unless the downloaded tarball holds what verify built itself.
 # - release needs version, macos and verify. It downloads the artifact, checks that dist/ holds exactly the

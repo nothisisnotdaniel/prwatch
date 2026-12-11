@@ -1,5 +1,6 @@
 using System.Net;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -241,6 +242,7 @@ public sealed partial class WebAppTests
             ["ReviewRoute"] = PrWatchApp.ReviewRoute,
             ["MergeRoute"] = PrWatchApp.MergeRoute,
             ["CancelRoute"] = PrWatchApp.CancelRoute,
+            ["LimitsRoute"] = PrWatchApp.LimitsRoute,
         };
         foreach (KeyValuePair<string, string> route in routes)
         {
@@ -478,14 +480,15 @@ public sealed partial class WebAppTests
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
-        Assert.Contains("\"PRWatch reviews only pull requests into main here.", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRWatch reviews only pull requests into main here.", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("BaseRefusedFactory", app, StringComparison.Ordinal);
         Assert.Contains("\"PRWatch reviews only pull requests into develop here.", app, StringComparison.Ordinal);
         Assert.Contains(
             "row.append(element(\"p\", \"pr-base\", baseRefusedText(pr)));", app, StringComparison.Ordinal);
         Assert.Contains("\"PRWatch reviews only pull requests into develop or main here.", app, StringComparison.Ordinal);
         Assert.Contains(
             "  if (pr.root === \"game\") {\n    return BaseRefusedGame;\n  }\n"
-            + "  return pr.project === \"factory\" ? BaseRefusedFactory : BaseRefusedProject;",
+            + "  return BaseRefusedProject;\n}",
             app, StringComparison.Ordinal);
         Assert.DoesNotContain("pr.base)", app, StringComparison.Ordinal);
     }
@@ -869,6 +872,203 @@ public sealed partial class WebAppTests
         Assert.DoesNotContain("action ===", app[okCheck..refresh], StringComparison.Ordinal);
         Assert.Contains(".pr-sent", css, StringComparison.Ordinal);
         Assert.Contains("prefers-color-scheme: dark", css, StringComparison.Ordinal);
+    }
+
+    // --- job 601: the Limits panel ------------------------------------------------------------------
+
+    /// <summary>AC-5: <c>GET /api/limits</c> is behind the bearer.</summary>
+    [Fact]
+    public async Task Limits_WithoutToken_Is401()
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync(PrWatchApp.LimitsRoute);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    /// <summary>AC-5: with the token, the panel is computed at the fake clock's now from the stored status, the
+    /// ledger file and the settings.</summary>
+    [Fact]
+    public async Task Limits_WithToken_IsTheHeadlineBrakesAndBlockers_FromStatusLedgerAndSettings()
+    {
+        using PrWatchFactory factory = new();
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        DateTimeOffset oldest = now.AddDays(-6);
+        string data = factory.CreateDataFolder();
+        Status status = new()
+        {
+            Skipped = [new SkipStatus { Root = RootKinds.Claude, Project = "Times", Reason = SkipStatus.JobActive }],
+        };
+        File.WriteAllBytes(Path.Combine(data, "status.json"),
+            JsonSerializer.SerializeToUtf8Bytes(status, PrWatchJson.FileOptions));
+        Dictionary<string, LedgerEntry[]> ledger = new(StringComparer.Ordinal)
+        {
+            ["entries"] =
+            [
+                Ended(oldest, 20),
+                Ended(now.AddDays(-4), 20),
+                Ended(now.AddDays(-2), 0.13),
+            ],
+        };
+        File.WriteAllBytes(Path.Combine(data, UsageLedger.FileName),
+            JsonSerializer.SerializeToUtf8Bytes(ledger, PrWatchJson.FileOptions));
+        using (HttpClient anonymous = factory.CreateClient())
+        {
+            using HttpResponseMessage health = await anonymous.GetAsync("/health");
+            Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        }
+
+        using HttpClient client = factory.CreateTokenClient();
+        using (HttpResponseMessage saved = await client.PostAsync(PrWatchApp.SettingsRoute,
+            new StringContent("{\"brakeSevenDayUsd\":40}", Encoding.UTF8, "application/json")))
+        {
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        }
+
+        using HttpResponseMessage response = await client.GetAsync(PrWatchApp.LimitsRoute);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        JsonElement root = document.RootElement;
+        Assert.Equal(["headline", "brakes", "blockers"], root.EnumerateObject().Select(property => property.Name));
+        JsonElement headline = root.GetProperty("headline");
+        Assert.Equal("off", headline.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, headline.GetProperty("reason").ValueKind);
+        JsonElement[] brakes = [.. root.GetProperty("brakes").EnumerateArray()];
+        Assert.Equal(TokenBrake.Reasons, brakes.Select(brake => brake.GetProperty("reason").GetString()));
+        Assert.All(brakes, brake => Assert.Equal(["reason", "value", "threshold", "holding", "until"],
+            brake.EnumerateObject().Select(property => property.Name)));
+        JsonElement cost = brakes[4];
+        Assert.Equal(40.13, cost.GetProperty("value").GetDouble());
+        Assert.Equal(40, cost.GetProperty("threshold").GetDouble());
+        Assert.True(cost.GetProperty("holding").GetBoolean());
+        Assert.Equal(JsonSerializer.Serialize(oldest.AddDays(7), PrWatchJson.Options),
+            "\"" + cost.GetProperty("until").GetString() + "\"");
+        Assert.Equal(JsonValueKind.Null, brakes[0].GetProperty("value").ValueKind);
+        Assert.Equal(0, brakes[5].GetProperty("value").GetDouble());
+        Assert.Equal(3, brakes[5].GetProperty("threshold").GetDouble());
+        Assert.Equal(
+            """[{"code":"off","root":null,"project":null,"reason":null},"""
+                + """{"code":"skipped","root":"claude","project":"Times","reason":"job_active"}]""",
+            root.GetProperty("blockers").GetRawText());
+    }
+
+    /// <summary>AC-7: the served page has the panel above the PR list and runs per hour up to 60.</summary>
+    [Fact]
+    public async Task Index_HasTheLimitsPanelAboveThePrs_AndRunsPerHourUpTo60()
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string html = await client.GetStringAsync("/");
+
+        foreach (string id in new[] { "limits", "limits-headline", "limits-brakes", "limits-blockers" })
+        {
+            Assert.Contains("id=\"" + id + "\"", html, StringComparison.Ordinal);
+        }
+
+        Assert.Matches(new Regex(@"<section[^>]*\bid=""limits"""), html);
+        Assert.True(html.IndexOf("id=\"limits\"", StringComparison.Ordinal)
+            < html.IndexOf("id=\"prs\"", StringComparison.Ordinal));
+        Assert.Matches(new Regex(@"<input id=""field-brakeRunsPerHour""[^>]*\bmin=""1"" max=""60"""), html);
+    }
+
+    /// <summary>AC-7: <c>loadLimits</c> fetches through <c>LimitsRoute</c> on every refresh, and every code has a
+    /// fixed text.</summary>
+    [Fact]
+    public void AppJs_LoadsTheLimits_AndHasAFixedTextForEveryCode()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        Assert.Contains("const LimitsRoute = \"/api/limits\";", app, StringComparison.Ordinal);
+        int load = app.IndexOf("async function loadLimits()", StringComparison.Ordinal);
+        Assert.True(load > 0);
+        Assert.Contains("authFetch(LimitsRoute, { cache: \"no-store\" })", app[load..], StringComparison.Ordinal);
+        Assert.Contains("Promise.all([loadLimits(), loadStatus(), loadPrs()])", app, StringComparison.Ordinal);
+        AssertMapKeys(app, "LimitStates", Limits.States);
+        AssertMapKeys(app, "LimitBlockers", Limits.BlockerCodes);
+        AssertMapKeys(app, "LimitBrakes", TokenBrake.Reasons);
+        AssertMapKeys(app, "LimitUnits", TokenBrake.Reasons);
+        AssertMapKeys(app, "SkipReasons", SkipStatus.Reasons);
+        AssertMapKeys(app, "LockHolders", UpdateLock.Holders);
+        AssertMapKeys(app, "StatusErrors", StatusError.PollCodes);
+        Assert.Contains("  ready: \"Ready\",", app, StringComparison.Ordinal);
+        Assert.Contains("  brake: \"Held: \",", app, StringComparison.Ordinal);
+        Assert.Contains("brakeRunsPerHour: \"Enter a whole number from 1 to 60.\",", app, StringComparison.Ordinal);
+    }
+
+    /// <summary>AC-7: the panel's text goes through <c>textContent</c> (directly or through <c>element</c>) only,
+    /// and a project name is capped.</summary>
+    [Fact]
+    public void AppJs_SetsLimitsTextThroughTextContentOnly()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        int start = app.IndexOf("// --- Limits panel ---", StringComparison.Ordinal);
+        int end = app.IndexOf("async function loadStatus()", StringComparison.Ordinal);
+        Assert.True(start > 0 && end > start);
+        string panel = app[start..end];
+
+        Assert.Contains("node.textContent = text;", panel, StringComparison.Ordinal);
+        Assert.Contains("capped(blocker.project, 64)", panel, StringComparison.Ordinal);
+        Assert.DoesNotContain("HTML", panel, StringComparison.Ordinal);
+        Assert.DoesNotContain(".innerText", panel, StringComparison.Ordinal);
+        Assert.DoesNotContain("append(text", panel, StringComparison.Ordinal);
+        Assert.Equal(["node.textContent = text;", "node.textContent = LimitTexts.stale;"],
+            new Regex(@"\S+\.textContent = [^;]+;").Matches(panel).Select(match => match.Value));
+        // A failed load shows a fixed text in place of a stale headline.
+        Assert.Contains("stale: \"Can't load the limits right now.\",", app, StringComparison.Ordinal);
+        Assert.Equal(2, new Regex(@"renderLimitsFailed\(\);\n\s+return false;").Matches(panel).Count);
+    }
+
+    /// <summary>AC-8: the panel wraps (no fixed width over 320 px) in light and dark mode; the docs exist and are
+    /// linked from CLAUDE.md.</summary>
+    [Fact]
+    public void Css_StylesTheLimitsPanel_WithoutAWideFixedWidth_AndTheDocsAreLinked()
+    {
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+
+        Assert.Contains(".limits {", css, StringComparison.Ordinal);
+        Assert.Contains("class=\"limits\" id=\"limits\"", RepoFiles.Read("src/PRWatch/wwwroot/index.html"),
+            StringComparison.Ordinal);
+        Assert.Contains("overflow-wrap: anywhere;", css, StringComparison.Ordinal);
+        foreach (Match rule in new Regex(@"(?<selector>[^{}]*\.limits[^{}]*)\{(?<body>[^}]*)\}").Matches(css))
+        {
+            foreach (Match width in new Regex(@"(?<!-)\b(?:min-)?width:\s*(?<px>[0-9]+)px").Matches(
+                rule.Groups["body"].Value))
+            {
+                Assert.True(int.Parse(width.Groups["px"].Value, System.Globalization.CultureInfo.InvariantCulture)
+                    <= 320, rule.Groups["selector"].Value);
+            }
+        }
+
+        Assert.Contains("prefers-color-scheme: dark", css, StringComparison.Ordinal);
+        Assert.Contains("var(--pr-warn-bg)", css, StringComparison.Ordinal);
+        string docs = RepoFiles.Read("docs/limits.md");
+        Assert.Contains("/api/limits", docs, StringComparison.Ordinal);
+        string claudeMd = RepoFiles.Read("CLAUDE.md");
+        Assert.Contains("## Docs", claudeMd, StringComparison.Ordinal);
+        Assert.Contains("(docs/limits.md)", claudeMd[claudeMd.IndexOf("## Docs", StringComparison.Ordinal)..],
+            StringComparison.Ordinal);
+    }
+
+    private static LedgerEntry Ended(DateTimeOffset at, double cost)
+    {
+        return new LedgerEntry { StartedAt = at.AddMinutes(-10), EndedAt = at, CostUsd = cost };
+    }
+
+    /// <summary>Every code has a key in the JS map <paramref name="name"/>.</summary>
+    private static void AssertMapKeys(string app, string name, IEnumerable<string> codes)
+    {
+        Match map = new Regex("const " + name + @" = \{(?<body>[^}]*)\};").Match(app);
+        Assert.True(map.Success, name);
+        foreach (string code in codes)
+        {
+            Assert.Matches(new Regex(@"(?m)^\s+" + Regex.Escape(code) + @": """), map.Groups["body"].Value);
+        }
     }
 
     [GeneratedRegex("<script[^>]*>[^<]*</script>")]
