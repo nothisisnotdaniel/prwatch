@@ -430,7 +430,7 @@ internal static class SettingsRules
         AddIfOutside(errors, "brakeSevenDayPercent", settings.BrakeSevenDayPercent, 1, 100);
         AddIfOutside(errors, "brakeFiveHourUsd", settings.BrakeFiveHourUsd, 0.5, 500);
         AddIfOutside(errors, "brakeSevenDayUsd", settings.BrakeSevenDayUsd, 0.5, 500);
-        AddIfOutside(errors, "brakeRunsPerHour", settings.BrakeRunsPerHour, 1, 10);
+        AddIfOutside(errors, "brakeRunsPerHour", settings.BrakeRunsPerHour, 1, 60);
         if (settings.ClaudePath is not null && !IsExecutable(settings.ClaudePath))
         {
             errors.Add("claudePath");

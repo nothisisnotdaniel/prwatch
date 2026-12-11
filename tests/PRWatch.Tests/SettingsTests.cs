@@ -169,7 +169,7 @@ public sealed class SettingsTests
         { "{\"brakeSevenDayUsd\":0.4}", ["brakeSevenDayUsd"] },
         { "{\"brakeSevenDayUsd\":501}", ["brakeSevenDayUsd"] },
         { "{\"brakeRunsPerHour\":0}", ["brakeRunsPerHour"] },
-        { "{\"brakeRunsPerHour\":11}", ["brakeRunsPerHour"] },
+        { "{\"brakeRunsPerHour\":61}", ["brakeRunsPerHour"] },
         { "{\"enabled\":\"yes\"}", ["enabled"] },
         { "{\"roots\":{\"claude\":{\"autoReviewTrusted\":1}}}", ["roots.claude.autoReviewTrusted"] },
         { "{\"roots\":{\"claude\":{\"autoMergeTrusted\":null}}}", ["roots.claude.autoMergeTrusted"] },
@@ -593,6 +593,28 @@ public sealed class SettingsTests
         JsonNode view = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         Assert.True(view["enabled"]!.GetValue<bool>());
         Assert.Null(view["roots"]!["claude"]!["path"]);
+    }
+
+    // --- job 601: runs per hour 1-60 ----------------------------------------------------------------------------
+
+    /// <summary>AC-6: a fresh settings file has 3 runs per hour; 60 is accepted and saved.</summary>
+    [Fact]
+    public async Task BrakeRunsPerHour_DefaultsTo3_And60IsAcceptedAndSaved()
+    {
+        using PrWatchFactory factory = NewHost(out _, out _);
+        using HttpClient client = await Start(factory);
+        using (JsonDocument fresh = JsonDocument.Parse(await client.GetStringAsync(Route)))
+        {
+            Assert.Equal(3, fresh.RootElement.GetProperty("brakeRunsPerHour").GetInt32());
+        }
+
+        using HttpResponseMessage response = await Post(client, "{\"brakeRunsPerHour\":60}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument view = JsonDocument.Parse(await client.GetStringAsync(Route));
+        Assert.Equal(60, view.RootElement.GetProperty("brakeRunsPerHour").GetInt32());
+        using JsonDocument saved = JsonDocument.Parse(File.ReadAllBytes(SettingsFile(factory)));
+        Assert.Equal(60, saved.RootElement.GetProperty("brakeRunsPerHour").GetInt32());
     }
 
     private static PrWatchFactory NewHost(out string root, out string claude)

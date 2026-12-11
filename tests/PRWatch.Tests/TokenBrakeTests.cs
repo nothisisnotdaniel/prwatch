@@ -252,6 +252,101 @@ public sealed class TokenBrakeTests
             TokenBrake.Evaluate(null, [], Defaults, Now));
     }
 
+    // --- job 601: every reason with its value and threshold --------------------------------------------
+
+    /// <summary>AC-1: six entries in <see cref="TokenBrake.Reasons"/> order with values and thresholds; the
+    /// 7-day cost of 20 + 20 + 0.13 holds at a setting of 40 until the oldest end + 7 days.</summary>
+    [Fact]
+    public void Each_GivesEveryReasonInOrder_WithItsValueThresholdAndUntil()
+    {
+        DateTimeOffset oldest = Now.AddDays(-6);
+        LedgerEntry[] entries =
+        [
+            Ended(oldest, 20), Ended(Now.AddDays(-4), 20), Ended(Now.AddDays(-2), 0.13),
+            Started(Now.AddMinutes(-50)), Started(Now.AddMinutes(-5)), Started(Now.AddHours(-2)),
+        ];
+        DateTimeOffset resets = Now.AddHours(2);
+        PlanUsage usage = Usage(five: Window(0.42, resets), seven: Window(0.1, Now.AddDays(3)), at: Now);
+        Settings settings = Defaults with { BrakeSevenDayUsd = 40 };
+
+        IReadOnlyList<BrakeEntry> each = TokenBrake.Each(usage, entries, settings, Now);
+
+        Assert.Equal(TokenBrake.Reasons, each.Select(entry => entry.Reason));
+        Assert.Equal(new BrakeEntry { Reason = TokenBrake.RateLimited }, each[0]);
+        Assert.Equal(new BrakeEntry { Reason = TokenBrake.FiveHourUsage, Value = 42, Threshold = 60 }, each[1]);
+        Assert.Equal(new BrakeEntry { Reason = TokenBrake.SevenDayUsage, Value = 10, Threshold = 80 }, each[2]);
+        Assert.Equal(new BrakeEntry { Reason = TokenBrake.FiveHourCost, Value = 0, Threshold = 5 }, each[3]);
+        Assert.Equal(new BrakeEntry
+        {
+            Reason = TokenBrake.SevenDayCost,
+            Value = 40.13,
+            Threshold = 40,
+            Holding = true,
+            Until = oldest.AddDays(7),
+        }, each[4]);
+        Assert.Equal(new BrakeEntry { Reason = TokenBrake.RunsPerHour, Value = 2, Threshold = 3 }, each[5]);
+        Assert.Equal(Holding(TokenBrake.SevenDayCost, oldest.AddDays(7)),
+            TokenBrake.Evaluate(usage, entries, settings, Now));
+    }
+
+    [Fact]
+    public void Each_WithoutPlanUsage_HasNoUsageValues_AndNothingHolds()
+    {
+        IReadOnlyList<BrakeEntry> each = TokenBrake.Each(null, [], Defaults, Now);
+
+        Assert.Equal(6, each.Count);
+        Assert.All(each, entry => Assert.False(entry.Holding));
+        Assert.All(each, entry => Assert.Null(entry.Until));
+        Assert.Null(each[0].Value);
+        Assert.Null(each[0].Threshold);
+        Assert.Null(each[1].Value);
+        Assert.Equal(60, each[1].Threshold);
+        Assert.Null(each[2].Value);
+        Assert.Equal(80, each[2].Threshold);
+        Assert.Equal(0, each[3].Value);
+        Assert.Equal(0, each[4].Value);
+        Assert.Equal(0, each[5].Value);
+    }
+
+    [Fact]
+    public void Each_RunsAtTheSetting_HoldsUntilTheOldestOfTheLastStartsPlusOneHour()
+    {
+        LedgerEntry[] entries = [Started(Now.AddMinutes(-40)), Started(Now.AddMinutes(-20)), Started(Now)];
+
+        BrakeEntry runs = TokenBrake.Each(null, entries, Defaults, Now)[5];
+
+        Assert.Equal(new BrakeEntry
+        {
+            Reason = TokenBrake.RunsPerHour,
+            Value = 3,
+            Threshold = 3,
+            Holding = true,
+            Until = Now.AddMinutes(20),
+        }, runs);
+    }
+
+    [Fact]
+    public void Each_RateLimited_HoldsWithoutValueOrThreshold()
+    {
+        DateTimeOffset resets = Now.AddHours(1);
+        PlanUsage usage = Usage(five: Window(0.5, resets), at: Now, limited: true);
+
+        BrakeEntry limited = TokenBrake.Each(usage, [], Defaults, Now)[0];
+
+        Assert.Equal(new BrakeEntry { Reason = TokenBrake.RateLimited, Holding = true, Until = resets }, limited);
+    }
+
+    [Fact]
+    public void Each_UsageOfAWindowThatHasReset_HasNoValue()
+    {
+        PlanUsage usage = Usage(five: Window(0.9, Now), at: Now.AddHours(-4));
+
+        BrakeEntry five = TokenBrake.Each(usage, [], Defaults, Now)[1];
+
+        Assert.Null(five.Value);
+        Assert.False(five.Holding);
+    }
+
     private static readonly BrakeStatus Free = new();
 
     private static BrakeStatus Holding(string reason, DateTimeOffset until)
