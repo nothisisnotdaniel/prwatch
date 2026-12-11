@@ -755,7 +755,9 @@ internal sealed class Watcher : BackgroundService
     }
 
     /// <summary>The projects whose merge setting is <c>pr</c> in the root's <c>factory/projects.json</c>, read
-    /// through <see cref="SafeFileReader"/> (64 KiB cap, no symlinked <c>factory</c> folder or file): those whose
+    /// through <see cref="FolderHandleWriter.ReadNoFollow(string, string[], string, int)"/> (64 KiB cap; the
+    /// <c>factory</c> folder and the file are opened no-follow, the file relative to the folder's descriptor, so
+    /// neither can be swapped for a link between a check and the open): those whose
     /// row in the top-level object is an object with <c>merge</c> the JSON string <c>"pr"</c>, the name matched
     /// exactly. Anything else (a missing, linked, too large or invalid file, a missing row or key, another value
     /// or type) means local, so the project stays skipped while a job is active. Only <c>merge</c> is read, and
@@ -763,21 +765,8 @@ internal sealed class Watcher : BackgroundService
     private static HashSet<string> PrMergeProjects(string root)
     {
         HashSet<string> projects = new(StringComparer.Ordinal);
-        DirectoryInfo factory = new(Path.Combine(root, "factory"));
-        try
-        {
-            if (!factory.Exists || factory.LinkTarget is not null)
-            {
-                return projects;
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return projects;
-        }
-
-        byte[]? bytes = SafeFileReader.ReadBytesAt(factory.FullName, "projects.json", MaxStateBytes);
-        if (bytes is null)
+        byte[]? bytes = FolderHandleWriter.ReadNoFollow(root, ["factory"], "projects.json", (int)MaxStateBytes);
+        if (bytes is null || bytes.Length > MaxStateBytes)
         {
             return projects;
         }
