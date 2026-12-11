@@ -478,14 +478,15 @@ public sealed partial class WebAppTests
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
-        Assert.Contains("\"PRWatch reviews only pull requests into main here.", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRWatch reviews only pull requests into main here.", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("BaseRefusedFactory", app, StringComparison.Ordinal);
         Assert.Contains("\"PRWatch reviews only pull requests into develop here.", app, StringComparison.Ordinal);
         Assert.Contains(
             "row.append(element(\"p\", \"pr-base\", baseRefusedText(pr)));", app, StringComparison.Ordinal);
         Assert.Contains("\"PRWatch reviews only pull requests into develop or main here.", app, StringComparison.Ordinal);
         Assert.Contains(
             "  if (pr.root === \"game\") {\n    return BaseRefusedGame;\n  }\n"
-            + "  return pr.project === \"factory\" ? BaseRefusedFactory : BaseRefusedProject;",
+            + "  return BaseRefusedProject;\n}",
             app, StringComparison.Ordinal);
         Assert.DoesNotContain("pr.base)", app, StringComparison.Ordinal);
     }

@@ -193,6 +193,50 @@ public sealed class RunnerTests
         AssertOnlyTheFixedEnvironment(env);
     }
 
+    /// <summary>Job 600: with <c>autoMergeTrusted</c> on, a trusted <c>factory</c> PR into <c>develop</c> gets
+    /// <c>FACTORY_PR_AUTOMERGE</c> as an <c>Alpha</c> PR into <c>develop</c> does, and a <c>factory</c> release into
+    /// <c>main</c> does not.</summary>
+    [Theory]
+    [InlineData("factory", false, true)]
+    [InlineData("Alpha", false, true)]
+    [InlineData("factory", true, false)]
+    public async Task Start_WithAutoMergeOn_PassesAutoMerge_ToAFactoryPrIntoDevelop_ButNotToARelease(string project,
+        bool release, bool expected)
+    {
+        using Rig rig = new();
+        rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
+        rig.Watch.Status.Update(status => status with
+        {
+            Prs =
+            [
+                new PrStatus
+                {
+                    Project = project, Number = 1, Title = "t", Author = "a", HeadSha = Alpha1.HeadSha,
+                    HeadSeenAt = rig.Watch.Clock.GetUtcNow(), Trusted = true, Release = release,
+                },
+            ],
+        });
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1 with { Project = project, Release = release }));
+
+        await rig.WaitForEnd("claude/" + project + "-1");
+        JsonElement call = Assert.Single(rig.Calls());
+        string[] argv = [.. call.GetProperty("argv").EnumerateArray().Select(item => item.GetString()!)];
+        Assert.Contains("/factory pr --headless --project " + project + " 1", argv);
+        JsonElement env = call.GetProperty("env");
+        if (expected)
+        {
+            Assert.Equal("1", env.GetProperty(ClaudeReviewRunner.AutoMergeVariable).GetString());
+        }
+        else
+        {
+            Assert.False(env.TryGetProperty(ClaudeReviewRunner.AutoMergeVariable, out _));
+        }
+
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
     [Fact]
     public async Task Start_WithTheSettingOff_PassesNoAutoMerge_ThoughPrWatchsOwnEnvironmentHoldsIt()
     {

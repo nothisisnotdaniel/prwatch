@@ -226,7 +226,6 @@ const Waitings = {
 };
 
 // Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.
-const BaseRefusedFactory = "PRWatch reviews only pull requests into main here. Change the base branch on GitHub.";
 const BaseRefusedProject = "PRWatch reviews only pull requests into develop here. Change the base branch on GitHub.";
 const BaseRefusedGame = "PRWatch reviews only pull requests into develop or main here. Change the base branch on GitHub.";
 
@@ -677,7 +676,7 @@ function baseRefusedText(pr) {
   if (pr.root === "game") {
     return BaseRefusedGame;
   }
-  return pr.project === "factory" ? BaseRefusedFactory : BaseRefusedProject;
+  return BaseRefusedProject;
 }
 
 function prRow(pr) {

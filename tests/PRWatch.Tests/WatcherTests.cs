@@ -1924,7 +1924,8 @@ public sealed class WatcherTests
     [InlineData("Alpha", "feature", null, true, false)]
     [InlineData("Alpha", "feature", "true", true, true)]
     [InlineData("factory", "main", null, false, true)]
-    [InlineData("factory", "develop", "false", true, false)]
+    [InlineData("factory", "develop", null, false, false)]
+    [InlineData("factory", "feature", null, true, false)]
     public async Task Poll_ReleaseIsBaseMainOrPolledRelease_AndOnlyRefusedBasesAreRefused(string project, string branch,
         string? release, bool refused, bool expected)
     {
@@ -1951,6 +1952,30 @@ public sealed class WatcherTests
         {
             Assert.Equal(expected, Assert.Single(rig.Runner.Calls).Release);
         }
+    }
+
+    /// <summary>Job 600: a trusted <c>factory</c> PR into <c>develop</c> without a <c>release</c> field is no
+    /// release and no refused base, and starts exactly one review run with the factory's review command.</summary>
+    [Fact]
+    public async Task Poll_FactoryPrIntoDevelop_IsReviewed()
+    {
+        using WatcherRig rig = new();
+        JsonObject pr = WatcherRig.Pr("factory", 7);
+        pr["base"] = "develop";
+        rig.Output([pr]);
+
+        await rig.Poll();
+
+        PrStatus stored = Assert.Single(rig.Status.Current.Prs);
+        Assert.False(stored.BaseRefused);
+        Assert.False(stored.Release);
+        ReviewPick pick = Assert.Single(rig.Runner.Calls);
+        Assert.Equal("claude", pick.Root);
+        Assert.Equal("factory", pick.Project);
+        Assert.Equal(7, pick.Number);
+        Assert.False(pick.Release);
+        Assert.Single(rig.Check.Calls);
+        Assert.Equal("/factory pr --headless --project factory 7", ClaudeArgs.Prompt(pick.Project, pick.Number));
     }
 
     [Fact]
