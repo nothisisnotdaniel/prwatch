@@ -9,7 +9,8 @@ namespace PRWatch;
 /// skipped projects of each root's allowed projects (<see cref="AllowedProjects"/>: <c>factory</c> is an ordinary
 /// choice there) in the status and hands at most one PR that needs a review to the <see cref="IReviewRunner"/>.
 /// Each factory root is only read here:
-/// <c>job.py pr poll</c>, the <c>factory/jobs/*/state.json</c> files and, for a run without a finished round,
+/// <c>job.py pr poll</c>, the <c>factory/jobs/*/state.json</c> files, <c>factory/projects.json</c> (only each
+/// project's <c>merge</c>) and, for a run without a finished round,
 /// <c>factory/prs/*/state.json</c> (<see cref="RunJudge"/>).</summary>
 internal sealed class Watcher : BackgroundService
 {
@@ -17,6 +18,8 @@ internal sealed class Watcher : BackgroundService
 
     /// <summary>The job stages in which a project's checkout is busy.</summary>
     public static readonly string[] ActiveStages = ["spec", "build", "review", "approve"];
+
+    private static readonly HashSet<string> EmptyKeys = new(StringComparer.Ordinal);
 
     private readonly SettingsStore settings;
 
@@ -126,10 +129,14 @@ internal sealed class Watcher : BackgroundService
         HashSet<string> allowed = AllowedProjects(info.Projects, current.Root(kind).Projects);
         JsonElement top = outcome.Output.RootElement;
         SortedSet<string> active = ActiveProjects(root, allowed);
-        HashSet<string> activeKeys = new(active.Select(name => ActiveKey(kind, name)), StringComparer.Ordinal);
+        HashSet<string> prMerge = PrMergeProjects(root);
+        List<string> blocking = [.. active.Where(name => !prMerge.Contains(name))];
+        HashSet<string> activeKeys = new(blocking.Select(name => ActiveKey(kind, name)), StringComparer.Ordinal);
+        HashSet<string> activePrKeys = new(
+            active.Where(prMerge.Contains).Select(name => ActiveKey(kind, name)), StringComparer.Ordinal);
         List<SkipStatus> skipped = ReadSkipped(top.GetProperty("skipped"), allowed, kind);
         HashSet<string> polledSkips = new(skipped.Select(skip => skip.Project), StringComparer.Ordinal);
-        skipped.AddRange(active.Select(name => new SkipStatus
+        skipped.AddRange(blocking.Select(name => new SkipStatus
         {
             Root = kind,
             Project = name,
@@ -183,7 +190,7 @@ internal sealed class Watcher : BackgroundService
                 Prs = [.. next.Prs.Select(pr => pr.Root != kind ? pr : pr with
                 {
                     RequestUnused = IsRequestUsed(next, pr),
-                    Waiting = IsDue(next, pr, current, activeKeys, now, out _, out _) ? pr.Waiting : null,
+                    Waiting = IsDue(next, pr, current, activeKeys, activePrKeys, now, out _, out _) ? pr.Waiting : null,
                 })],
                 Pick = null,
             };
@@ -304,7 +311,8 @@ internal sealed class Watcher : BackgroundService
         }
     }
 
-    /// <summary><see cref="Choose"/> on the settings, projects, active jobs, usage ledger, runner and clock of this
+    /// <summary><see cref="Choose"/> on the settings, projects, active jobs (split by each root's
+    /// <c>factory/projects.json</c>, <see cref="PrMergeProjects"/>), usage ledger, runner and clock of this
     /// moment (all read here, so the function reads no file): it picks nothing while <c>enabled</c> is off or the
     /// runner is busy, and no PR of a root outside <paramref name="polled"/>, of a root whose path changed since,
     /// of a kind whose argv is not pinned (<see cref="RootKinds.IsReady"/>), of a project in
@@ -320,6 +328,7 @@ internal sealed class Watcher : BackgroundService
 
         HashSet<string> allowed = new(StringComparer.Ordinal);
         HashSet<string> active = new(StringComparer.Ordinal);
+        HashSet<string> activePr = new(StringComparer.Ordinal);
         foreach ((string kind, string root) in polled)
         {
             RootSettings rootSettings = current.Root(kind);
@@ -330,7 +339,11 @@ internal sealed class Watcher : BackgroundService
 
             HashSet<string> projects = AllowedProjects(FactoryInfo.Read(root).Projects, rootSettings.Projects);
             allowed.UnionWith(projects.Select(name => ActiveKey(kind, name)));
-            active.UnionWith(ActiveProjects(root, projects).Select(name => ActiveKey(kind, name)));
+            HashSet<string> prMerge = PrMergeProjects(root);
+            foreach (string name in ActiveProjects(root, projects))
+            {
+                (prMerge.Contains(name) ? activePr : active).Add(ActiveKey(kind, name));
+            }
         }
 
         IReadOnlyList<LedgerEntry> entries = ledger.Entries;
@@ -342,7 +355,7 @@ internal sealed class Watcher : BackgroundService
                     && !failed.Contains(ActiveKey(pr.Root, pr.Project)))],
                 Brake = TokenBrake.Evaluate(judged.PlanUsage, entries, current, now),
             },
-            current, active, now);
+            current, active, now, activePr);
     }
 
     private static bool IsFor(ReviewPick pick, PrStatus pr)
@@ -367,14 +380,17 @@ internal sealed class Watcher : BackgroundService
 
     /// <summary>The first PR that needs a run now, in root order (<see cref="RootKinds"/>: <c>claude</c> before
     /// <c>game</c>) and then <c>prs</c> order, or <c>null</c> (also while the brake holds or the login is needed; both
-    /// are shared by every root). <paramref name="activeProjects"/> holds <see cref="ActiveKey"/>s. A PR of a kind
+    /// are shared by every root). <paramref name="activeProjects"/> holds the <see cref="ActiveKey"/>s of projects
+    /// with an active job that merge locally (no PR of them starts); <paramref name="activePrProjects"/> those of
+    /// projects with an active job whose merge setting is <c>pr</c> (their PRs start as usual, but a release,
+    /// <see cref="PrStatus.Release"/>, never does, request or not). A PR of a kind
     /// whose argv is not pinned is never picked (both kinds of the table are pinned, so PRs of both roots are). A PR
     /// with a <c>review</c>, <c>merge</c> or <c>cancel</c> request is picked past the round, trust and same-head rules,
     /// but never during the quiet time or while a job of its project is active. A request a run already used
     /// (<see cref="IsRequestUsed"/>) skips no rule: the PR is judged, and handed on, as if it had no request. A failed
     /// run is started once more (<see cref="RunJudge.IsRetry"/>) with the request of the failed one.</summary>
     public static ReviewPick? Choose(Status status, Settings settings, IReadOnlySet<string> activeProjects,
-        DateTimeOffset now)
+        DateTimeOffset now, IReadOnlySet<string>? activePrProjects = null)
     {
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(settings);
@@ -386,7 +402,8 @@ internal sealed class Watcher : BackgroundService
 
         foreach (PrStatus pr in status.Prs.OrderBy(pr => RootKinds.Order(pr.Root)))
         {
-            if (IsDue(status, pr, settings, activeProjects, now, out bool requested, out RunStatus? failed))
+            if (IsDue(status, pr, settings, activeProjects, activePrProjects ?? EmptyKeys, now, out bool requested,
+                out RunStatus? failed))
             {
                 string? request = requested ? pr.Request : failed?.Request;
                 return new ReviewPick(pr.Root, pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request,
@@ -399,9 +416,11 @@ internal sealed class Watcher : BackgroundService
 
     /// <summary>The rules of <see cref="Choose"/> for one PR, without the brake and the login:
     /// <paramref name="requested"/> tells whether its request counts, <paramref name="failed"/> is the run
-    /// a retry repeats.</summary>
+    /// a retry repeats. A project in <paramref name="activeProjects"/> (an active job, merged locally) starts
+    /// nothing; a release PR of a project in <paramref name="activePrProjects"/> (an active job, merge setting
+    /// <c>pr</c>) starts nothing either, as the factory reviews a release only with no job active.</summary>
     private static bool IsDue(Status status, PrStatus pr, Settings settings, IReadOnlySet<string> activeProjects,
-        DateTimeOffset now, out bool requested, out RunStatus? failed)
+        IReadOnlySet<string> activePrProjects, DateTimeOffset now, out bool requested, out RunStatus? failed)
     {
         failed = null;
         requested = false;
@@ -421,7 +440,8 @@ internal sealed class Watcher : BackgroundService
             && PrRules.Requests.Contains(pr.Request, StringComparer.Ordinal)
             && !IsRequestUsed(status, pr);
         if (now - pr.HeadSeenAt < TimeSpan.FromMinutes(settings.QuietMinutes)
-            || activeProjects.Contains(ActiveKey(pr.Root, pr.Project)))
+            || activeProjects.Contains(ActiveKey(pr.Root, pr.Project))
+            || (pr.Release && activePrProjects.Contains(ActiveKey(pr.Root, pr.Project))))
         {
             return false;
         }
@@ -677,7 +697,9 @@ internal sealed class Watcher : BackgroundService
 
     /// <summary>The allowed projects that have a factory job in an active stage: each
     /// <c>factory/jobs/&lt;id&gt;/state.json</c> read through <see cref="SafeFileReader"/> (64 KiB cap); a job
-    /// folder that is a symlink and an unreadable or invalid file are ignored.</summary>
+    /// folder that is a symlink and an unreadable or invalid file are ignored. The callers split them by
+    /// <see cref="PrMergeProjects"/>: a project that merges locally shares its checkout with the job and is
+    /// skipped (<c>job_active</c>); a <c>pr</c> project is not, but its release PRs wait.</summary>
     private static SortedSet<string> ActiveProjects(string root, IReadOnlySet<string> allowed)
     {
         SortedSet<string> active = new(StringComparer.Ordinal);
@@ -730,6 +752,85 @@ internal sealed class Watcher : BackgroundService
         }
 
         return active;
+    }
+
+    /// <summary>The projects whose merge setting is <c>pr</c> in the root's <c>factory/projects.json</c>, read
+    /// through <see cref="SafeFileReader"/> (64 KiB cap, no symlinked <c>factory</c> folder or file): those whose
+    /// row in the top-level object is an object with <c>merge</c> the JSON string <c>"pr"</c>, the name matched
+    /// exactly. Anything else (a missing, linked, too large or invalid file, a missing row or key, another value
+    /// or type) means local, so the project stays skipped while a job is active. Only <c>merge</c> is read, and
+    /// nothing of the file is stored, shown or logged.</summary>
+    private static HashSet<string> PrMergeProjects(string root)
+    {
+        HashSet<string> projects = new(StringComparer.Ordinal);
+        DirectoryInfo factory = new(Path.Combine(root, "factory"));
+        try
+        {
+            if (!factory.Exists || factory.LinkTarget is not null)
+            {
+                return projects;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return projects;
+        }
+
+        byte[]? bytes = SafeFileReader.ReadBytesAt(factory.FullName, "projects.json", MaxStateBytes);
+        if (bytes is null)
+        {
+            return projects;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(bytes);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return projects;
+            }
+
+            // A name given twice counts as local, whatever its rows say.
+            HashSet<string> seen = new(StringComparer.Ordinal);
+            HashSet<string> twice = new(StringComparer.Ordinal);
+            foreach (JsonProperty row in document.RootElement.EnumerateObject())
+            {
+                if (!seen.Add(row.Name))
+                {
+                    twice.Add(row.Name);
+                }
+
+                if (row.Value.ValueKind == JsonValueKind.Object && IsPrMerge(row.Value))
+                {
+                    projects.Add(row.Name);
+                }
+            }
+
+            projects.ExceptWith(twice);
+        }
+        catch (JsonException)
+        {
+            // An invalid file means every project merges locally.
+        }
+
+        return projects;
+    }
+
+    /// <summary>True when the row's only <c>merge</c> key is the JSON string <c>"pr"</c>.</summary>
+    private static bool IsPrMerge(JsonElement row)
+    {
+        int count = 0;
+        bool pr = false;
+        foreach (JsonProperty property in row.EnumerateObject())
+        {
+            if (property.NameEquals("merge"))
+            {
+                count++;
+                pr = property.Value.ValueKind == JsonValueKind.String && property.Value.ValueEquals("pr");
+            }
+        }
+
+        return count == 1 && pr;
     }
 
     /// <summary>The skipped projects from <c>job.py</c>, each reason turned into a fixed code; the text itself is

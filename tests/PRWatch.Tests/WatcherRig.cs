@@ -175,6 +175,12 @@ internal sealed class WatcherRig : IDisposable
         File.WriteAllText(Path.Combine(folder, "state.json"), content);
     }
 
+    /// <summary>Writes <c>factory/projects.json</c> of <see cref="Root"/>.</summary>
+    public void Projects(string content)
+    {
+        File.WriteAllText(Path.Combine(Root, "factory", "projects.json"), content);
+    }
+
     public IReadOnlyList<JsonElement> Calls()
     {
         return FakeJobPy.Calls(CallsFile);
