@@ -2135,4 +2135,235 @@ public sealed class WatcherTests
                 "passed on: " + property.Name);
         }
     }
+
+    // --- Job 598: pr projects are reviewed while their jobs run ----------------------------------
+
+    private const string PrRow = "{\"Alpha\":{\"merge\":\"pr\",\"note\":\"marker-598-planted\"}}";
+
+    [Theory]
+    [InlineData("spec")]
+    [InlineData("build")]
+    [InlineData("review")]
+    [InlineData("approve")]
+    public async Task PrProject_WithAnActiveJob_IsNotSkipped_AndItsPrIsPicked(string stage)
+    {
+        using WatcherRig rig = new();
+        rig.Projects(PrRow);
+        rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"" + stage + "\"}");
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        string projects = Path.Combine(rig.Root, "factory", "projects.json");
+        byte[] before = File.ReadAllBytes(projects);
+        DateTime written = File.GetLastWriteTimeUtc(projects);
+
+        await rig.Poll();
+
+        Status status = rig.Status.Current;
+        Assert.DoesNotContain(status.Skipped, skip => skip.Reason == SkipStatus.JobActive);
+        Assert.Contains(status.Prs, pr => pr.Project == "Alpha" && pr.Number == 1);
+        ReviewPick call = Assert.Single(rig.Runner.Calls);
+        Assert.Equal(("claude", "Alpha", 1, Sha), (call.Root, call.Project, call.Number, call.HeadSha));
+        Assert.Equal(before, File.ReadAllBytes(projects));
+        Assert.Equal(written, File.GetLastWriteTimeUtc(projects));
+        Assert.DoesNotContain("marker-598", File.ReadAllText(rig.Status.Path), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("local")]
+    [InlineData("no-row")]
+    [InlineData("no-merge-key")]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    [InlineData("too-large")]
+    [InlineData("symlink")]
+    [InlineData("linked-folder")]
+    [InlineData("not-an-object")]
+    [InlineData("row-not-an-object")]
+    [InlineData("row-twice")]
+    [InlineData("merge-twice")]
+    [InlineData("merge-PR")]
+    [InlineData("merge-true")]
+    [InlineData("merge-1")]
+    [InlineData("merge-null")]
+    [InlineData("lower-case-name")]
+    public async Task ActiveProject_NotPr_IsSkipped_AndNotPicked(string variant)
+    {
+        using WatcherRig rig = new();
+        string projects = Path.Combine(rig.Root, "factory", "projects.json");
+        switch (variant)
+        {
+            case "local":
+                rig.Projects("{\"Alpha\":{\"merge\":\"local\"}}");
+                break;
+            case "no-row":
+                rig.Projects("{\"Beta\":{\"merge\":\"pr\"}}");
+                break;
+            case "no-merge-key":
+                rig.Projects("{\"Alpha\":{\"backlog\":\"github\"}}");
+                break;
+            case "invalid":
+                rig.Projects("{\"Alpha\":{\"merge\":\"pr\"}");
+                break;
+            case "too-large":
+                rig.Projects("{\"Alpha\":{\"merge\":\"pr\"},\"pad\":\"" + new string('x', 70 * 1024) + "\"}");
+                break;
+            case "symlink":
+                string outside = Path.Combine(rig.Folder, "outside-projects.json");
+                File.WriteAllText(outside, "{\"Alpha\":{\"merge\":\"pr\"}}");
+                File.CreateSymbolicLink(projects, outside);
+                break;
+            case "not-an-object":
+                rig.Projects("[{\"Alpha\":{\"merge\":\"pr\"}}]");
+                break;
+            case "row-not-an-object":
+                rig.Projects("{\"Alpha\":\"pr\"}");
+                break;
+            case "row-twice":
+                rig.Projects("{\"Alpha\":{\"merge\":\"pr\"},\"Alpha\":{\"merge\":\"local\"}}");
+                break;
+            case "merge-twice":
+                rig.Projects("{\"Alpha\":{\"merge\":\"local\",\"merge\":\"pr\"}}");
+                break;
+            case "merge-PR":
+                rig.Projects("{\"Alpha\":{\"merge\":\"PR\"}}");
+                break;
+            case "merge-true":
+                rig.Projects("{\"Alpha\":{\"merge\":true}}");
+                break;
+            case "merge-1":
+                rig.Projects("{\"Alpha\":{\"merge\":1}}");
+                break;
+            case "merge-null":
+                rig.Projects("{\"Alpha\":{\"merge\":null}}");
+                break;
+            case "lower-case-name":
+                rig.Projects("{\"alpha\":{\"merge\":\"pr\"}}");
+                break;
+            default:
+                break;
+        }
+
+        rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"build\"}");
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        if (variant == "linked-folder")
+        {
+            await AssertLinkedFactoryFolderIsLocal(rig);
+            return;
+        }
+
+        await rig.Poll();
+
+        Assert.Contains(new SkipStatus { Project = "Alpha", Reason = SkipStatus.JobActive }, rig.Status.Current.Skipped);
+        Assert.Empty(rig.Runner.Calls);
+        Assert.Null(rig.Status.Current.Pick);
+    }
+
+    // The rig's root must keep its real factory folder (the poll runs its job.py), so the linked folder is
+    // checked on the game root: its factory folder is moved aside and replaced by a link to a copy that has a
+    // pr row for factory and the active job.
+    private static async Task AssertLinkedFactoryFolderIsLocal(WatcherRig rig)
+    {
+        rig.AddGame();
+        rig.GameOutput([WatcherRig.Pr("factory", 1, head: WatcherRig.ShaB)]);
+        string factory = Path.Combine(rig.GameRoot, "factory");
+        string real = Path.Combine(rig.Folder, "game-factory-real");
+        Directory.Move(factory, real);
+        File.WriteAllText(Path.Combine(real, "projects.json"), "{\"factory\":{\"merge\":\"pr\"}}");
+        Directory.CreateDirectory(Path.Combine(real, "jobs", "1-g"));
+        File.WriteAllText(Path.Combine(real, "jobs", "1-g", "state.json"),
+            "{\"project\":\"factory\",\"stage\":\"build\"}");
+        Directory.CreateSymbolicLink(factory, real);
+
+        await rig.Poll();
+
+        Assert.Empty(rig.Status.Current.RootErrors);
+        Assert.Contains(new SkipStatus { Root = "game", Project = "factory", Reason = SkipStatus.JobActive },
+            rig.Status.Current.Skipped);
+        Assert.Contains(rig.Status.Current.Prs, pr => pr.Root == "game" && pr.Project == "factory");
+        Assert.DoesNotContain(rig.Runner.Calls, call => call.Root == "game");
+    }
+
+    [Theory]
+    [InlineData("base-main", null)]
+    [InlineData("release-true", null)]
+    [InlineData("base-main", "review")]
+    [InlineData("base-main", "merge")]
+    [InlineData("release-true", "merge")]
+    public async Task PrProject_WithAnActiveJob_StartsNoReleasePr_UntilTheJobEnds(string kind, string? request)
+    {
+        using WatcherRig rig = new();
+        rig.Projects(PrRow);
+        rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"review\"}");
+        JsonObject pr = WatcherRig.Pr("Alpha", 1, request: request);
+        if (kind == "base-main")
+        {
+            pr["base"] = "main";
+        }
+        else
+        {
+            pr["release"] = true;
+        }
+
+        rig.Output([pr]);
+
+        await rig.Poll();
+
+        Assert.DoesNotContain(rig.Status.Current.Skipped, skip => skip.Reason == SkipStatus.JobActive);
+        Assert.True(Assert.Single(rig.Status.Current.Prs).Release);
+        Assert.Empty(rig.Runner.Calls);
+        Assert.Null(rig.Status.Current.Pick);
+
+        rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"done\"}");
+        await rig.Poll();
+
+        ReviewPick call = Assert.Single(rig.Runner.Calls);
+        Assert.Equal(("Alpha", 1, true, request), (call.Project, call.Number, call.Release, call.Request));
+    }
+
+    [Fact]
+    public async Task PrProject_TurnedLocalDuringTheCheck_DoesNotStart()
+    {
+        using WatcherRig rig = new();
+        rig.Projects(PrRow);
+        rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"build\"}");
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        rig.Check.Answer = _ =>
+        {
+            rig.Projects("{\"Alpha\":{\"merge\":\"local\"}}");
+            return null;
+        };
+
+        await rig.Poll();
+
+        Assert.Equal(["Alpha-1"], rig.Check.Calls);
+        Assert.Empty(rig.Runner.Calls);
+        Assert.Null(rig.Status.Current.Pick);
+    }
+
+    [Fact]
+    public async Task PrRow_OfTheClaudeRoot_DoesNotLiftTheSkipOfTheGameRoot()
+    {
+        using WatcherRig rig = new();
+        rig.AddGame();
+        rig.Projects("{\"factory\":{\"merge\":\"pr\"},\"Alpha\":{\"merge\":\"pr\"}}");
+        foreach (string project in new[] { "factory", "Alpha" })
+        {
+            rig.Job("1-" + project, "{\"project\":\"" + project + "\",\"stage\":\"build\"}");
+            string gameJob = Path.Combine(rig.GameRoot, "factory", "jobs", "1-" + project);
+            Directory.CreateDirectory(gameJob);
+            File.WriteAllText(Path.Combine(gameJob, "state.json"),
+                "{\"project\":\"" + project + "\",\"stage\":\"build\"}");
+        }
+
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        rig.GameOutput([WatcherRig.Pr("Alpha", 1, head: WatcherRig.ShaB)]);
+
+        await rig.Poll();
+
+        Assert.Equal(
+            [("game", "Alpha"), ("game", "factory")],
+            rig.Status.Current.Skipped.Where(skip => skip.Reason == SkipStatus.JobActive)
+                .Select(skip => (skip.Root, skip.Project)));
+        ReviewPick call = Assert.Single(rig.Runner.Calls);
+        Assert.Equal(("claude", "Alpha", 1), (call.Root, call.Project, call.Number));
+    }
 }
