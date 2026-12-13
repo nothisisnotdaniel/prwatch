@@ -158,6 +158,33 @@ public sealed partial class WebAppTests
         }
     }
 
+    [Theory]
+    [InlineData("assets/icon-1024.png", 1024)]
+    [InlineData("src/PRWatch/wwwroot/icons/apple-touch-icon.png", 180)]
+    [InlineData("src/PRWatch/wwwroot/icons/icon-192.png", 192)]
+    [InlineData("src/PRWatch/wwwroot/icons/icon-512.png", 512)]
+    [InlineData("src/PRWatch/wwwroot/icons/favicon-32.png", 32)]
+    public void Icons_AreSquareOpaquePngs_OfTheirSize(string relative, int size)
+    {
+        byte[] png = File.ReadAllBytes(RepoFiles.PathOf(relative));
+
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, png[..8]);
+        Assert.Equal(size, System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)));
+        Assert.Equal(size, System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
+        Assert.Equal(8, png[24]);
+        Assert.Equal(2, png[25]); // colour type 2: RGB, no alpha channel
+    }
+
+    [Fact]
+    public void IndexHtml_LinksTheFavicon_AndTheFileExists()
+    {
+        string index = RepoFiles.Read("src/PRWatch/wwwroot/index.html");
+
+        Assert.Contains("rel=\"icon\"", index, StringComparison.Ordinal);
+        Assert.Contains("href=\"/icons/favicon-32.png\"", index, StringComparison.Ordinal);
+        Assert.True(File.Exists(RepoFiles.PathOf("src/PRWatch/wwwroot/icons/favicon-32.png")));
+    }
+
     [Fact]
     public void AppJs_LoadsThePageAfterSignIn_WithFixedTexts()
     {

@@ -28,6 +28,7 @@ const Shell = [
   "/icons/apple-touch-icon.png",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
+  "/icons/favicon-32.png",
 ];
 
 // The app's entries of the service worker's PushTitles, its fallback title, notification tag and update body prefix.
