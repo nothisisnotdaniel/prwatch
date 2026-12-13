@@ -14,6 +14,8 @@ public sealed class ShellCacheTests
     private const string PinnedVersion = "v5";
     private const string PinnedHash = "cbf6e4f61ff8bb471466df57515b9c4c82af72ba59475affd44a5b326930a7f9";
 
+    private static readonly string[] RoomKitServed = { "/app.css", "/token.js" };
+
     private static readonly Regex VersionLine = new("^const CacheVersion = \"([^\"]+)\";$", RegexOptions.Multiline);
 
     [Fact]
@@ -52,7 +54,8 @@ public sealed class ShellCacheTests
             byte[] content;
             if (!File.Exists(RepoFiles.PathOf(relative)))
             {
-                // Served by RoomKit (pinned by its version), not by wwwroot.
+                // Only files RoomKit serves (pinned by its version) may be missing from wwwroot.
+                Assert.Contains(path, RoomKitServed);
                 content = Array.Empty<byte>();
             }
             else if (name == "/room.js")
