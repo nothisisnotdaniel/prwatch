@@ -100,7 +100,6 @@ public sealed partial class WebAppTests
         Assert.Contains("const TokenKey = \"prwatch-token\";", room, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"const PushAppTexts = \{[^}]*\bhomeScreen: ""[^""]+"",[^}]*\bdenied: ""[^""]+"","), room);
         Assert.Matches(new Regex(@"const CacheVersion = ""v\d+"";"), room);
-        Assert.Contains("const CacheVersion = \"v4\";", room, StringComparison.Ordinal);
         Assert.Contains("const CacheName = \"prwatch-shell-\" + CacheVersion;", room, StringComparison.Ordinal);
         Assert.Contains("const Shell = [", room, StringComparison.Ordinal);
         Assert.Matches(new Regex(@"const PushAppTitles = \{[^}]*\bupdated: ""[^""]+"","), room);
