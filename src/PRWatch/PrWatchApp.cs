@@ -220,9 +220,9 @@ internal static class PrWatchApp
     /// its <c>reuse</c>, <c>nitsOnly</c>, <c>lowNitsOnly</c> and <c>nits</c>), whether its round merges on its own
     /// (<c>mergesAlone</c>, <see cref="PrRules.MergesAlone"/>), its last run (whether it was for the PR's head,
     /// failed, was or will be retried, and its reason; from <c>runs[&lt;kind&gt;/&lt;project&gt;-&lt;n&gt;]</c>, only for a valid
-    /// key) and the taps of <see cref="PrActions.For"/>. A PR of a kind whose argv is not pinned (none of the table
-    /// today) waits with the fixed code <see cref="PrWaiting.RootNotReady"/>. A run of no listed PR never
-    /// appears.</summary>
+    /// key), the taps of <see cref="PrActions.For"/> and <c>brakeWait</c> (<see cref="BrakeWait"/>). A PR of a kind
+    /// whose argv is not pinned (none of the table today) waits with the fixed code
+    /// <see cref="PrWaiting.RootNotReady"/>. A run of no listed PR never appears.</summary>
     public static JsonObject PrsView(Status status, Settings settings)
     {
         ArgumentNullException.ThrowIfNull(status);
@@ -293,10 +293,33 @@ internal static class PrWatchApp
                 ["mergesAlone"] = PrRules.MergesAlone(pr, settings),
                 ["actions"] = new JsonArray([.. PrActions.For(pr, settings, run)
                     .Select(action => (JsonNode?)JsonValue.Create(action))]),
+                ["brakeWait"] = BrakeWait(status, pr),
             });
         }
 
         return new JsonObject { ["prs"] = prs };
+    }
+
+    /// <summary>The row's brake hint: <c>{"action":"review|merge|cancel","until":&lt;brake.until or null&gt;}</c> while
+    /// the token brake holds and the PR's request still waits for a run (not <c>requestUnused</c>, not used by a run
+    /// per <see cref="Watcher.IsRequestUsed"/>, and not a review or merge request of a <c>baseRefused</c> PR, which
+    /// starts nothing anyway); else <c>null</c>. It only shows what the brake does: no rule reads it.</summary>
+    private static JsonObject? BrakeWait(Status status, PrStatus pr)
+    {
+        if (!status.Brake.Holding
+            || pr.Request is not (RequestWriter.Review or RequestWriter.Merge or RequestWriter.Cancel)
+            || pr.RequestUnused
+            || Watcher.IsRequestUsed(status, pr)
+            || (pr.BaseRefused && pr.Request != RequestWriter.Cancel))
+        {
+            return null;
+        }
+
+        return new JsonObject
+        {
+            ["action"] = pr.Request,
+            ["until"] = JsonSerializer.SerializeToNode(status.Brake.Until, PrWatchJson.Options),
+        };
     }
 
     private static IResult RequestError(HttpContext context, string code, int status)

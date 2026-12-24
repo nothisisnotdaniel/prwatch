@@ -325,6 +325,48 @@ public sealed partial class WebAppTests
     }
 
     [Fact]
+    public void AppJs_ShowsTheBrakeHint_FromFixedTextsAndTheLocalClockOnly()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        // The fixed texts: the three taps, then the brake's end or the no-time text.
+        Assert.Contains("const BrakeWaits = {\n  review: \"Review\",\n  merge: \"Merge\",\n  cancel: \"Cancel\",\n};",
+            app, StringComparison.Ordinal);
+        Assert.Contains("const BrakeWaitsUntil = \" waits for the brake until \";", app, StringComparison.Ordinal);
+        Assert.Contains("const BrakeWaitsNoTime = \" waits for the brake.\";", app, StringComparison.Ordinal);
+
+        // formatClock: local zero-padded HH:MM, "" for a missing or invalid value.
+        Assert.Equal(
+            "\n  if (typeof value !== \"string\") {\n    return \"\";\n  }\n"
+            + "  const date = new Date(value);\n"
+            + "  if (Number.isNaN(date.getTime())) {\n    return \"\";\n  }\n"
+            + "  return String(date.getHours()).padStart(2, \"0\") + \":\""
+            + " + String(date.getMinutes()).padStart(2, \"0\");",
+            Body(app, "function formatClock(value)"));
+
+        // The hint: a known tap name only, the time when formatClock gives one, else the no-time text.
+        Assert.Equal(
+            "\n  const action = brake && typeof brake === \"object\""
+            + " ? textFor(BrakeWaits, brake.action, \"\") : \"\";\n"
+            + "  if (!action) {\n    return \"\";\n  }\n"
+            + "  const clock = formatClock(brake.until);\n"
+            + "  return clock ? action + BrakeWaitsUntil + clock : action + BrakeWaitsNoTime;",
+            Body(app, "function brakeWaitText(brake)"));
+
+        // In the row it replaces the "requested, waiting for the next poll" line, through element() (textContent);
+        // the base line of a refused review or merge still comes first, and an unused request shows no hint.
+        string row = Body(app, "function prRow(pr)");
+        Assert.Contains(
+            "const brakeWait = brakeWaitText(pr.brakeWait);\n"
+            + "  if (pr.request && pr.baseRefused === true && pr.request !== \"cancel\") {\n"
+            + "    // The base line says why this request starts nothing.\n"
+            + "  } else if (pr.request && brakeWait) {\n"
+            + "    row.append(element(\"p\", \"pr-request pr-brake\", brakeWait));\n"
+            + "  } else if (pr.request && pr.requestUnused === true) {",
+            row, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void IndexHtml_BothAutoMergeLabels_NameCleanAndLowNitRounds()
     {
         string html = RepoFiles.Read("src/PRWatch/wwwroot/index.html");

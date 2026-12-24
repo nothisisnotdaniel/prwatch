@@ -265,6 +265,16 @@ const Requests = {
   cancel: "Cancel requested, waiting for the next poll.",
 };
 
+// Shown instead of Requests while the token brake holds a request that has not run yet (brakeWait): the tap's
+// name, then the brake's end as local HH:MM, or the no-time text when brake.until is unset.
+const BrakeWaits = {
+  review: "Review",
+  merge: "Merge",
+  cancel: "Cancel",
+};
+const BrakeWaitsUntil = " waits for the brake until ";
+const BrakeWaitsNoTime = " waits for the brake.";
+
 // Shown for a request the last run already used (requestUnused): only a new tap sends it again.
 const RequestUnused = "The last run did not use this request. Tap again to send it once more.";
 
@@ -390,6 +400,28 @@ function formatTime(value) {
     return "";
   }
   return date.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+}
+
+// Local HH:MM (both parts zero-padded) of an ISO time, or "" for a missing or invalid value.
+function formatClock(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
+}
+
+// The brake hint of a PR row (fixed texts and the formatted time only), or "" when it has none.
+function brakeWaitText(brake) {
+  const action = brake && typeof brake === "object" ? textFor(BrakeWaits, brake.action, "") : "";
+  if (!action) {
+    return "";
+  }
+  const clock = formatClock(brake.until);
+  return clock ? action + BrakeWaitsUntil + clock : action + BrakeWaitsNoTime;
 }
 
 function capped(value, max) {
@@ -1013,8 +1045,11 @@ function prRow(pr) {
   if (pr.waiting) {
     row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
   }
+  const brakeWait = brakeWaitText(pr.brakeWait);
   if (pr.request && pr.baseRefused === true && pr.request !== "cancel") {
     // The base line says why this request starts nothing.
+  } else if (pr.request && brakeWait) {
+    row.append(element("p", "pr-request pr-brake", brakeWait));
   } else if (pr.request && pr.requestUnused === true) {
     row.append(element("p", "pr-request", RequestUnused));
   } else if (pr.request) {

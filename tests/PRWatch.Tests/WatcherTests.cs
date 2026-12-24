@@ -656,6 +656,38 @@ public sealed class WatcherTests
         }
     }
 
+    // --- job 874: the brake hint changes no rule: a Merge tap still waits for the runs-per-hour brake ---
+
+    [Fact]
+    public void Choose_AMergeTapForTheHead_StillWaitsWhileTheRunsPerHourBrakeHolds()
+    {
+        DateTimeOffset now = FakeClock.DefaultNow;
+        PrStatus pr = new()
+        {
+            Project = "Alpha",
+            Number = 4,
+            Title = "t",
+            Author = "a",
+            HeadSha = Sha,
+            HeadSeenAt = now.AddMinutes(-30),
+            Trusted = false,
+            Request = "merge",
+            Round = new RoundStatus { K = 1, HeadSha = Sha, Current = true, Clean = true },
+        };
+        Status status = new()
+        {
+            Prs = [pr],
+            Taps = Status.Initial.Taps.SetItem("claude/Alpha-4",
+                new TapStatus { Action = "merge", HeadSha = Sha, At = now.AddMinutes(-1) }),
+            Brake = new BrakeStatus { Holding = true, Reason = TokenBrake.RunsPerHour, Until = now.AddMinutes(40) },
+        };
+
+        HashSet<string> active = [];
+
+        Assert.Null(Watcher.Choose(status, new Settings(), active, now));
+        Assert.NotNull(Watcher.Choose(status with { Brake = new() }, new Settings(), active, now));
+    }
+
     // --- job 449: each tap starts at most one run ---------------------------------------------------
 
     // state: what the runs and taps say about the PR's "review" request; condition: why the ordinary rules alone

@@ -95,14 +95,15 @@ public sealed class PrViewTests
             + "\"lowNitsOnly\":false,\"nits\":null,\"reuse\":null},"
             + "\"run\":{\"startedAt\":\"2026-11-26T09:50:00.000Z\",\"endedAt\":\"2026-11-26T09:58:00.000Z\","
             + "\"result\":\"ok\",\"costUsd\":0.42,\"current\":true,\"failed\":false,\"retried\":false,"
-            + "\"willRetry\":false,\"reason\":null},\"mergesAlone\":false,\"actions\":[\"merge\",\"cancel\"]}",
+            + "\"willRetry\":false,\"reason\":null},\"mergesAlone\":false,\"actions\":[\"merge\",\"cancel\"],"
+            + "\"brakeWait\":null}",
             prs[1].GetRawText());
         Assert.Equal(
             "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":2,\"title\":\"Title 2\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/2\",\"trusted\":false,\"headSha\":\"" + HeadA + "\","
             + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"waiting\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
-            + "\"round\":null,\"run\":null,\"mergesAlone\":false,\"actions\":[]}",
+            + "\"round\":null,\"run\":null,\"mergesAlone\":false,\"actions\":[],\"brakeWait\":null}",
             prs[0].GetRawText());
         Assert.Equal("[\"consent\"]", prs[2].GetProperty("actions").GetRawText());
     }
@@ -656,6 +657,123 @@ public sealed class PrViewTests
         Assert.Equal(claude["actions"]!.ToJsonString(), game["actions"]!.ToJsonString());
         Assert.Equal(claude["waiting"]?.ToJsonString(), game["waiting"]?.ToJsonString());
         Assert.NotEqual(PrWaiting.RootNotReady, game["waiting"]?.GetValue<string>());
+    }
+
+    // --- job 874: the brake hint (brakeWait) ---------------------------------------------------------------
+
+    private static readonly DateTimeOffset BrakeUntil = new(2026, 11, 26, 11, 5, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public void BrakeWait_WhileTheBrakeHolds_NamesTheTapAndTheBrakeEnd(string request)
+    {
+        BrakeStatus brake = new() { Holding = true, Reason = TokenBrake.RunsPerHour, Until = BrakeUntil };
+
+        JsonNode? wait = BrakeWaitOf(BrakeTapped(request), brake);
+
+        Assert.Equal("{\"action\":\"" + request + "\",\"until\":\"2026-11-26T11:05:00.000Z\"}",
+            wait!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public void BrakeWait_WithoutBrakeUntil_HasNoTime(string request)
+    {
+        BrakeStatus brake = new() { Holding = true, Reason = TokenBrake.RunsPerHour };
+
+        JsonNode? wait = BrakeWaitOf(BrakeTapped(request), brake);
+
+        Assert.Equal("{\"action\":\"" + request + "\",\"until\":null}", wait!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public void BrakeWait_IsGone_OnceTheBrakeLifts(string request)
+    {
+        Assert.Null(BrakeWaitOf(BrakeTapped(request), new BrakeStatus { Holding = false, Until = BrakeUntil }));
+    }
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public void BrakeWait_IsGone_OnceTheRunStarted(string request)
+    {
+        Status tapped = BrakeTapped(request);
+        Status started = tapped with
+        {
+            Runs = tapped.Runs.SetItem("claude/Alpha-4", new RunStatus
+            {
+                HeadSha = HeadA, StartedAt = Now.AddMinutes(-5), Request = request,
+            }),
+        };
+
+        Assert.Null(BrakeWaitOf(started, new BrakeStatus { Holding = true, Until = BrakeUntil }));
+    }
+
+    [Fact]
+    public void BrakeWait_StaysForARunThatStartedBeforeTheTap()
+    {
+        Status tapped = BrakeTapped("merge");
+        Status older = tapped with
+        {
+            Runs = tapped.Runs.SetItem("claude/Alpha-4", new RunStatus
+            {
+                HeadSha = HeadA, StartedAt = Now.AddMinutes(-20), EndedAt = Now.AddMinutes(-15), Request = "review",
+            }),
+        };
+
+        Assert.NotNull(BrakeWaitOf(older, new BrakeStatus { Holding = true, Until = BrakeUntil }));
+    }
+
+    [Fact]
+    public void BrakeWait_IsNull_WithoutARequest_OrForAnUnusedOrStaleOne()
+    {
+        BrakeStatus holding = new() { Holding = true, Until = BrakeUntil };
+        Status tapped = BrakeTapped("review");
+
+        Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { Request = null }] }, holding));
+        Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { RequestUnused = true }] }, holding));
+        Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { HeadSha = HeadB }] }, holding));
+        Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { Request = "consent" }] }, holding));
+    }
+
+    [Theory]
+    [InlineData("review", false)]
+    [InlineData("merge", false)]
+    [InlineData("cancel", true)]
+    public void BrakeWait_OnABaseRefusedPr_OnlyForCancel(string request, bool shown)
+    {
+        Status tapped = BrakeTapped(request);
+        Status refused = tapped with { Prs = [tapped.Prs[0] with { BaseRefused = true }] };
+
+        JsonNode? wait = BrakeWaitOf(refused, new BrakeStatus { Holding = true, Until = BrakeUntil });
+
+        Assert.Equal(shown, wait is not null);
+    }
+
+    /// <summary>A status with PR claude/Alpha-4 tapped <paramref name="request"/> for its head 10 min ago.</summary>
+    private static Status BrakeTapped(string request)
+    {
+        return new Status
+        {
+            Prs = [Pr("Alpha", 4, trusted: false) with { Request = request }],
+            Taps = ImmutableSortedDictionary.CreateRange(StringComparer.Ordinal, new Dictionary<string, TapStatus>
+            {
+                ["claude/Alpha-4"] = new() { Action = request, HeadSha = HeadA, At = Now.AddMinutes(-10) },
+            }),
+        };
+    }
+
+    private static JsonNode? BrakeWaitOf(Status status, BrakeStatus brake)
+    {
+        return PrWatchApp.PrsView(status with { Brake = brake }, new Settings())["prs"]![0]!["brakeWait"];
     }
 
     private static PrStatus Pr(string project, int number, bool trusted = true, RoundStatus? round = null)
