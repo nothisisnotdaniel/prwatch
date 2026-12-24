@@ -531,6 +531,8 @@ public sealed partial class WebAppTests
             "const Waitings = {\n"
             + "  unreachable: \"Waiting: the repository can't be reached. PRWatch tries again at a later poll.\",\n"
             + "  timeout: \"Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.\",\n"
+            + "  login_check_failed: \"Waiting: the GitHub login check failed. Check `gh auth status`. PRWatch tries again"
+            + " at a later poll.\",\n"
             + "  root_not_ready: \"Reviews of this root start once its permission lists are pinned\",\n"
             + "};",
             app, StringComparison.Ordinal);

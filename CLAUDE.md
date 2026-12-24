@@ -258,3 +258,5 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - [Limits panel](docs/limits.md): the panel on the main page, its headline order and the `/api/limits` shape.
 - [Updates block](docs/updates.md): the Updates block in Settings, its RoomKit update routes and the
   read-only `/api/update-result` route with its file checks.
+- [Repository check](docs/repository-check.md): the check before a run (programs 3 and 4), its waiting codes and
+  which outcome gives which code and row text.

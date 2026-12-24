@@ -86,6 +86,20 @@ public sealed class RepositoryCheckTests : IDisposable
     }
 
     [Theory]
+    [InlineData("1")]
+    [InlineData("4")]
+    public async Task Check_WhenTheLoginCheckExitsNonZero_IsLoginCheckFailed(string exit)
+    {
+        Set("gh-exit-code", exit);
+
+        Assert.Equal("login_check_failed", await Check("Alpha", 7));
+
+        Assert.Single(FakeGit.Calls(bin));
+        Assert.Single(FakeGit.Calls(bin, "gh"));
+        Assert.Contains(PrWaiting.LoginCheckFailed, PrWaiting.All);
+    }
+
+    [Theory]
     [InlineData("Alpha")]
     [InlineData("factory")]
     public async Task Check_ExercisesTheLogin_WithTheFixedArgvCwdStdinAndEnvironment(string project)
@@ -126,7 +140,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Empty(rig.Runner.Calls);
         Assert.Empty(rig.Status.Current.Runs);
         Assert.Empty(rig.Ledger.Entries);
-        Assert.Equal(PrWaiting.Unreachable, Assert.Single(rig.Status.Current.Prs).Waiting);
+        Assert.Equal(PrWaiting.LoginCheckFailed, Assert.Single(rig.Status.Current.Prs).Waiting);
         foreach (string file in Directory.EnumerateFiles(rig.DataFolder, "*", SearchOption.AllDirectories))
         {
             Assert.DoesNotContain("MARKER-STD", File.ReadAllText(file), StringComparison.Ordinal);

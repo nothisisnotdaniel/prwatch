@@ -272,6 +272,7 @@ const RequestUnused = "The last run did not use this request. Tap again to send 
 const Waitings = {
   unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
   timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
+  login_check_failed: "Waiting: the GitHub login check failed. Check `gh auth status`. PRWatch tries again at a later poll.",
   root_not_ready: "Reviews of this root start once its permission lists are pinned",
 };
 
