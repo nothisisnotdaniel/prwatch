@@ -85,7 +85,8 @@ internal sealed class StatusStore
 
     /// <summary>The status in the file, or <see cref="Status.Initial"/> when it is missing or invalid. Invalid
     /// <c>prs</c>, <c>skipped</c>, <c>pick</c>, <c>taps</c>, <c>rootPolls</c> or <c>rootErrors</c> content loads as the
-    /// empty value and the rest still loads, a brake without a reason from <see cref="TokenBrake.Reasons"/> loads as not holding;
+    /// empty value and the rest still loads, a brake without a reason from <see cref="TokenBrake.Reasons"/> loads as
+    /// not holding;
     /// a <c>runs</c> or <c>taps</c> key of the old shape <c>&lt;repo&gt;-&lt;n&gt;</c> loads as
     /// <c>claude/&lt;repo&gt;-&lt;n&gt;</c> (an entry already under the new key wins), every entry's <c>root</c> is
     /// set from its key, and an entry without a <c>root</c> is <c>claude</c>; any other <c>runs</c> key
