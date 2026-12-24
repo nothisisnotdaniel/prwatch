@@ -11,7 +11,8 @@ namespace PRWatch;
 /// <c>&lt;data folder&gt;/update-result.json</c> and <c>&lt;data folder&gt;/last-check</c> (both written by RoomKit's
 /// <c>scripts/updater.sh</c>, never by PRWatch) through <see cref="PrivateFileReader"/>. The answer is exactly
 /// <c>{"state","run","result","version","previous","reason","lastCheck"}</c>: <c>state</c> is <c>ok</c>,
-/// <c>missing</c> or <c>refused</c>; only an <c>ok</c> state fills <c>run</c> (ISO-8601 UTC), <c>result</c>,
+/// <c>missing</c>, <c>folder_not_private</c> (the data folder is the user's but its mode is not exactly
+/// <c>0700</c>) or <c>refused</c>; only an <c>ok</c> state fills <c>run</c> (ISO-8601 UTC), <c>result</c>,
 /// <c>version</c> and <c>previous</c> (updated) or <c>reason</c> (update_failed), every value checked against the
 /// fixed codes and patterns. <c>lastCheck</c> is the stamp as ISO-8601 UTC, or null. Nothing read is logged, and
 /// a refused file's text never reaches the answer.</summary>
@@ -33,6 +34,10 @@ internal static partial class UpdateInfo
 
     public const string Refused = "refused";
 
+    /// <summary>The data folder passed the no-follow open, the type and the owner check but its mode is not
+    /// exactly <c>0700</c>; every check stays, only the reason is told.</summary>
+    public const string FolderNotPrivate = "folder_not_private";
+
     public const string Updated = "updated";
 
     public const string Failed = "update_failed";
@@ -49,6 +54,7 @@ internal static partial class UpdateInfo
         string state = result.State switch
         {
             PrivateReadState.Missing => Missing,
+            PrivateReadState.FolderMode => FolderNotPrivate,
             PrivateReadState.Read when parsed is not null => Ok,
             _ => Refused,
         };
@@ -215,6 +221,9 @@ internal enum PrivateReadState
     /// <summary>The folder or the file broke a rule, or a call failed.</summary>
     Refused,
 
+    /// <summary>The opened folder is a folder of the current user, but its mode is not exactly <c>0700</c>.</summary>
+    FolderMode,
+
     /// <summary>The bytes were read.</summary>
     Read,
 }
@@ -224,10 +233,11 @@ internal readonly record struct PrivateRead(PrivateReadState State, byte[]? Byte
 
 /// <summary>Reads one small private file of the user's: the folder is opened with <c>O_NOFOLLOW | O_DIRECTORY</c>
 /// (a symlink or anything but a folder is refused) and, on that descriptor, must be a folder of the current user
-/// with mode <c>0700</c>; the file is opened relative to it with <c>O_NOFOLLOW | O_NONBLOCK</c> and, on its own
-/// descriptor (<c>fstat</c>), must be a regular file of the current user with mode <c>0600</c> and at most the
-/// cap. It never writes, creates or deletes anything. macOS and Linux glibc x64/arm64 only; elsewhere every read
-/// is refused.</summary>
+/// with mode <c>0700</c> (checked in that order: type, owner, mode; only a folder that fails just the mode check
+/// reads as <see cref="PrivateReadState.FolderMode"/>, every other failure is refused); the file is opened
+/// relative to it with <c>O_NOFOLLOW | O_NONBLOCK</c> and, on its own descriptor (<c>fstat</c>), must be a regular
+/// file of the current user with mode <c>0600</c> and at most the cap. It never writes, creates or deletes
+/// anything. macOS and Linux glibc x64/arm64 only; elsewhere every read is refused.</summary>
 internal static class PrivateFileReader
 {
     private const int TypeMask = 0xF000;
@@ -285,9 +295,11 @@ internal static class PrivateFileReader
 
         try
         {
-            if (!IsOwned(folder, TypeDirectory, FolderMode))
+            Ownership folderCheck = Check(folder, TypeDirectory, FolderMode);
+            if (folderCheck != Ownership.Passed)
             {
-                return new PrivateRead(PrivateReadState.Refused, null);
+                return new PrivateRead(
+                    folderCheck == Ownership.WrongMode ? PrivateReadState.FolderMode : PrivateReadState.Refused, null);
             }
 
             int file = OpenAt(folder, fileName, Flags.ReadOnly | Flags.NoFollow | Flags.NonBlock | Flags.CloseOnExec, 0);
@@ -298,7 +310,7 @@ internal static class PrivateFileReader
 
             try
             {
-                if (!IsOwned(file, TypeRegular, FileMode))
+                if (Check(file, TypeRegular, FileMode) != Ownership.Passed)
                 {
                     return new PrivateRead(PrivateReadState.Refused, null);
                 }
@@ -324,22 +336,40 @@ internal static class PrivateFileReader
         return new PrivateRead(errno == Enoent ? PrivateReadState.Missing : PrivateReadState.Refused, null);
     }
 
-    /// <summary>True when <c>fstat</c> on the descriptor gives the type, exactly the mode and the current user as
-    /// owner.</summary>
-    private static bool IsOwned(int descriptor, int type, int mode)
+    /// <summary>How <see cref="Check"/> ended.</summary>
+    private enum Ownership
+    {
+        /// <summary>The type, the owner and exactly the mode are right.</summary>
+        Passed,
+
+        /// <summary>The type and the owner are right, the mode is not.</summary>
+        WrongMode,
+
+        /// <summary><c>fstat</c> failed, or the type or the owner is wrong.</summary>
+        Failed,
+    }
+
+    /// <summary>Checks <c>fstat</c> on the descriptor in this order: the type, the current user as owner, then
+    /// exactly the mode.</summary>
+    private static Ownership Check(int descriptor, int type, int mode)
     {
         byte[] buffer = new byte[StatBufferBytes];
         int result = Flags.MacInode64Symbol ? FstatInode64(descriptor, buffer) : Fstat(descriptor, buffer);
         if (result != 0)
         {
-            return false;
+            return Ownership.Failed;
         }
 
         int bits = Flags.ModeWidth == 2
             ? BitConverter.ToUInt16(buffer, Flags.ModeOffset)
             : (int)BitConverter.ToUInt32(buffer, Flags.ModeOffset);
         uint owner = BitConverter.ToUInt32(buffer, Flags.UidOffset);
-        return (bits & TypeMask) == type && (bits & ModeBits) == mode && owner == GetEuid();
+        if ((bits & TypeMask) != type || owner != GetEuid())
+        {
+            return Ownership.Failed;
+        }
+
+        return (bits & ModeBits) == mode ? Ownership.Passed : Ownership.WrongMode;
     }
 
     /// <summary>The file's bytes, or null when it holds more than <paramref name="max"/> or a read fails.</summary>

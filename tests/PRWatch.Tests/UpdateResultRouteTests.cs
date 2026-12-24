@@ -240,7 +240,75 @@ public sealed class UpdateResultRouteTests
     }
 
     [Fact]
-    public void DataFolderThatIsASymlink_IsRefused_AndOneWithLooseMode_Too()
+    public async Task DataFolderWithMode0755_IsFolderNotPrivate()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using PrWatchFactory factory = new();
+        factory.CreateDataFolder();
+        WritePrivate(factory, ResultFile, GoodUpdated);
+        WritePrivate(factory, StampFile, Seconds(Now.AddHours(-1)) + "\n");
+
+        using HttpClient client = factory.CreateTokenClient();
+        using HttpResponseMessage first = await client.GetAsync(Route);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal("ok", (string?)JsonNode.Parse(await first.Content.ReadAsStringAsync())!["state"]);
+
+        // The host is up; only now is the folder loosened, so RoomKit's own start check is not in the way.
+        const UnixFileMode Loose = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+        File.SetUnixFileMode(factory.DataFolder, Loose);
+        Dictionary<string, byte[]> before = Snapshot(factory.DataFolder);
+
+        using HttpResponseMessage response = await client.GetAsync(Route);
+        string body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertJson(Empty("folder_not_private", null), body);
+        Assert.DoesNotContain(factory.DataFolder, body, StringComparison.Ordinal);
+        Assert.DoesNotContain("755", body, StringComparison.Ordinal);
+        Assert.Equal(Loose, File.GetUnixFileMode(factory.DataFolder));
+        Dictionary<string, byte[]> after = Snapshot(factory.DataFolder);
+        Assert.Equal(before.Keys.Order(StringComparer.Ordinal), after.Keys.Order(StringComparer.Ordinal));
+        foreach (KeyValuePair<string, byte[]> file in before)
+        {
+            Assert.Equal(file.Value, after[file.Key]);
+        }
+    }
+
+    [Fact]
+    public void BadFileInA0700Folder_StaysRefused()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-update-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(
+                folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.WriteAllText(Path.Combine(folder, ResultFile), "{\"run\":\"bad\"}");
+            File.SetUnixFileMode(Path.Combine(folder, ResultFile), PrivateFile);
+
+            AssertJson(Empty("refused", null), UpdateInfo.Read(folder, Now).ToJsonString());
+
+            File.SetUnixFileMode(Path.Combine(folder, ResultFile), PrivateFile | UnixFileMode.GroupRead);
+            File.WriteAllText(Path.Combine(folder, ResultFile), GoodUpdated);
+            AssertJson(Empty("refused", null), UpdateInfo.Read(folder, Now).ToJsonString());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DataFolderThatIsASymlink_IsRefused_AndOneWithLooseMode_IsFolderNotPrivate()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -264,7 +332,7 @@ public sealed class UpdateResultRouteTests
 
             File.SetUnixFileMode(real, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                 | UnixFileMode.GroupRead | UnixFileMode.GroupExecute);
-            AssertJson(Empty("refused", null), UpdateInfo.Read(real, Now).ToJsonString());
+            AssertJson(Empty("folder_not_private", null), UpdateInfo.Read(real, Now).ToJsonString());
             Assert.Equal("missing", (string?)UpdateInfo.Read(Path.Combine(folder, "none"), Now)["state"]);
         }
         finally
