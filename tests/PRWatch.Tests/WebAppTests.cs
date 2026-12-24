@@ -335,21 +335,21 @@ public sealed partial class WebAppTests
         Assert.Contains("const BrakeWaitsUntil = \" waits for the brake until \";", app, StringComparison.Ordinal);
         Assert.Contains("const BrakeWaitsNoTime = \" waits for the brake.\";", app, StringComparison.Ordinal);
 
-        // formatClock: local zero-padded HH:MM, "" for a missing or invalid value.
+        // formatBrakeClock: local zero-padded HH:MM, "" for a missing or invalid value.
         Assert.Equal(
             "\n  if (typeof value !== \"string\") {\n    return \"\";\n  }\n"
             + "  const date = new Date(value);\n"
             + "  if (Number.isNaN(date.getTime())) {\n    return \"\";\n  }\n"
             + "  return String(date.getHours()).padStart(2, \"0\") + \":\""
             + " + String(date.getMinutes()).padStart(2, \"0\");",
-            Body(app, "function formatClock(value)"));
+            Body(app, "function formatBrakeClock(value)"));
 
-        // The hint: a known tap name only, the time when formatClock gives one, else the no-time text.
+        // The hint: a known tap name only, the time when formatBrakeClock gives one, else the no-time text.
         Assert.Equal(
             "\n  const action = brake && typeof brake === \"object\""
             + " ? textFor(BrakeWaits, brake.action, \"\") : \"\";\n"
             + "  if (!action) {\n    return \"\";\n  }\n"
-            + "  const clock = formatClock(brake.until);\n"
+            + "  const clock = formatBrakeClock(brake.until);\n"
             + "  return clock ? action + BrakeWaitsUntil + clock : action + BrakeWaitsNoTime;",
             Body(app, "function brakeWaitText(brake)"));
 
@@ -894,6 +894,60 @@ public sealed partial class WebAppTests
         }
 
         Assert.Contains("<ul class=\"status-root-errors\" id=\"status-root-errors\"></ul>", html, StringComparison.Ordinal);
+    }
+
+    // --- job 882: the last good poll per root ------------------------------------------------------
+
+    /// <summary>AC-2: the status bar has the list of per-root poll lines in place of the single poll line.</summary>
+    [Fact]
+    public async Task Index_HasTheRootPollList_InPlaceOfTheSinglePollLine()
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string html = await client.GetStringAsync("/index.html");
+
+        Assert.Contains("<ul class=\"status-root-polls\" id=\"status-root-polls\"></ul>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"status-poll\"", html, StringComparison.Ordinal);
+        Assert.True(html.IndexOf("id=\"status-login\"", StringComparison.Ordinal)
+            < html.IndexOf("id=\"status-root-polls\"", StringComparison.Ordinal));
+        Assert.True(html.IndexOf("id=\"status-root-polls\"", StringComparison.Ordinal)
+            < html.IndexOf("id=\"status-error\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>AC-2, AC-11: one line per kind with a <c>rootPolls</c> or <c>rootErrors</c> entry, in
+    /// <c>RootKinds</c> order, with the fixed label and the time only through the 24-hour formatter, "none yet" for
+    /// a kind with only an error, and the global line when neither map has an entry; all through
+    /// <c>textContent</c>.</summary>
+    [Fact]
+    public void AppJs_DrawsOneLinePerRootPoll_WithFixedLabels_AndFallsBackToTheGlobalLine()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        string render = Body(app, "function renderStatus(status)");
+
+        Assert.Contains("  rootPoll: \" last poll: \",\n", app, StringComparison.Ordinal);
+        Assert.Contains("  noRootPoll: \"none yet\",\n", app, StringComparison.Ordinal);
+        Assert.Contains("const rootPolls = document.getElementById(\"status-root-polls\");\n  rootPolls.replaceChildren();",
+            render, StringComparison.Ordinal);
+        Assert.Contains("for (const kind of RootKinds) {\n    const polled = Object.prototype.hasOwnProperty.call(polledRoots, kind);",
+            render, StringComparison.Ordinal);
+        Assert.Contains("if (polled || Object.prototype.hasOwnProperty.call(erredRoots, kind)) {", render,
+            StringComparison.Ordinal);
+        Assert.Contains("const at = polled ? formatClock(polledRoots[kind]) : \"\";", render, StringComparison.Ordinal);
+        Assert.Contains(
+            "rootPolls.append(element(\"li\", \"\", RootLabels[kind] + Texts.rootPoll + (at || Texts.noRootPoll)));",
+            render, StringComparison.Ordinal);
+        Assert.Contains("if (!rootPolls.hasChildNodes()) {\n    const poll = formatTime(status && status.lastPoll);\n"
+            + "    rootPolls.append(element(\"li\", \"\", poll ? Texts.lastPoll + poll : Texts.noPoll));",
+            render, StringComparison.Ordinal);
+        Assert.DoesNotContain("status-poll\"", app, StringComparison.Ordinal);
+
+        string clock = Body(app, "function formatClock(value)");
+        Assert.Contains("if (typeof value !== \"string\") {\n    return \"\";", clock, StringComparison.Ordinal);
+        Assert.Contains("if (Number.isNaN(date.getTime())) {\n    return \"\";", clock, StringComparison.Ordinal);
+        Assert.Contains(
+            "return date.toLocaleTimeString([], { hour: \"2-digit\", minute: \"2-digit\", hourCycle: \"h23\" });",
+            clock, StringComparison.Ordinal);
     }
 
     [Fact]

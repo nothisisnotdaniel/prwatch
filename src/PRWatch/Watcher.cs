@@ -102,9 +102,10 @@ internal sealed class Watcher : BackgroundService
     /// <summary>Polls one root: runs <c>job.py pr poll</c> there, judges the review runs of that root that had
     /// ended before (<see cref="RunJudge"/>), and stores that root's PRs and skipped projects (the other roots'
     /// stay), the token brake (<see cref="TokenBrake.Evaluate"/> on the plan usage and the usage ledger) and
-    /// <c>login.expiresSoon</c>, and clears the root's entry in <c>rootErrors</c>. A failed poll (an invalid root,
-    /// a non-zero exit, a timeout, invalid output) records its fixed code in <c>rootErrors</c> and
-    /// <c>lastError</c>, keeps that root's <c>prs</c>, and returns false: nothing of that root starts in this
+    /// <c>login.expiresSoon</c>, sets the root's time in <c>rootPolls</c> and <c>lastPoll</c>, and clears the root's
+    /// entry in <c>rootErrors</c>. A failed poll (an invalid root, a non-zero exit, a timeout, invalid output)
+    /// records its fixed code in <c>rootErrors</c> and <c>lastError</c>, keeps that root's <c>prs</c> and
+    /// <c>rootPolls</c> time, and returns false: nothing of that root starts in this
     /// tick, and the noted requests (<see cref="NoteRequest"/>) stay until a successful poll drops them.</summary>
     private async Task<bool> PollRootAsync(string kind, string root, Settings current,
         ImmutableSortedDictionary<string, RunStatus> before, CancellationToken cancellationToken)
@@ -159,6 +160,7 @@ internal sealed class Watcher : BackgroundService
             Status next = previous with
             {
                 LastPoll = now,
+                RootPolls = previous.RootPolls.SetItem(kind, now),
                 Login = previous.Login with
                 {
                     ExpiresSoon = LoginStatus.IsExpiringSoon(previous.Login.CredentialExpiresAt, now),
@@ -199,7 +201,7 @@ internal sealed class Watcher : BackgroundService
         return true;
     }
 
-    /// <summary>The status without the PRs, skips, runs, taps and root errors of a kind outside
+    /// <summary>The status without the PRs, skips, runs, taps, root polls and root errors of a kind outside
     /// <paramref name="kinds"/> (a root the settings no longer have).</summary>
     private static Status DropUnconfigured(Status previous, IReadOnlyList<string> kinds)
     {
@@ -208,7 +210,8 @@ internal sealed class Watcher : BackgroundService
             && previous.Skipped.All(skip => keep.Contains(skip.Root))
             && previous.Runs.Keys.All(key => keep.Contains(PrRules.RunKeyRoot(key)))
             && previous.Taps.Keys.All(key => keep.Contains(PrRules.RunKeyRoot(key)))
-            && previous.RootErrors.Keys.All(keep.Contains))
+            && previous.RootErrors.Keys.All(keep.Contains)
+            && previous.RootPolls.Keys.All(keep.Contains))
         {
             return previous;
         }
@@ -223,6 +226,8 @@ internal sealed class Watcher : BackgroundService
                 previous.Taps.Keys.Where(key => !keep.Contains(PrRules.RunKeyRoot(key))).ToList()),
             RootErrors = previous.RootErrors.RemoveRange(
                 previous.RootErrors.Keys.Where(kind => !keep.Contains(kind)).ToList()),
+            RootPolls = previous.RootPolls.RemoveRange(
+                previous.RootPolls.Keys.Where(kind => !keep.Contains(kind)).ToList()),
         };
     }
 

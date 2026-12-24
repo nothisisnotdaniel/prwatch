@@ -25,7 +25,7 @@ is logged.
 `pr-request pr-brake`, in place of the "… requested, waiting for the next poll." line:
 
 - `<Review|Merge|Cancel> waits for the brake until HH:MM`, the time as local, zero-padded `HH:MM` from
-  `formatClock(until)` (the status line keeps the date of a weekly brake);
+  `formatBrakeClock(until)` (the status line keeps the date of a weekly brake);
 - `<Review|Merge|Cancel> waits for the brake.` when `until` is `null` or invalid.
 
 The brake's reason is not named on the row; the status line names it.

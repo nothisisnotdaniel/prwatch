@@ -97,6 +97,8 @@ const Texts = {
   defaultMode: "Default mode",
   effectiveMode: "Reviews run in mode ",
   rootError: " root: ",
+  rootPoll: " last poll: ",
+  noRootPoll: "none yet",
   job: "job ",
   release: "release",
   needsRework: "needs rework",
@@ -402,8 +404,20 @@ function formatTime(value) {
   return date.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
 }
 
-// Local HH:MM (both parts zero-padded) of an ISO time, or "" for a missing or invalid value.
+// A time as 24-hour HH:MM, or "" for a non-string or an invalid date.
 function formatClock(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
+// Local HH:MM (both parts zero-padded) of an ISO time, or "" for a missing or invalid value.
+function formatBrakeClock(value) {
   if (typeof value !== "string") {
     return "";
   }
@@ -420,7 +434,7 @@ function brakeWaitText(brake) {
   if (!action) {
     return "";
   }
-  const clock = formatClock(brake.until);
+  const clock = formatBrakeClock(brake.until);
   return clock ? action + BrakeWaitsUntil + clock : action + BrakeWaitsNoTime;
 }
 
@@ -468,8 +482,23 @@ function renderStatus(status) {
   document.getElementById("status-login").classList.toggle("warn",
     login.state === "needs_login" || login.expiresSoon === true);
 
-  const poll = formatTime(status && status.lastPoll);
-  showMessage("status-poll", poll ? Texts.lastPoll + poll : Texts.noPoll);
+  // One line per root kind with a good or failed poll, a fixed label and the time only through formatClock;
+  // with neither, the global line.
+  const rootPolls = document.getElementById("status-root-polls");
+  rootPolls.replaceChildren();
+  const polledRoots = status && status.rootPolls && typeof status.rootPolls === "object" ? status.rootPolls : {};
+  const erredRoots = status && status.rootErrors && typeof status.rootErrors === "object" ? status.rootErrors : {};
+  for (const kind of RootKinds) {
+    const polled = Object.prototype.hasOwnProperty.call(polledRoots, kind);
+    if (polled || Object.prototype.hasOwnProperty.call(erredRoots, kind)) {
+      const at = polled ? formatClock(polledRoots[kind]) : "";
+      rootPolls.append(element("li", "", RootLabels[kind] + Texts.rootPoll + (at || Texts.noRootPoll)));
+    }
+  }
+  if (!rootPolls.hasChildNodes()) {
+    const poll = formatTime(status && status.lastPoll);
+    rootPolls.append(element("li", "", poll ? Texts.lastPoll + poll : Texts.noPoll));
+  }
 
   const error = status && status.lastError;
   const errorLine = document.getElementById("status-error");

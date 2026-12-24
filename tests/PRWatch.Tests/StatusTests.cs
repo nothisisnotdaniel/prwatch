@@ -13,7 +13,7 @@ public sealed class StatusTests
     private const string Route = "/api/status";
 
     private const string Initial =
-        "{\"lastPoll\":null,\"runs\":{},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,"
+        "{\"lastPoll\":null,\"rootPolls\":{},\"runs\":{},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,"
         + "\"brake\":{\"holding\":false,\"reason\":null,\"until\":null},"
         + "\"login\":{\"state\":\"unknown\",\"credentialExpiresAt\":null,\"expiresSoon\":false},"
         + "\"planUsage\":null,\"updateLock\":null,\"lastError\":null,\"rootErrors\":{}}";
@@ -56,7 +56,7 @@ public sealed class StatusTests
         string body = await client.GetStringAsync(Route);
 
         Assert.Equal(
-            "{\"lastPoll\":\"2026-11-26T10:00:00.000Z\",\"runs\":{\"claude/Alpha-12\":{\"root\":\"claude\",\"headSha\":\"abc123\","
+            "{\"lastPoll\":\"2026-11-26T10:00:00.000Z\",\"rootPolls\":{},\"runs\":{\"claude/Alpha-12\":{\"root\":\"claude\",\"headSha\":\"abc123\","
             + "\"startedAt\":\"2026-11-26T09:57:00.000Z\",\"request\":null,\"endedAt\":\"2026-11-26T10:00:00.000Z\",\"exitCode\":0,"
             + "\"result\":\"clean\",\"costUsd\":null,\"isError\":null,\"modelUsage\":null,"
             + "\"failed\":null,\"retried\":false,\"reason\":null}},\"taps\":{},\"prs\":[],\"skipped\":[],\"pick\":null,\"brake\":{\"holding\":true,\"reason\":\"runs_per_hour\","
@@ -400,6 +400,91 @@ public sealed class StatusTests
             Assert.Single(status.GetProperty("skipped").EnumerateArray()).GetProperty("root").GetString());
         Assert.Equal("claude", status.GetProperty("pick").GetProperty("root").GetString());
         Assert.Empty(status.GetProperty("rootErrors").EnumerateObject());
+        Assert.Empty(status.GetProperty("rootPolls").EnumerateObject());
+    }
+
+    // --- job 882: the last good poll per root ---------------------------------------------------
+
+    /// <summary>AC-1, AC-7: <c>rootPolls</c> written for both kinds survives a restart and shows in
+    /// <c>/api/status</c> next to an unchanged <c>lastPoll</c>.</summary>
+    [Fact]
+    public async Task RootPolls_SurviveARestart_AndShowInTheRoute_NextToLastPoll()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "prwatch-status-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (PrWatchFactory first = new(folder, ownsFolder: false))
+            {
+                using HttpClient client = await Start(first);
+                DateTimeOffset now = first.Clock.GetUtcNow();
+                first.Services.GetRequiredService<StatusStore>().Update(status => status with
+                {
+                    LastPoll = now,
+                    RootPolls = status.RootPolls
+                        .SetItem(RootKinds.Claude, now)
+                        .SetItem(RootKinds.Game, now.AddMinutes(-7)),
+                });
+            }
+
+            using PrWatchFactory second = new(folder, ownsFolder: false);
+            using HttpClient again = await Start(second);
+            using JsonDocument body = JsonDocument.Parse(await again.GetStringAsync(Route));
+
+            Assert.Equal("2026-11-26T10:00:00.000Z", body.RootElement.GetProperty("lastPoll").GetString());
+            JsonElement polls = body.RootElement.GetProperty("rootPolls");
+            Assert.Equal(["claude", "game"], polls.EnumerateObject().Select(poll => poll.Name));
+            Assert.Equal("2026-11-26T10:00:00.000Z", polls.GetProperty("claude").GetString());
+            Assert.Equal("2026-11-26T09:53:00.000Z", polls.GetProperty("game").GetString());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>AC-10: a stored <c>rootPolls</c> with an unknown kind, a value that is no time or no object loads as
+    /// empty, and the rest of the file still loads; a file without the field loads empty too.</summary>
+    [Theory]
+    [InlineData("{\"other\":\"2026-11-26T09:00:00.000Z\"}")]
+    [InlineData("{\"claude\":5}")]
+    [InlineData("{\"claude\":\"yesterday\"}")]
+    [InlineData("{\"claude\":null}")]
+    [InlineData("[]")]
+    [InlineData("\"x\"")]
+    [InlineData(null)]
+    public void InvalidOrMissingRootPolls_LoadAsEmpty_AndKeepLastPollAndPrs(string? rootPolls)
+    {
+        using TempFolder folder = new();
+        string head = new('a', 40);
+        File.WriteAllText(Path.Combine(folder.Path, "status.json"),
+            "{\"lastPoll\":\"2026-11-26T09:00:00.000Z\","
+            + (rootPolls is null ? "" : "\"rootPolls\":" + rootPolls + ",")
+            + "\"prs\":[{\"project\":\"Alpha\",\"number\":4,"
+            + "\"title\":\"T\",\"author\":\"a\",\"url\":null,\"headSha\":\"" + head + "\","
+            + "\"headSeenAt\":\"2026-11-26T08:00:00.000Z\",\"trusted\":false,\"request\":null,"
+            + "\"requestUnused\":false,\"round\":null}]}");
+
+        Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
+
+        Assert.Empty(loaded.RootPolls);
+        Assert.Equal(FakeClock.DefaultNow.AddHours(-1), loaded.LastPoll);
+        Assert.Equal("Alpha", Assert.Single(loaded.Prs).Project);
+    }
+
+    /// <summary>AC-10: a valid stored <c>rootPolls</c> loads as it was.</summary>
+    [Fact]
+    public void ValidRootPolls_Load()
+    {
+        using TempFolder folder = new();
+        File.WriteAllText(Path.Combine(folder.Path, "status.json"),
+            "{\"lastPoll\":\"2026-11-26T09:00:00.000Z\","
+            + "\"rootPolls\":{\"game\":\"2026-11-26T08:00:00.000Z\",\"claude\":\"2026-11-26T09:00:00.000Z\"}}");
+
+        Status loaded = new StatusStore(folder.Path, new FakeClock(FakeClock.DefaultNow)).Current;
+
+        Assert.Equal(["claude", "game"], loaded.RootPolls.Keys);
+        Assert.Equal(FakeClock.DefaultNow.AddHours(-1), loaded.RootPolls[RootKinds.Claude]);
+        Assert.Equal(FakeClock.DefaultNow.AddHours(-2), loaded.RootPolls[RootKinds.Game]);
     }
 
     // --- job 444: every non-fatal write error is caught ---------------------------------------------

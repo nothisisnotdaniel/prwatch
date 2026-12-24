@@ -155,6 +155,8 @@ public sealed class WatcherTests
         Assert.Equal(code, after.LastError?.Code);
         Assert.Equal(rig.Clock.GetUtcNow(), after.LastError?.At);
         Assert.Equal(before.LastPoll, after.LastPoll);
+        Assert.Equal(before.RootPolls, after.RootPolls);
+        Assert.Equal(before.LastPoll, after.RootPolls[RootKinds.Claude]);
         Assert.Equal(before.Prs, after.Prs);
         Assert.Null(after.Pick);
         Assert.Single(rig.Runner.Calls);
@@ -173,6 +175,7 @@ public sealed class WatcherTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30));
         Assert.Equal(StatusError.PollTimeout, rig.Status.Current.LastError?.Code);
         Assert.Null(rig.Status.Current.LastPoll);
+        Assert.Empty(rig.Status.Current.RootPolls);
         int pid = Assert.Single(rig.Calls()).GetProperty("pid").GetInt32();
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the poll to exit");
     }
@@ -1003,7 +1006,7 @@ public sealed class WatcherTests
         using PrWatchFactory factory = Host(out string root, out string calls, out string claude);
         WriteSettings(factory, root, claude);
         using HttpClient client = factory.CreateTokenClient();
-        await WaitForLastPoll(client, factory.Clock.GetUtcNow());
+        await WaitForRootPoll(client, RootKinds.Claude, factory.Clock.GetUtcNow());
         await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(calls).Count == 1), "the first poll");
 
         factory.Services.GetRequiredService<Watcher>().PollSoon();
@@ -1023,16 +1026,16 @@ public sealed class WatcherTests
         using HttpClient client = factory.CreateTokenClient();
         DateTimeOffset start = factory.Clock.GetUtcNow();
 
-        await WaitForLastPoll(client, start);
+        await WaitForRootPoll(client, RootKinds.Claude, start);
         factory.Clock.Advance(TimeSpan.FromMinutes(5));
-        await WaitForLastPoll(client, start.AddMinutes(5));
+        await WaitForRootPoll(client, RootKinds.Claude, start.AddMinutes(5));
         using (HttpResponseMessage posted = await PostSettings(client, "{\"pollMinutes\":1}"))
         {
             Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
         }
 
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
-        await WaitForLastPoll(client, start.AddMinutes(6));
+        await WaitForRootPoll(client, RootKinds.Claude, start.AddMinutes(6));
 
         Assert.True(FakeJobPy.Calls(calls).Count >= 3);
         Assert.Equal(hash, TestFactoryRoot.Hash(root));
@@ -1053,7 +1056,7 @@ public sealed class WatcherTests
         };
         using HttpClient client = factory.CreateTokenClient();
 
-        await WaitForLastPoll(client, FakeClock.DefaultNow.AddMinutes(5));
+        await WaitForRootPoll(client, RootKinds.Claude, FakeClock.DefaultNow.AddMinutes(5));
 
         Assert.Equal(1, Volatile.Read(ref moved));
     }
@@ -1073,7 +1076,7 @@ public sealed class WatcherTests
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
 
         await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(calls).Count >= 1), "the first poll");
-        await WaitForLastPoll(client, factory.Clock.GetUtcNow());
+        await WaitForRootPoll(client, RootKinds.Claude, factory.Clock.GetUtcNow());
         Assert.Equal(hash, TestFactoryRoot.Hash(root));
     }
 
@@ -2165,15 +2168,18 @@ public sealed class WatcherTests
         return client.PostAsync("/api/settings", new StringContent(json, Encoding.UTF8, "application/json"));
     }
 
-    private static Task WaitForLastPoll(HttpClient client, DateTimeOffset at)
+    /// <summary>Waits until <c>/api/status</c> shows <paramref name="at"/> as root <paramref name="kind"/>'s own last
+    /// good poll (<c>rootPolls.&lt;kind&gt;</c>).</summary>
+    private static Task WaitForRootPoll(HttpClient client, string kind, DateTimeOffset at)
     {
         string expected = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
         return WatcherRig.WaitFor(async () =>
         {
             using JsonDocument status = JsonDocument.Parse(await client.GetStringAsync("/api/status"));
-            JsonElement lastPoll = status.RootElement.GetProperty("lastPoll");
-            return lastPoll.ValueKind == JsonValueKind.String && lastPoll.GetString() == expected;
-        }, "lastPoll " + expected);
+            return status.RootElement.GetProperty("rootPolls").TryGetProperty(kind, out JsonElement poll)
+                && poll.ValueKind == JsonValueKind.String
+                && poll.GetString() == expected;
+        }, "rootPolls." + kind + " " + expected);
     }
 
     /// <summary>An environment reader over <paramref name="variables"/>; every other name reads as unset.</summary>
