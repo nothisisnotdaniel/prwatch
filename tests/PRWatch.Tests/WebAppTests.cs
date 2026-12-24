@@ -269,6 +269,9 @@ public sealed partial class WebAppTests
             ["MergeRoute"] = PrWatchApp.MergeRoute,
             ["CancelRoute"] = PrWatchApp.CancelRoute,
             ["LimitsRoute"] = PrWatchApp.LimitsRoute,
+            ["UpdateRoute"] = "/api/update",
+            ["UpdateSettingsRoute"] = "/api/update/" + "settings",
+            ["UpdateResultRoute"] = PrWatchApp.UpdateResultRoute,
         };
         foreach (KeyValuePair<string, string> route in routes)
         {
@@ -812,7 +815,7 @@ public sealed partial class WebAppTests
         return [.. QuotedString().Matches(list.Groups["body"].Value).Select(match => match.Groups["value"].Value)];
     }
 
-    private static string Body(string source, string signature)
+    internal static string Body(string source, string signature)
     {
         Match match = new Regex(Regex.Escape(signature) + @" \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(source);
         Assert.True(match.Success, signature);

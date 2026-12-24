@@ -1,7 +1,7 @@
 "use strict";
 
 // PRWatch's page: the Limits panel, the status bar, the on/off switch, the open PRs per root and project with their
-// taps, and the settings (the shared ones and a section per root kind).
+// taps, the settings (the shared ones and a section per root kind) and the Updates block.
 // Every message is a fixed text from the maps below: never server, PR or exception text. PR text is set through
 // textContent only.
 
@@ -12,6 +12,11 @@ const ReviewRoute = "/api/prs/review";
 const MergeRoute = "/api/prs/merge";
 const CancelRoute = "/api/prs/cancel";
 const LimitsRoute = "/api/limits";
+// RoomKit's update routes (GET the settings, POST a change; RoomKit alone writes settings.json) and PRWatch's
+// read-only route for the updater's last result and last check.
+const UpdateRoute = "/api/update";
+const UpdateSettingsRoute = "/api/update/settings";
+const UpdateResultRoute = "/api/update-result";
 
 // Status and PRs reload this often while the page is visible.
 const RefreshSeconds = 30;
@@ -101,6 +106,50 @@ const Texts = {
   copied: "Copied",
   copyFailed: "Copy failed",
 };
+
+// The Updates block's fixed texts.
+const UpdateTexts = {
+  installed: "Installed: PRWatch ",
+  installedDev: "Installed: a development build of PRWatch (not a release).",
+  installedUnknown: "Installed: unknown version.",
+  loadFailed: "Can't load the update settings. Try again later.",
+  settingsUnreadable: "Can't read the update setting.",
+  autoUpdateFailed: "Can't change the update setting. Try again.",
+  channelFailed: "Can't change the update channel. Try again.",
+  intervalFailed: "Can't change the update interval. Try again.",
+  lastChecked: "Last checked ",
+  notChecked: "Not checked yet",
+  lastCheckFailed: "Can't load when the updater last checked.",
+  nextCheck: "Next check due about ",
+  nextCheckUnknown: "Next check due at the updater's next wake-up.",
+  wakeNote: " The updater wakes every 15 minutes, so a check can come up to 15 minutes later.",
+  resultMissing: "Last update: none yet.",
+  resultRefused: "Can't read the last update result.",
+  resultLoadFailed: "Can't load the last update result.",
+  updated: "Last update: installed ",
+  updatedFrom: " (was ",
+  updatedEnd: ")",
+  failed: "Last update: ",
+  failedTo: " failed",
+  on: " on ",
+};
+
+// The fixed text of each update_failed reason; any other code shows UpdateFailedFallback.
+const UpdateFailedReasons = {
+  check: ": the download did not pass its checks.",
+  no_answer: ": the new version did not answer, so the old one was put back.",
+  swap: ": the new version could not be put in place.",
+  bootstrap_failed: ": the new version could not be started.",
+  rollback_failed: ": putting the old version back failed. Check PRWatch on the Mac.",
+};
+const UpdateFailedFallback = ".";
+
+// The update interval choices in minutes, in the order the select shows them.
+const UpdateIntervals = [30, 60, 120, 360, 720];
+
+// A version as the updater writes it, and a UTC time as RoomKit and PRWatch send it (whole seconds).
+const UpdateVersion = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
+const UpdateTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
 const RequestErrors = {
@@ -307,6 +356,8 @@ let armed = null;
 let armedButton = null;
 let armTimer = null;
 let loadedSettings = null;
+// The updater's last check (a UTC time string, or null) as last loaded, for the next-due line.
+let updateLastCheck = null;
 
 // The label of a known root kind, else null.
 function rootLabel(kind) {
@@ -1296,6 +1347,248 @@ async function loadSettings() {
   }
 }
 
+// --- Updates block ---
+
+// A UTC time string of the given pattern, else null.
+function updateTime(value) {
+  return typeof value === "string" && UpdateTime.test(value) ? value : null;
+}
+
+function updateVersion(value) {
+  return typeof value === "string" && UpdateVersion.test(value) ? value : null;
+}
+
+function renderInstalled(current) {
+  const node = document.getElementById("updates-installed");
+  if (current === "dev") {
+    node.textContent = UpdateTexts.installedDev;
+  } else if (updateVersion(current) !== null) {
+    node.textContent = UpdateTexts.installed + current;
+  } else {
+    node.textContent = UpdateTexts.installedUnknown;
+  }
+}
+
+// The three controls with the stored values; a refused settings.json (any value null) shows a fixed text and no
+// controls.
+function renderUpdateControls(autoUpdate, channel, interval) {
+  const controls = document.getElementById("updates-controls");
+  if (autoUpdate === null || channel === null || interval === null) {
+    controls.hidden = true;
+    showMessage("updates-error", UpdateTexts.settingsUnreadable);
+    return;
+  }
+  showMessage("updates-error", "");
+  const box = document.getElementById("auto-update");
+  box.checked = autoUpdate;
+  box.dataset.saved = String(autoUpdate);
+  const channelSelect = document.getElementById("update-channel");
+  channelSelect.value = channel;
+  channelSelect.dataset.saved = channel;
+  const intervalSelect = document.getElementById("update-interval");
+  intervalSelect.value = String(interval);
+  intervalSelect.dataset.saved = String(interval);
+  controls.hidden = false;
+}
+
+// "Last checked" and the next check due (last check plus the chosen interval, with the note on the updater's
+// 15-minute wake-ups), in the device's time zone.
+function renderUpdateChecks(lastCheck) {
+  const last = document.getElementById("updates-last-check");
+  const next = document.getElementById("updates-next-check");
+  const checkedAt = lastCheck === null ? null : new Date(lastCheck);
+  if (checkedAt === null || Number.isNaN(checkedAt.getTime())) {
+    last.textContent = UpdateTexts.notChecked;
+    next.textContent = UpdateTexts.nextCheckUnknown + UpdateTexts.wakeNote;
+    return;
+  }
+  last.textContent = UpdateTexts.lastChecked + formatTime(lastCheck);
+  const minutes = Number(document.getElementById("update-interval").dataset.saved);
+  if (!UpdateIntervals.includes(minutes)) {
+    next.textContent = UpdateTexts.nextCheckUnknown + UpdateTexts.wakeNote;
+    return;
+  }
+  const due = new Date(checkedAt.getTime() + minutes * 60 * 1000);
+  next.textContent = UpdateTexts.nextCheck + formatTime(due.toISOString()) + "." + UpdateTexts.wakeNote;
+}
+
+// The last result as a fixed text per result and reason, with the versions only after the pattern check.
+function updateResultText(data) {
+  if (!data || data.state === "missing") {
+    return data ? UpdateTexts.resultMissing : UpdateTexts.resultLoadFailed;
+  }
+  if (data.state !== "ok") {
+    return UpdateTexts.resultRefused;
+  }
+  const version = updateVersion(data.version);
+  const run = updateTime(data.run);
+  if (version === null || run === null) {
+    return UpdateTexts.resultRefused;
+  }
+  const when = UpdateTexts.on + formatTime(run);
+  if (data.result === "updated") {
+    const previous = updateVersion(data.previous);
+    if (previous === null) {
+      return UpdateTexts.resultRefused;
+    }
+    return UpdateTexts.updated + version + UpdateTexts.updatedFrom + previous + UpdateTexts.updatedEnd + when + ".";
+  }
+  if (data.result === "update_failed") {
+    return UpdateTexts.failed + version + UpdateTexts.failedTo + when
+      + textFor(UpdateFailedReasons, data.reason, UpdateFailedFallback);
+  }
+  return UpdateTexts.resultRefused;
+}
+
+async function loadUpdateSettings() {
+  let response;
+  try {
+    response = await authFetch(UpdateRoute, { cache: "no-store" });
+  } catch {
+    document.getElementById("updates-controls").hidden = true;
+    renderInstalled(null);
+    showMessage("updates-error", UpdateTexts.loadFailed);
+    return;
+  }
+  const data = response.ok ? await readJson(response) : null;
+  if (!data) {
+    document.getElementById("updates-controls").hidden = true;
+    renderInstalled(null);
+    showMessage("updates-error", UpdateTexts.loadFailed);
+    return;
+  }
+  renderInstalled(data.current);
+  renderUpdateControls(
+    typeof data.autoUpdate === "boolean" ? data.autoUpdate : null,
+    data.channel === "stable" || data.channel === "develop" ? data.channel : null,
+    UpdateIntervals.includes(data.updateInterval) ? data.updateInterval : null);
+}
+
+async function loadUpdateResult() {
+  let data = null;
+  try {
+    const response = await authFetch(UpdateResultRoute, { cache: "no-store" });
+    data = response.ok ? await readJson(response) : null;
+  } catch {
+    data = null;
+  }
+  const result = document.getElementById("updates-result");
+  if (!data) {
+    updateLastCheck = null;
+    document.getElementById("updates-last-check").textContent = UpdateTexts.lastCheckFailed;
+    document.getElementById("updates-next-check").textContent = "";
+    result.textContent = UpdateTexts.resultLoadFailed;
+    return;
+  }
+  updateLastCheck = updateTime(data.lastCheck);
+  renderUpdateChecks(updateLastCheck);
+  result.textContent = updateResultText(data);
+}
+
+// The settings first, so the next-due line knows the interval.
+async function loadUpdates() {
+  await loadUpdateSettings();
+  await loadUpdateResult();
+}
+
+function postUpdateSettings(change) {
+  return authFetch(UpdateSettingsRoute, {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+}
+
+// Sends only {"autoUpdate": <bool>}; on any error the switch goes back to the saved state with a fixed text.
+async function setAutoUpdate() {
+  const input = document.getElementById("auto-update");
+  const wanted = input.checked;
+  const saved = input.dataset.saved === "true";
+  input.disabled = true;
+  showMessage("auto-update-error", "");
+  try {
+    const response = await postUpdateSettings({ autoUpdate: wanted });
+    if (!response.ok) {
+      throw new Error("status");
+    }
+    const data = await readJson(response);
+    if (!data || data.autoUpdate !== wanted) {
+      throw new Error("data");
+    }
+    input.dataset.saved = String(wanted);
+  } catch {
+    input.checked = saved;
+    if (!tokenViewShown()) {
+      const note = document.getElementById("auto-update-error");
+      note.textContent = UpdateTexts.autoUpdateFailed;
+      note.hidden = false;
+    }
+  } finally {
+    input.disabled = false;
+  }
+}
+
+// Sends only {"channel": "stable"|"develop"}; on any error the choice goes back to the saved one with a fixed text.
+async function setUpdateChannel() {
+  const select = document.getElementById("update-channel");
+  const wanted = select.value;
+  const saved = select.dataset.saved;
+  select.disabled = true;
+  showMessage("update-channel-error", "");
+  try {
+    const response = await postUpdateSettings({ channel: wanted });
+    if (!response.ok) {
+      throw new Error("status");
+    }
+    const data = await readJson(response);
+    if (!data || data.channel !== wanted) {
+      throw new Error("data");
+    }
+    select.dataset.saved = wanted;
+  } catch {
+    select.value = saved;
+    if (!tokenViewShown()) {
+      const note = document.getElementById("update-channel-error");
+      note.textContent = UpdateTexts.channelFailed;
+      note.hidden = false;
+    }
+  } finally {
+    select.disabled = false;
+  }
+}
+
+// Sends only {"updateInterval": <minutes>}; on any error the choice goes back to the saved one with a fixed text.
+// A saved interval moves the next-due line.
+async function setUpdateInterval() {
+  const select = document.getElementById("update-interval");
+  const wanted = Number(select.value);
+  const saved = select.dataset.saved;
+  select.disabled = true;
+  showMessage("update-interval-error", "");
+  try {
+    const response = await postUpdateSettings({ updateInterval: wanted });
+    if (!response.ok) {
+      throw new Error("status");
+    }
+    const data = await readJson(response);
+    if (!data || data.updateInterval !== wanted) {
+      throw new Error("data");
+    }
+    select.dataset.saved = String(wanted);
+    renderUpdateChecks(updateLastCheck);
+  } catch {
+    select.value = saved;
+    if (!tokenViewShown()) {
+      const note = document.getElementById("update-interval-error");
+      note.textContent = UpdateTexts.intervalFailed;
+      note.hidden = false;
+    }
+  } finally {
+    select.disabled = false;
+  }
+}
+
 // --- Loading and refresh ---
 
 async function refresh() {
@@ -1332,7 +1625,7 @@ async function loadHome() {
   }
   showHome();
   showMessage("home-status", Texts.loading);
-  await Promise.all([refresh(), loadSettings()]);
+  await Promise.all([refresh(), loadSettings(), loadUpdates()]);
   startRefresh();
 }
 
@@ -1355,6 +1648,9 @@ function registerServiceWorker() {
 
 document.getElementById("enabled").addEventListener("change", toggleEnabled);
 document.getElementById("settings-form").addEventListener("submit", saveSettings);
+document.getElementById("auto-update").addEventListener("change", setAutoUpdate);
+document.getElementById("update-channel").addEventListener("change", setUpdateChannel);
+document.getElementById("update-interval").addEventListener("change", setUpdateInterval);
 document.addEventListener("visibilitychange", onVisibilityChange);
 onTokenSaved(loadHome);
 registerServiceWorker();

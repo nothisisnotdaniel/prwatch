@@ -1,0 +1,173 @@
+using System.Text.RegularExpressions;
+
+namespace PRWatch.Tests;
+
+/// <summary>The Updates block in Settings (job 856, AC-1, AC-5, AC-9, AC-10): <c>index.html</c> and
+/// <c>app.js</c> fetched in memory and checked as text (no browser), in the style of ControlRoom's
+/// <c>AutoUpdateWebAppTests</c>. The settings route is built from two parts, so no test file holds it.</summary>
+public sealed partial class UpdatesWebAppTests
+{
+    private static readonly string SettingsRoute = "/api/update/" + "settings";
+
+    [Fact]
+    public async Task Index_HasTheUpdatesBlock_InSettings_OutsideTheSettingsForm()
+    {
+        string html = await Fetch("/index.html");
+
+        int settings = html.IndexOf("<details class=\"settings\"", StringComparison.Ordinal);
+        int formEnd = html.IndexOf("</form>", settings, StringComparison.Ordinal);
+        int block = html.IndexOf("id=\"updates\"", StringComparison.Ordinal);
+        int detailsEnd = html.IndexOf("</details>", settings, StringComparison.Ordinal);
+        Assert.True(settings >= 0 && formEnd > settings, "settings form");
+        Assert.True(block > formEnd && block < detailsEnd, "Updates block after the form, inside Settings");
+
+        string updates = html[block..detailsEnd];
+        Assert.Contains(">Updates</h2>", updates, StringComparison.Ordinal);
+        Assert.Contains("id=\"updates-installed\"", updates, StringComparison.Ordinal);
+        Assert.Matches(AutoUpdateSwitch(), updates);
+        Assert.Contains(">Install updates automatically</label>", updates, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"stable\">", updates, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"develop\">", updates, StringComparison.Ordinal);
+        Assert.Contains("id=\"update-channel\"", updates, StringComparison.Ordinal);
+        Assert.Contains("id=\"update-interval\"", updates, StringComparison.Ordinal);
+        Assert.Contains("id=\"updates-last-check\"", updates, StringComparison.Ordinal);
+        Assert.Contains("id=\"updates-next-check\"", updates, StringComparison.Ordinal);
+        Assert.Contains("id=\"updates-result\"", updates, StringComparison.Ordinal);
+        foreach (string note in new[] { "auto-update-error", "update-channel-error", "update-interval-error" })
+        {
+            Assert.Contains("id=\"" + note + "\"", updates, StringComparison.Ordinal);
+        }
+
+        int intervalStart = updates.IndexOf("id=\"update-interval\"", StringComparison.Ordinal);
+        string interval = updates[intervalStart..updates.IndexOf("</select>", intervalStart, StringComparison.Ordinal)];
+        string[] values = [.. OptionValue().Matches(interval).Select(match => match.Groups["value"].Value)];
+        Assert.Equal(["30", "60", "120", "360", "720"], values);
+    }
+
+    [Fact]
+    public async Task App_NamesTheRoutes_AndTheFiveIntervals_AndLoadsTheBlock()
+    {
+        string app = await Fetch("/app.js");
+
+        Assert.Contains("const UpdateRoute = \"/api/update\";", app, StringComparison.Ordinal);
+        Assert.Contains("const UpdateSettingsRoute = \"" + SettingsRoute + "\";", app, StringComparison.Ordinal);
+        Assert.Contains("const UpdateResultRoute = \"" + PrWatchApp.UpdateResultRoute + "\";", app,
+            StringComparison.Ordinal);
+        Assert.Contains("const UpdateIntervals = [30, 60, 120, 360, 720];", app, StringComparison.Ordinal);
+        Assert.Contains("loadUpdates()", WebAppTests.Body(app, "async function loadHome()"), StringComparison.Ordinal);
+        Assert.Contains("addEventListener(\"change\", setAutoUpdate)", app, StringComparison.Ordinal);
+        Assert.Contains("addEventListener(\"change\", setUpdateChannel)", app, StringComparison.Ordinal);
+        Assert.Contains("addEventListener(\"change\", setUpdateInterval)", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("innerHTML", app, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("async function setAutoUpdate()", "autoUpdate: wanted", "data.autoUpdate !== wanted",
+        "input.checked = saved;", "UpdateTexts.autoUpdateFailed", "autoUpdateFailed: \"Can't change the update setting. Try again.\",")]
+    [InlineData("async function setUpdateChannel()", "channel: wanted", "data.channel !== wanted",
+        "select.value = saved;", "UpdateTexts.channelFailed", "channelFailed: \"Can't change the update channel. Try again.\",")]
+    [InlineData("async function setUpdateInterval()", "updateInterval: wanted", "data.updateInterval !== wanted",
+        "select.value = saved;", "UpdateTexts.intervalFailed", "intervalFailed: \"Can't change the update interval. Try again.\",")]
+    public async Task EachSetFunction_PostsOneField_ChecksTheAnswer_AndRevertsWithItsFixedText(
+        string signature, string field, string compare, string revert, string text, string textLine)
+    {
+        string app = await Fetch("/app.js");
+        string body = WebAppTests.Body(app, signature);
+        string post = WebAppTests.Body(app, "function postUpdateSettings(change)");
+
+        Assert.Contains("authFetch(UpdateSettingsRoute,", post, StringComparison.Ordinal);
+        Assert.Contains("method: \"POST\"", post, StringComparison.Ordinal);
+        Assert.Contains("body: JSON.stringify(change)", post, StringComparison.Ordinal);
+        Assert.Contains("postUpdateSettings({ " + field + " })", body, StringComparison.Ordinal);
+        Assert.Contains("if (!response.ok) {", body, StringComparison.Ordinal);
+        Assert.Contains(compare, body, StringComparison.Ordinal);
+        int catchAt = body.IndexOf("} catch {", StringComparison.Ordinal);
+        Assert.True(catchAt > 0, "catch");
+        string onError = body[catchAt..];
+        Assert.Contains(revert, onError, StringComparison.Ordinal);
+        Assert.Contains("note.textContent = " + text + ";", onError, StringComparison.Ordinal);
+        Assert.True(onError.IndexOf(revert, StringComparison.Ordinal)
+            < onError.IndexOf("note.textContent", StringComparison.Ordinal), "revert before the text");
+        Assert.Contains("  " + textLine, WebAppTests.Body(app, "const UpdateTexts ="), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task App_HasTheFixedTexts_ForChecks_Results_AndFailedLoads()
+    {
+        string app = await Fetch("/app.js");
+        string texts = WebAppTests.Body(app, "const UpdateTexts =");
+        string reasons = WebAppTests.Body(app, "const UpdateFailedReasons =");
+
+        foreach (string line in new[]
+        {
+            "installed: \"Installed: PRWatch \",",
+            "loadFailed: \"Can't load the update settings. Try again later.\",",
+            "settingsUnreadable: \"Can't read the update setting.\",",
+            "lastChecked: \"Last checked \",",
+            "notChecked: \"Not checked yet\",",
+            "nextCheck: \"Next check due about \",",
+            "wakeNote: \" The updater wakes every 15 minutes, so a check can come up to 15 minutes later.\",",
+            "resultMissing: \"Last update: none yet.\",",
+            "resultRefused: \"Can't read the last update result.\",",
+            "resultLoadFailed: \"Can't load the last update result.\",",
+            "updated: \"Last update: installed \",",
+            "failed: \"Last update: \",",
+        })
+        {
+            Assert.Contains("  " + line, texts, StringComparison.Ordinal);
+        }
+
+        foreach (string reason in new[] { "check", "no_answer", "swap", "bootstrap_failed", "rollback_failed" })
+        {
+            Assert.Contains("  " + reason + ": \"", reasons, StringComparison.Ordinal);
+        }
+
+        string checks = WebAppTests.Body(app, "function renderUpdateChecks(lastCheck)");
+        Assert.Contains("UpdateTexts.notChecked", checks, StringComparison.Ordinal);
+        Assert.Contains("UpdateTexts.lastChecked + formatTime(lastCheck)", checks, StringComparison.Ordinal);
+        Assert.Contains("minutes * 60 * 1000", checks, StringComparison.Ordinal);
+        Assert.Contains("UpdateTexts.wakeNote", checks, StringComparison.Ordinal);
+
+        string result = WebAppTests.Body(app, "function updateResultText(data)");
+        Assert.Contains("data.state === \"missing\"", result, StringComparison.Ordinal);
+        Assert.Contains("UpdateTexts.resultMissing", result, StringComparison.Ordinal);
+        Assert.Contains("UpdateTexts.resultRefused", result, StringComparison.Ordinal);
+        Assert.Contains("UpdateTexts.resultLoadFailed", result, StringComparison.Ordinal);
+        Assert.Contains("updateVersion(data.version)", result, StringComparison.Ordinal);
+        Assert.Contains("updateVersion(data.previous)", result, StringComparison.Ordinal);
+        Assert.Contains("textFor(UpdateFailedReasons, data.reason, UpdateFailedFallback)", result,
+            StringComparison.Ordinal);
+
+        Assert.Contains("UpdateTexts.resultLoadFailed",
+            WebAppTests.Body(app, "async function loadUpdateResult()"), StringComparison.Ordinal);
+        Assert.Contains("UpdateTexts.loadFailed",
+            WebAppTests.Body(app, "async function loadUpdateSettings()"), StringComparison.Ordinal);
+        Assert.Contains("UpdateTexts.settingsUnreadable",
+            WebAppTests.Body(app, "function renderUpdateControls(autoUpdate, channel, interval)"),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "const UpdateVersion = /^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$/;", app, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Css_StylesTheBlock()
+    {
+        string css = await Fetch("/prwatch.css");
+
+        Assert.Contains(".updates {", css, StringComparison.Ordinal);
+        Assert.Contains(".updates-line {", css, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> Fetch(string path)
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        return await client.GetStringAsync(path);
+    }
+
+    [GeneratedRegex("<input class=\"switch\" id=\"auto-update\" type=\"checkbox\" role=\"switch\"")]
+    private static partial Regex AutoUpdateSwitch();
+
+    [GeneratedRegex("<option value=\"(?<value>[0-9]+)\"")]
+    private static partial Regex OptionValue();
+}
