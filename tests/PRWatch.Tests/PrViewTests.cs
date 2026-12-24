@@ -146,12 +146,13 @@ public sealed class PrViewTests
         Assert.Equal("[]", pr.GetProperty("actions").GetRawText());
     }
 
-    // trusted, request, round (none | current-clean | current-dirty | old | current-clean-notests), stage,
+    // trusted, request, round (none | current-clean | current-dirty | old | current-clean-notests | current-clean-none), stage,
     // autoMergeTrusted → expected taps
     [Theory]
     [InlineData(false, null, "none", null, false, "consent")]
     [InlineData(false, null, "old", null, false, "consent")]
-    [InlineData(false, null, "current-clean-notests", null, false, "consent,merge")]
+    [InlineData(false, null, "current-clean-notests", null, false, "consent")]
+    [InlineData(false, null, "current-clean-none", null, true, "merge")]
     [InlineData(false, null, "current-clean", null, false, "merge")]
     [InlineData(false, null, "current-clean", null, true, "merge")]
     [InlineData(false, null, "current-dirty", null, false, "")]
@@ -162,7 +163,9 @@ public sealed class PrViewTests
     [InlineData(false, "cancel", "old", "review", false, "")]
     [InlineData(true, null, "none", null, false, "review")]
     [InlineData(true, null, "old", null, false, "review")]
-    [InlineData(true, null, "current-clean-notests", null, false, "merge")]
+    [InlineData(true, null, "current-clean-notests", null, false, "")]
+    [InlineData(true, null, "current-clean-none", null, false, "merge")]
+    [InlineData(true, null, "current-clean-none", null, true, "")]
     [InlineData(true, null, "current-clean", null, false, "merge")]
     [InlineData(true, null, "current-clean", null, true, "")]
     [InlineData(true, null, "current-clean", "review", true, "cancel")]
@@ -179,6 +182,7 @@ public sealed class PrViewTests
             "current-clean" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Tests = "pass", Commented = true },
             "current-dirty" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = false, Tests = "fail", Commented = true },
             "current-clean-notests" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true },
+            "current-clean-none" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Tests = "none", Commented = true },
             _ => new RoundStatus { K = 1, HeadSha = HeadB, Current = false, Clean = true, Tests = "pass" },
         };
         PrStatus pr = Pr("Alpha", 1, trusted, rounds) with { Request = request, Stage = stage };
@@ -362,7 +366,16 @@ public sealed class PrViewTests
     [InlineData(false, true, true, "current-clean", "")]
     [InlineData(false, true, false, "current-clean", "merge")]
     [InlineData(false, false, true, "current-clean", "merge")]
-    public void For_ReleasePr_AlwaysOffersMergeOnACurrentCleanRound(bool release, bool trusted, bool autoMerge,
+    [InlineData(true, true, true, "current-clean-fail", "")]
+    [InlineData(true, true, false, "current-clean-fail", "")]
+    [InlineData(true, true, true, "current-clean-notests", "")]
+    [InlineData(true, true, false, "current-clean-notests", "")]
+    [InlineData(true, true, true, "current-clean-none", "merge")]
+    [InlineData(true, true, false, "current-clean-none", "merge")]
+    [InlineData(true, false, true, "current-clean-fail", "")]
+    [InlineData(true, false, true, "current-clean-notests", "consent")]
+    [InlineData(true, false, true, "current-clean-none", "merge")]
+    public void For_ReleasePr_OffersMergeOnACurrentCleanRoundWithPassedTests(bool release, bool trusted, bool autoMerge,
         string round, string expected)
     {
         RoundStatus? status = round switch
@@ -376,6 +389,9 @@ public sealed class PrViewTests
             {
                 K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, Tests = "pass",
             },
+            "current-clean-fail" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "fail" },
+            "current-clean-notests" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true },
+            "current-clean-none" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "none" },
             _ => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass" },
         };
         PrStatus pr = Pr("Alpha", 1, trusted, status) with { Release = release };
@@ -432,6 +448,64 @@ public sealed class PrViewTests
         Assert.Equal("[]", prs[1].GetProperty("actions").GetRawText());
     }
 
+    // --- job 877: Merge is offered only on a tests verdict of pass or none ----------------------------
+
+    // kind (clean | nits | release), tests verdict → merge offered
+    [Theory]
+    [InlineData("clean", "pass", true)]
+    [InlineData("clean", "none", true)]
+    [InlineData("clean", "fail", false)]
+    [InlineData("clean", null, false)]
+    [InlineData("clean", "PASS", false)]
+    [InlineData("clean", "", false)]
+    [InlineData("clean", "other", false)]
+    [InlineData("nits", "pass", true)]
+    [InlineData("nits", "none", true)]
+    [InlineData("nits", "fail", false)]
+    [InlineData("nits", null, false)]
+    [InlineData("nits", "PASS", false)]
+    [InlineData("nits", "", false)]
+    [InlineData("nits", "other", false)]
+    [InlineData("release", "pass", true)]
+    [InlineData("release", "none", true)]
+    [InlineData("release", "fail", false)]
+    [InlineData("release", null, false)]
+    [InlineData("release", "PASS", false)]
+    [InlineData("release", "", false)]
+    [InlineData("release", "other", false)]
+    public void For_MergeOffer_NeedsPassOrNoneTests(string kind, string? tests, bool merge)
+    {
+        RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = tests };
+        if (kind == "nits")
+        {
+            round = round with { Clean = false, NitsOnly = true, Nits = 2 };
+        }
+
+        PrStatus pr = Pr("Alpha", 1, trusted: false, round) with { Release = kind == "release" };
+
+        IReadOnlyList<string> actions = PrActions.For(pr, new Settings());
+
+        Assert.Equal(merge, actions.Contains(PrActions.Merge));
+        Assert.Equal(tests is null, actions.Contains(PrActions.Consent));
+    }
+
+    [Fact]
+    public async Task Get_OffersNoMergeOnACurrentCleanRoundWithoutATestsVerdict()
+    {
+        using PrWatchFactory factory = new();
+        WriteStatus(factory, new Status
+        {
+            Prs = [Pr("Alpha", 1, trusted: false, round: new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true })],
+        });
+        using HttpClient client = await Start(factory);
+
+        using JsonDocument document = JsonDocument.Parse(await client.GetStringAsync(Route));
+
+        JsonElement pr = Assert.Single(document.RootElement.GetProperty("prs").EnumerateArray());
+        Assert.Equal("[\"consent\"]", pr.GetProperty("actions").GetRawText());
+        Assert.Equal(JsonValueKind.Null, pr.GetProperty("round").GetProperty("tests").ValueKind);
+    }
+
     // --- job 572: a nit-only round offers Merge, never auto-merge ---------------------------------------
 
     // trusted, autoMerge, round, request, unused, refused, stage → expected taps
@@ -441,7 +515,7 @@ public sealed class PrViewTests
     [InlineData(true, false, "nits", null, false, false, null, "merge")]
     [InlineData(true, true, "nits", null, false, false, null, "merge")]
     [InlineData(true, true, "nits", null, false, false, "review", "merge,cancel")]
-    [InlineData(false, false, "nits-no-tests", null, false, false, null, "consent,merge")]
+    [InlineData(false, false, "nits-no-tests", null, false, false, null, "consent")]
     [InlineData(true, true, "nits-not-current", null, false, false, null, "review")]
     [InlineData(false, true, "nits-not-current", null, false, false, null, "consent")]
     [InlineData(true, true, "problem", null, false, false, null, "")]
