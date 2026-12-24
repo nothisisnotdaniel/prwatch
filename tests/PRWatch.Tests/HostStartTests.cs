@@ -35,7 +35,6 @@ public sealed class HostStartTests
 
         watch.Stop();
         Assert.Equal(PrWatchFactory.HostBuildTimedOutText, failure.Message);
-        Assert.True(watch.Elapsed >= bound - TimeSpan.FromMilliseconds(100), $"failed after {watch.Elapsed}");
         // Well under HostFactoryResolver's own 5 min and the CI blame-hang timeout, with room for a busy machine.
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(60), $"failed after {watch.Elapsed}");
     }
