@@ -2322,7 +2322,8 @@ public sealed class WatcherTests
 
     // The rig's root must keep its real factory folder (the poll runs its job.py), so the linked folder is
     // checked on the game root: its factory folder is moved aside and replaced by a link to a copy that has a
-    // pr row for factory and the active job.
+    // pr row for factory and the active job. Every component below the root is opened no-follow, so the job
+    // behind the link is ignored: no job_active skip, and the game PR starts.
     private static async Task AssertLinkedFactoryFolderIsLocal(WatcherRig rig)
     {
         rig.AddGame();
@@ -2339,10 +2340,10 @@ public sealed class WatcherTests
         await rig.Poll();
 
         Assert.Empty(rig.Status.Current.RootErrors);
-        Assert.Contains(new SkipStatus { Root = "game", Project = "factory", Reason = SkipStatus.JobActive },
+        Assert.DoesNotContain(new SkipStatus { Root = "game", Project = "factory", Reason = SkipStatus.JobActive },
             rig.Status.Current.Skipped);
         Assert.Contains(rig.Status.Current.Prs, pr => pr.Root == "game" && pr.Project == "factory");
-        Assert.DoesNotContain(rig.Runner.Calls, call => call.Root == "game");
+        Assert.Contains(rig.Runner.Calls, call => call.Root == "game" && call.Project == "factory");
     }
 
     [Theory]
