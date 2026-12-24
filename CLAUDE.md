@@ -265,3 +265,5 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   `rootErrors` shape of `/api/status`.
 - [Repository check](docs/repository-check.md): the check before a run (programs 3 and 4), its waiting codes and
   which outcome gives which code and row text.
+- [Brake hint](docs/brake-hint.md): the PR row line while the token brake holds a Review, Merge or Cancel tap,
+  the `brakeWait` field of `/api/prs` and its texts.
