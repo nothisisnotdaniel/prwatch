@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace PRWatch.Tests;
 
@@ -11,14 +12,36 @@ namespace PRWatch.Tests;
 /// folder (token, push and update settings) is the temp one, never <c>~/Library/Application Support/PRWatch</c>.
 /// Clients send <c>Host: 127.0.0.1:8101</c>. No host runs git: the repository check
 /// is a <see cref="FakeRepositoryCheck"/>. The clock is <see cref="Clock"/> (a fixed fake) and
-/// <see cref="FactoryRoot"/>, when set, is passed as <c>--FactoryRoot</c>.</summary>
+/// <see cref="FactoryRoot"/>, when set, is passed as <c>--FactoryRoot</c>.
+/// Every host gets <c>hostBuilder:reloadConfigOnChange=false</c>: no configuration file watcher, so no FSEvents
+/// stream per host, which stalled host builds under load (docs/test-host.md). The host build and start is bounded by
+/// <see cref="HostBuildTimeout"/> and fails with <see cref="HostBuildTimedOutText"/>.</summary>
 internal sealed class PrWatchFactory : WebApplicationFactory<Program>
 {
     public const string Environment = "Production";
 
     public const string LoopbackBase = "http://127.0.0.1:8101/";
 
+    /// <summary>The host setting that turns off the reload watchers of the default configuration files.</summary>
+    public const string ReloadConfigOnChangeKey = "hostBuilder:reloadConfigOnChange";
+
+    /// <summary>The fixed failure text when the host build and start outlast <see cref="HostBuildTimeout"/>.</summary>
+    public const string HostBuildTimedOutText =
+        "PrWatchFactory: the in-memory PRWatch host build did not finish within HostBuildTimeout "
+        + "(see docs/test-host.md).";
+
+    /// <summary>The default bound on the host build and start, well under HostFactoryResolver's own 5 min.</summary>
+    public static readonly TimeSpan DefaultHostBuildTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>The longest a forced stall (<see cref="StallHostBuild"/>) blocks when the factory is never
+    /// disposed.</summary>
+    private static readonly TimeSpan StallLimit = TimeSpan.FromMinutes(2);
+
     private readonly bool ownsFolder;
+
+    private readonly ManualResetEventSlim stallRelease = new(initialState: false);
+
+    private Task<IHost>? abandonedBuild;
 
     public PrWatchFactory()
         : this(Path.Combine(Path.GetTempPath(), "prwatch-test-" + Guid.NewGuid().ToString("N")), ownsFolder: true)
@@ -56,6 +79,14 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     /// <summary>Extra host settings (for example <c>PollTimeoutSeconds</c>), set before the host starts.</summary>
     public Dictionary<string, string> Settings { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>How long the harness waits for the host to build and start before it fails the test with
+    /// <see cref="HostBuildTimedOutText"/>; set before the host starts.</summary>
+    public TimeSpan HostBuildTimeout { get; set; } = DefaultHostBuildTimeout;
+
+    /// <summary>Test-only: when <c>true</c> (set before the host starts) the host build blocks inside
+    /// <c>Build()</c>, before the host is built, until the factory is disposed.</summary>
+    public bool StallHostBuild { get; set; }
+
     /// <summary>The app's clock.</summary>
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
 
@@ -92,6 +123,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     /// <summary>WebApplicationFactory hands every host setting to <c>Program</c> as <c>--key=value</c>.</summary>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        builder.UseSetting(ReloadConfigOnChangeKey, "false");
         builder.UseSetting("TokenFile", TokenFile);
         if (FactoryRoot is not null)
         {
@@ -109,15 +141,60 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
             services.AddSingleton<TimeProvider>(Clock);
             services.AddSingleton<IRepositoryCheck>(new FakeRepositoryCheck());
             TestServices?.Invoke(services);
+            if (StallHostBuild)
+            {
+                stallRelease.Wait(StallLimit);
+            }
         });
+    }
+
+    /// <summary>Builds and starts the host on its own thread and waits at most <see cref="HostBuildTimeout"/>; past
+    /// that the test fails with <see cref="HostBuildTimedOutText"/> instead of hanging for HostFactoryResolver's
+    /// 5 min. An exception of the build itself is rethrown as it is.</summary>
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        Task<IHost> build = Task.Factory.StartNew(
+            () => base.CreateHost(builder),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
+        if (!((IAsyncResult)build).AsyncWaitHandle.WaitOne(HostBuildTimeout))
+        {
+            abandonedBuild = build;
+            throw new TimeoutException(HostBuildTimedOutText);
+        }
+
+        return build.GetAwaiter().GetResult();
     }
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+        {
+            stallRelease.Set();
+            DisposeAbandonedBuild();
+        }
+
         base.Dispose(disposing);
         if (disposing && ownsFolder && Directory.Exists(TempFolder))
         {
             Directory.Delete(TempFolder, recursive: true);
+        }
+    }
+
+    /// <summary>Disposes a host whose build outlasted the bound but finished after the release, waiting at most
+    /// <see cref="HostBuildTimeout"/>; a build still running then is left behind.</summary>
+    private void DisposeAbandonedBuild()
+    {
+        Task<IHost>? build = Interlocked.Exchange(ref abandonedBuild, null);
+        if (build is null || !((IAsyncResult)build).AsyncWaitHandle.WaitOne(HostBuildTimeout))
+        {
+            return;
+        }
+
+        if (build.IsCompletedSuccessfully)
+        {
+            build.Result.Dispose();
         }
     }
 }
