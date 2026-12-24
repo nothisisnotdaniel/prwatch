@@ -398,3 +398,29 @@ p.chip {
   padding: 0 6px;
   font-weight: 600;
 }
+
+/* The Updates block in Settings: its own card below the settings form; each control saves on change. */
+.updates {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.updates-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.updates-line {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.updates select {
+  min-height: 44px;
+  max-width: 100%;
+}

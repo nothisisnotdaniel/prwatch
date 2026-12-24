@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -117,6 +118,83 @@ public sealed partial class ScriptTests
         }
     }
 
+    // --- job 856, AC-2: the settings.json form RoomKit 0.1.0 writes for the Updates block --------
+
+    /// <summary>RoomKit 0.1.0's <c>UpdateSettingsStore</c> writes
+    /// <c>{"autoUpdate":B,"channel":"C","updateInterval":N}</c> and one line break (0600); no test may post to
+    /// its route, so the form is a literal. The real updater accepts it: on, it gets as far as the lock (busy, no
+    /// curl call).</summary>
+    [Theory]
+    [InlineData("stable", 30)]
+    [InlineData("stable", 60)]
+    [InlineData("stable", 120)]
+    [InlineData("stable", 360)]
+    [InlineData("stable", 720)]
+    [InlineData("develop", 30)]
+    [InlineData("develop", 60)]
+    [InlineData("develop", 120)]
+    [InlineData("develop", 360)]
+    [InlineData("develop", 720)]
+    public async Task Updater_AcceptsRoomKitsWrittenSettings_AndEndsBusy(string channel, int interval)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string folder = NewFolder();
+        try
+        {
+            Install install = Arrange(folder, RoomKitSettings(true, channel, interval));
+            UpdateLock updateLock = new(install.Support);
+            Assert.True(updateLock.TryAcquire());
+
+            string last = await RunUpdater(install);
+
+            Assert.EndsWith(" busy v0.1.0", last, StringComparison.Ordinal);
+            Assert.False(File.Exists(install.CurlCalls));
+            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.True(updateLock.Release());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Updater_WithRoomKitsWrittenSettingsSwitchedOff_EndsOff()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string folder = NewFolder();
+        try
+        {
+            Install install = Arrange(folder, RoomKitSettings(false, "develop", 120));
+            UpdateLock updateLock = new(install.Support);
+            Assert.True(updateLock.TryAcquire());
+
+            string last = await RunUpdater(install);
+
+            Assert.EndsWith(" off", last, StringComparison.Ordinal);
+            Assert.False(File.Exists(install.CurlCalls));
+            Assert.True(updateLock.Release());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static string RoomKitSettings(bool autoUpdate, string channel, int interval)
+    {
+        return "{\"autoUpdate\":" + (autoUpdate ? "true" : "false") + ",\"channel\":\"" + channel
+            + "\",\"updateInterval\":" + interval.ToString(CultureInfo.InvariantCulture) + "}\n";
+    }
+
     // --- helpers ---------------------------------------------------------------------------------
 
     /// <summary>The pinned RoomKit package: <c>&lt;NuGet packages&gt;/roomkit/&lt;version&gt;</c>, the version read
@@ -160,13 +238,21 @@ public sealed partial class ScriptTests
     [SupportedOSPlatform("macos")]
     private static Install Arrange(string folder, bool withSettings)
     {
+        return Arrange(folder, withSettings ? "{\"autoUpdate\":true}" : null);
+    }
+
+    /// <summary>As <see cref="Arrange(string, bool)"/>, with <paramref name="settings"/> (when not null) as the
+    /// exact text of <c>settings.json</c> (0600).</summary>
+    [SupportedOSPlatform("macos")]
+    private static Install Arrange(string folder, string? settings)
+    {
         string home = Path.Combine(folder, "home");
         string support = Path.Combine(home, "Library", "Application Support", "PRWatch");
         Directory.CreateDirectory(support);
         File.SetUnixFileMode(support, Private);
-        if (withSettings)
+        if (settings is not null)
         {
-            WritePrivate(Path.Combine(support, "settings.json"), "{\"autoUpdate\":true}");
+            WritePrivate(Path.Combine(support, "settings.json"), settings);
         }
 
         WritePrivate(Path.Combine(support, "installed-release"), "v0.1.0\n");

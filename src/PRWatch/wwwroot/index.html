@@ -165,6 +165,40 @@
         <p class="status" id="settings-status" role="status"></p>
         <button class="primary" type="submit">Save settings</button>
       </form>
+      <section class="updates" id="updates" aria-labelledby="updates-title">
+        <h2 class="updates-title" id="updates-title">Updates</h2>
+        <p class="updates-line" id="updates-installed" role="status">Loading…</p>
+        <p class="error" id="updates-error" role="alert" hidden></p>
+        <div class="updates-controls" id="updates-controls" hidden>
+          <div class="switch-row">
+            <input class="switch" id="auto-update" type="checkbox" role="switch">
+            <label for="auto-update">Install updates automatically</label>
+          </div>
+          <p class="error" id="auto-update-error" role="alert" hidden></p>
+          <div class="field">
+            <label for="update-channel">Update channel</label>
+            <select id="update-channel" name="update-channel">
+              <option value="stable">Stable</option>
+              <option value="develop">Develop (prereleases)</option>
+            </select>
+            <p class="field-error" id="update-channel-error" role="alert" hidden></p>
+          </div>
+          <div class="field">
+            <label for="update-interval">Check for updates</label>
+            <select id="update-interval" name="update-interval">
+              <option value="30">Every 30 minutes</option>
+              <option value="60">Every hour</option>
+              <option value="120">Every 2 hours</option>
+              <option value="360">Every 6 hours</option>
+              <option value="720">Every 12 hours</option>
+            </select>
+            <p class="field-error" id="update-interval-error" role="alert" hidden></p>
+          </div>
+        </div>
+        <p class="updates-line" id="updates-last-check"></p>
+        <p class="updates-line" id="updates-next-check"></p>
+        <p class="updates-line" id="updates-result"></p>
+      </section>
     </details>
   </main>
   <main id="token" hidden>

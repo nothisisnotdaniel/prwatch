@@ -24,6 +24,9 @@ internal static class PrWatchApp
 
     public const string CancelRoute = "/api/prs/cancel";
 
+    /// <summary>The updater's last result and last check, read-only (<see cref="UpdateInfo"/>).</summary>
+    public const string UpdateResultRoute = "/api/update-result";
+
     /// <summary>The largest settings body a <c>POST</c> may send.</summary>
     public const int MaxSettingsBodyBytes = 16 * 1024;
 
@@ -94,7 +97,8 @@ internal static class PrWatchApp
     }
 
     /// <summary>Maps <c>GET</c>/<c>POST /api/settings</c>, <c>GET /api/status</c>, <c>GET /api/prs</c>,
-    /// <c>GET /api/limits</c> (<see cref="Limits.Build"/> at the clock's time) and the
+    /// <c>GET /api/limits</c> (<see cref="Limits.Build"/> at the clock's time), <c>GET /api/update-result</c>
+    /// (<see cref="UpdateInfo.Read"/> on the data folder at the clock's time; it reads, never writes) and the
     /// request routes
     /// <c>POST /api/prs/review</c>, <c>/api/prs/merge</c> and <c>/api/prs/cancel</c>.</summary>
     public static void Map(RoomRoutes routes)
@@ -112,6 +116,9 @@ internal static class PrWatchApp
             SettingsStore settings, UpdateLock updateLock, TimeProvider time) => Json(context, JsonSerializer.Serialize(
                 Limits.Build(status.Current, ledger.Entries, settings.Current, updateLock.Holder(), time.GetUtcNow()),
                 PrWatchJson.Options), StatusCodes.Status200OK));
+        string dataFolder = DataFolder(routes.App.Configuration);
+        routes.App.MapGet(UpdateResultRoute, (HttpContext context, TimeProvider time) =>
+            Json(context, UpdateInfo.Read(dataFolder, time.GetUtcNow()).ToJsonString(), StatusCodes.Status200OK));
         routes.MapPost(ReviewRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher,
             TimeProvider time) => SubmitRequest(context, RequestWriter.Review, settings, status, watcher, time));
         routes.MapPost(MergeRoute, (HttpContext context, SettingsStore settings, StatusStore status, Watcher watcher,
