@@ -127,6 +127,7 @@ const UpdateTexts = {
   wakeNote: " The updater wakes every 15 minutes, so a check can come up to 15 minutes later.",
   resultMissing: "Last update: none yet.",
   resultRefused: "Can't read the last update result.",
+  resultFolderNotPrivate: "Can't read the last update result: the data folder must be private (mode 0700).",
   resultLoadFailed: "Can't load the last update result.",
   updated: "Last update: installed ",
   updatedFrom: " (was ",
@@ -1481,6 +1482,9 @@ function renderUpdateChecks(lastCheck) {
 function updateResultText(data) {
   if (!data || data.state === "missing") {
     return data ? UpdateTexts.resultMissing : UpdateTexts.resultLoadFailed;
+  }
+  if (data.state === "folder_not_private") {
+    return UpdateTexts.resultFolderNotPrivate;
   }
   if (data.state !== "ok") {
     return UpdateTexts.resultRefused;
