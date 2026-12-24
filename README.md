@@ -50,7 +50,8 @@ nuget.org. GitHub Packages needs a sign-in even to read, so set it up once on ea
    only. After that, build and test take RoomKit from `~/.nuget/packages` and need no token. After a successful
    restore it checks the SHA-256 of the restored `roomkit.<v>.nupkg` against `roomkit.sha256` (not the attestation,
    which stays in CI); a missing or different package is removed from the NuGet packages folder and the script
-   exits 4, so no build uses it.
+   exits 4, so no build uses it. Run it in a GUI session on the Mac: it does not work over SSH, because the
+   keychain prompt must be shown and answered there.
 
 Never export the PAT globally (for example `export NuGetPackageSourceCredentials_github=...` in `~/.zprofile`):
 every process started from that shell would inherit it, including the factory's `/factory pr` test runs of
