@@ -234,7 +234,11 @@ internal static class PrWaiting
 
     public const string Timeout = "timeout";
 
-    public static readonly string[] All = [Unreachable, Timeout];
+    /// <summary><c>git ls-remote</c> passed but <c>gh api user</c> exited non-zero: the login check failed, which a
+    /// GitHub API outage causes as well as a bad login.</summary>
+    public const string LoginCheckFailed = "login_check_failed";
+
+    public static readonly string[] All = [Unreachable, Timeout, LoginCheckFailed];
 
     /// <summary>The waiting code <c>/api/prs</c> shows for every PR of a kind whose argv is not pinned
     /// (<see cref="RootKinds.IsReady"/>; both kinds of the table are pinned, so only a future row shows it); never
