@@ -700,9 +700,18 @@ internal sealed class Watcher : BackgroundService
         return span > TimeSpan.Zero ? span : TimeSpan.Zero;
     }
 
+    /// <summary>Test-only: called by <see cref="ActiveProjects"/> with the root and the job id after the job
+    /// folders are listed and before that job's <c>state.json</c> is read, so a test can swap a folder in that
+    /// window. Null by default, and no production code sets it.</summary>
+    internal static Action<string, string>? BeforeJobRead { get; set; }
+
     /// <summary>The allowed projects that have a factory job in an active stage: each
-    /// <c>factory/jobs/&lt;id&gt;/state.json</c> read through <see cref="SafeFileReader"/> (64 KiB cap); a job
-    /// folder that is a symlink and an unreadable or invalid file are ignored. The callers split them by
+    /// <c>factory/jobs/&lt;id&gt;/state.json</c> read through
+    /// <see cref="FolderHandleWriter.ReadNoFollow(string, string[], string, int)"/> (64 KiB cap): job folders are
+    /// listed by name, then <c>factory</c>, <c>jobs</c> and <c>&lt;id&gt;</c> are opened no-follow, each relative
+    /// to its parent's descriptor, and the file is checked with <c>fstat</c> on its opened descriptor, so a folder
+    /// swapped for a link between the listing and the read is never followed. A null result (a link, a file that
+    /// is not regular, a failed call), a file over 64 KiB and an invalid file are ignored. The callers split them by
     /// <see cref="PrMergeProjects"/>: a project that merges locally shares its checkout with the job and is
     /// skipped (<c>job_active</c>); a <c>pr</c> project is not, but its release PRs wait.</summary>
     private static SortedSet<string> ActiveProjects(string root, IReadOnlySet<string> allowed)
@@ -731,8 +740,10 @@ internal sealed class Watcher : BackgroundService
                 continue;
             }
 
-            byte[]? bytes = SafeFileReader.ReadBytesAt(folder.FullName, "state.json", MaxStateBytes);
-            if (bytes is null)
+            BeforeJobRead?.Invoke(root, folder.Name);
+            byte[]? bytes = FolderHandleWriter.ReadNoFollow(root, ["factory", "jobs", folder.Name], "state.json",
+                (int)MaxStateBytes);
+            if (bytes is null || bytes.Length > MaxStateBytes)
             {
                 continue;
             }
