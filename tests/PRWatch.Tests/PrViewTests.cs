@@ -252,6 +252,7 @@ public sealed class PrViewTests
     [Theory]
     [InlineData("unreachable")]
     [InlineData("timeout")]
+    [InlineData("login_check_failed")]
     [InlineData("from-a-newer-version")]
     public async Task Get_ShowsWaiting_AndTheSameTaps(string waiting)
     {

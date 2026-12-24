@@ -22,7 +22,9 @@ internal interface IRepositoryCheck
 /// Both are the first on <see cref="PollRunner.FixedPath"/>, with a fixed <see cref="ProcessStartInfo.ArgumentList"/>,
 /// no shell, stdin closed and only the environment of <see cref="GitAccess.SetEnvironment"/>. At the timeout the
 /// running one is killed with its process tree. The output is read up to <see cref="MaxOutputBytes"/> per stream (more
-/// kills it) and thrown away, never stored, shown or logged.</summary>
+/// kills it) and thrown away, never stored, shown or logged. Only the exit code picks the waiting code: a non-zero
+/// <c>gh</c> exit is <see cref="PrWaiting.LoginCheckFailed"/>, every other failure <see cref="PrWaiting.Unreachable"/>
+/// or <see cref="PrWaiting.Timeout"/>.</summary>
 internal sealed class RepositoryCheck : IRepositoryCheck
 {
     public const int MaxOutputBytes = 64 * 1024;
@@ -79,11 +81,11 @@ internal sealed class RepositoryCheck : IRepositoryCheck
         string? waiting = await RunAsync(
             git,
             ["ls-remote", "--exit-code", "origin", "refs/pull/" + number.ToString(CultureInfo.InvariantCulture) + "/head"],
-            repository, variables, timeout.Token, cancellationToken);
+            repository, variables, PrWaiting.Unreachable, timeout.Token, cancellationToken);
         return waiting ?? await RunAsync(
             gh,
             ["api", "--hostname", "github.com", "--method", "GET", "--silent", "user"],
-            root, variables, timeout.Token, cancellationToken);
+            root, variables, PrWaiting.LoginCheckFailed, timeout.Token, cancellationToken);
     }
 
     /// <summary>True when git would take <paramref name="folder"/> itself as the repo: a <c>.git</c> file (git stops
@@ -115,9 +117,13 @@ internal sealed class RepositoryCheck : IRepositoryCheck
             || (text.Length is 40 or 64 && text.All(char.IsAsciiHexDigit));
     }
 
-    /// <summary>Runs one program; <c>null</c> when it exits 0, else one of <see cref="PrWaiting.All"/>.</summary>
+    /// <summary>Runs one program; <c>null</c> when it exits 0, else one of <see cref="PrWaiting.All"/>:
+    /// <paramref name="nonZeroExit"/> only when it started, its output was read to the end within the limit, the
+    /// timeout did not kill it and it exited non-zero; <see cref="PrWaiting.Timeout"/> at the timeout; else
+    /// <see cref="PrWaiting.Unreachable"/>.</summary>
     private async Task<string?> RunAsync(string program, string[] arguments, string folder,
-        IReadOnlyDictionary<string, string> variables, CancellationToken timeout, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, string> variables, string nonZeroExit, CancellationToken timeout,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (timeout.IsCancellationRequested)
@@ -188,7 +194,12 @@ internal sealed class RepositoryCheck : IRepositoryCheck
             return PrWaiting.Timeout;
         }
 
-        return readToEnd && process.ExitCode == 0 ? null : PrWaiting.Unreachable;
+        if (!readToEnd)
+        {
+            return PrWaiting.Unreachable;
+        }
+
+        return process.ExitCode == 0 ? null : nonZeroExit;
     }
 
     /// <summary>Reads the stream to its end and throws it away; kills the process and returns false past
