@@ -95,6 +95,17 @@
   color: var(--pr-warn-fg);
 }
 
+.status-root-polls {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.95rem;
+}
+
+.status-root-polls li {
+  margin: 4px 0;
+}
+
 .status-root-errors {
   margin: 4px 0 0;
   padding: 0 0 0 18px;

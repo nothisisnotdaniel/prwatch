@@ -38,6 +38,11 @@ public sealed class WatcherRootTests
             [("claude", "factory", 3, Sha), ("game", "factory", 3, WatcherRig.ShaB)],
             status.Prs.Select(pr => (pr.Root, pr.Project, pr.Number, pr.HeadSha)));
         Assert.Empty(status.RootErrors);
+        // AC-1 (job 882): each root's own last good poll, and lastPoll the newest of them.
+        Assert.Equal(["claude", "game"], status.RootPolls.Keys);
+        Assert.Equal(rig.Clock.GetUtcNow(), status.RootPolls["claude"]);
+        Assert.Equal(rig.Clock.GetUtcNow(), status.RootPolls["game"]);
+        Assert.Equal(rig.Clock.GetUtcNow(), status.LastPoll);
 
         // The claude PR starts first (table order, one start per poll); its run is stored under its own key, and the
         // game PR's key stays free.
@@ -71,6 +76,7 @@ public sealed class WatcherRootTests
         rig.GameOutput([WatcherRig.Pr("Gamma", 2)]);
         await rig.Poll();
         Assert.Single(rig.Runner.Calls);
+        DateTimeOffset first = rig.Clock.GetUtcNow();
         FailPoll(rig.GameRoot, how);
         rig.Output([WatcherRig.Pr("Alpha", 1), WatcherRig.Pr("Beta", 5)]);
         rig.Clock.Advance(TimeSpan.FromMinutes(1));
@@ -86,13 +92,73 @@ public sealed class WatcherRootTests
         Assert.Contains(failed.Prs, pr => pr is { Root: "claude", Project: "Beta", Number: 5 });
         Assert.Contains(failed.Prs, pr => pr is { Root: "game", Project: "Gamma", Number: 2 });
         Assert.Equal(["Alpha", "Beta"], rig.Runner.Calls.Select(pick => pick.Project));
+        // AC-3, AC-8 (job 882): the failed root keeps its old time, the other root's time moves on.
+        Assert.Equal(first, failed.RootPolls["game"]);
+        Assert.Equal(first.AddMinutes(1), failed.RootPolls["claude"]);
+        Assert.Equal(first.AddMinutes(1), failed.LastPoll);
 
         FakeJobPy.SetExit(rig.GameRoot, 0);
         rig.GameOutput([]);
+        rig.Clock.Advance(TimeSpan.FromMinutes(1));
         await rig.Poll();
 
         Assert.Empty(rig.Status.Current.RootErrors);
         Assert.DoesNotContain(rig.Status.Current.Prs, pr => pr.Root == "game");
+        Assert.Equal(rig.Clock.GetUtcNow(), rig.Status.Current.RootPolls["game"]);
+    }
+
+    /// <summary>AC-8 (job 882): a root that never polled well and fails gets no <c>rootPolls</c> entry, and a second
+    /// failed poll changes neither its <c>rootErrors</c> entry's code nor <c>rootPolls</c>; the other root's time is
+    /// set.</summary>
+    [Theory]
+    [InlineData("exit")]
+    [InlineData("invalid-json")]
+    [InlineData("invalid-root")]
+    public async Task Poll_ARootThatNeverPolledWell_HasNoRootPollsEntry(string how)
+    {
+        using WatcherRig rig = new();
+        rig.AddGame();
+        rig.Output([]);
+        if (how == "invalid-root")
+        {
+            File.Delete(Path.Combine(rig.GameRoot, "factory", "tools", "job.py"));
+        }
+        else
+        {
+            FailPoll(rig.GameRoot, how);
+        }
+
+        await rig.Poll();
+        string code = rig.Status.Current.RootErrors["game"].Code;
+        rig.Clock.Advance(TimeSpan.FromMinutes(1));
+        await rig.Poll();
+
+        Status status = rig.Status.Current;
+        Assert.Equal(["claude"], status.RootPolls.Keys);
+        Assert.Equal(rig.Clock.GetUtcNow(), status.RootPolls["claude"]);
+        Assert.Equal(code, status.RootErrors["game"].Code);
+    }
+
+    /// <summary>AC-9 (job 882): after the game path is removed from the settings, the next poll leaves no
+    /// <c>rootPolls</c> or <c>rootErrors</c> entry for it.</summary>
+    [Fact]
+    public async Task Poll_AfterTheGameRootIsRemoved_LeavesNoRootPollsEntryForIt()
+    {
+        using WatcherRig rig = new();
+        rig.AddGame();
+        rig.Output([]);
+        rig.GameOutput([]);
+        await rig.Poll();
+        Assert.Equal(["claude", "game"], rig.Status.Current.RootPolls.Keys);
+
+        rig.Change("{\"roots\":{\"game\":{\"path\":null}}}");
+        rig.Clock.Advance(TimeSpan.FromMinutes(1));
+        await rig.Poll();
+
+        Status status = rig.Status.Current;
+        Assert.Equal(["claude"], status.RootPolls.Keys);
+        Assert.Empty(status.RootErrors);
+        Assert.Equal(rig.Clock.GetUtcNow(), status.RootPolls["claude"]);
     }
 
     [Fact]

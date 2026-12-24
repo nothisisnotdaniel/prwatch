@@ -84,8 +84,8 @@ internal sealed class StatusStore
     }
 
     /// <summary>The status in the file, or <see cref="Status.Initial"/> when it is missing or invalid. Invalid
-    /// <c>prs</c>, <c>skipped</c>, <c>pick</c>, <c>taps</c> or <c>rootErrors</c> content loads as the empty value and
-    /// the rest still loads, a brake without a reason from <see cref="TokenBrake.Reasons"/> loads as not holding;
+    /// <c>prs</c>, <c>skipped</c>, <c>pick</c>, <c>taps</c>, <c>rootPolls</c> or <c>rootErrors</c> content loads as the
+    /// empty value and the rest still loads, a brake without a reason from <see cref="TokenBrake.Reasons"/> loads as not holding;
     /// a <c>runs</c> or <c>taps</c> key of the old shape <c>&lt;repo&gt;-&lt;n&gt;</c> loads as
     /// <c>claude/&lt;repo&gt;-&lt;n&gt;</c> (an entry already under the new key wins), every entry's <c>root</c> is
     /// set from its key, and an entry without a <c>root</c> is <c>claude</c>; any other <c>runs</c> key
@@ -115,6 +115,7 @@ internal sealed class StatusStore
             JsonNode? pick = Detach(top, "pick");
             JsonNode? taps = Detach(top, "taps");
             JsonNode? rootErrors = Detach(top, "rootErrors");
+            JsonNode? rootPolls = Detach(top, "rootPolls");
             Dictionary<string, string> reasons = DetachReasons(top);
             Status? loaded = top.Deserialize<Status>(PrWatchJson.FileOptions);
             if (loaded is null || !IsValid(loaded))
@@ -148,6 +149,7 @@ internal sealed class StatusStore
                     && PrRules.IsSha(found.HeadSha)),
                 Taps = LoadTaps(taps),
                 RootErrors = LoadRootErrors(rootErrors),
+                RootPolls = LoadRootPolls(rootPolls),
             };
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException)
@@ -213,6 +215,16 @@ internal sealed class StatusStore
                 && StatusError.PollCodes.Contains(error.Value.Code, StringComparer.Ordinal)));
         return (errors ?? []).ToImmutableSortedDictionary(
             error => error.Key, error => error.Value, StringComparer.Ordinal);
+    }
+
+    /// <summary>The root polls in <paramref name="node"/>: an object with each key a kind of <see cref="RootKinds"/>
+    /// and each value a valid time; anything else loads as none.</summary>
+    private static ImmutableSortedDictionary<string, DateTimeOffset> LoadRootPolls(JsonNode? node)
+    {
+        Dictionary<string, DateTimeOffset>? polls = LoadPart<Dictionary<string, DateTimeOffset>>(node, found =>
+            found.Keys.All(RootKinds.IsKind));
+        return (polls ?? []).ToImmutableSortedDictionary(
+            poll => poll.Key, poll => poll.Value, StringComparer.Ordinal);
     }
 
     /// <summary>Takes every run's <c>reason</c> out of <paramref name="top"/> and returns the usable ones, sanitized,

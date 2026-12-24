@@ -9,10 +9,16 @@ namespace PRWatch;
 /// <summary>PRWatch's current state (<c>status.json</c> in the data folder): the last poll, the last run per PR
 /// (keyed <c>&lt;kind&gt;/&lt;repo&gt;-&lt;n&gt;</c>, <see cref="PrRules.RunKey"/>), the open PRs of the last poll
 /// of every root, the skipped projects, the last pick, the brake, the Claude login, who holds the update lock, the
-/// last error and the last poll error per root kind.</summary>
+/// last error, the last good poll and the last poll error per root kind.</summary>
 internal sealed record Status
 {
+    /// <summary>The time of the newest good poll of any root, or <c>null</c> before the first.</summary>
     public DateTimeOffset? LastPoll { get; init; }
+
+    /// <summary>The time of each root kind's last good poll (<see cref="RootKinds"/>); a failed poll keeps the
+    /// root's entry, and a root the settings no longer have loses it.</summary>
+    public ImmutableSortedDictionary<string, DateTimeOffset> RootPolls { get; init; } =
+        ImmutableSortedDictionary.Create<string, DateTimeOffset>(StringComparer.Ordinal);
 
     public ImmutableSortedDictionary<string, RunStatus> Runs { get; init; } =
         ImmutableSortedDictionary.Create<string, RunStatus>(StringComparer.Ordinal);

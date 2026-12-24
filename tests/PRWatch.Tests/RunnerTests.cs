@@ -617,7 +617,7 @@ public sealed class RunnerTests
 
             await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(root)), "the held poll");
             StatusStore status = factory.Services.GetRequiredService<StatusStore>();
-            Assert.Null(status.Current.LastPoll);
+            Assert.Empty(status.Current.RootPolls);
             Assert.True(factory.Services.GetRequiredService<IReviewRunner>().TryStart(Alpha1));
             await WatcherRig.WaitFor(() => Task.FromResult(
                 status.Current.Runs.TryGetValue("claude/Alpha-1", out RunStatus? run) && run.EndedAt is not null), "the run's end");
