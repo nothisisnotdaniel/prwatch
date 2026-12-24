@@ -109,6 +109,7 @@ public sealed partial class UpdatesWebAppTests
             "wakeNote: \" The updater wakes every 15 minutes, so a check can come up to 15 minutes later.\",",
             "resultMissing: \"Last update: none yet.\",",
             "resultRefused: \"Can't read the last update result.\",",
+            "resultFolderNotPrivate: \"Can't read the last update result: the data folder must be private (mode 0700).\",",
             "resultLoadFailed: \"Can't load the last update result.\",",
             "updated: \"Last update: installed \",",
             "failed: \"Last update: \",",
@@ -132,6 +133,14 @@ public sealed partial class UpdatesWebAppTests
         Assert.Contains("data.state === \"missing\"", result, StringComparison.Ordinal);
         Assert.Contains("UpdateTexts.resultMissing", result, StringComparison.Ordinal);
         Assert.Contains("UpdateTexts.resultRefused", result, StringComparison.Ordinal);
+        Assert.Contains("data.state === \"folder_not_private\"", result, StringComparison.Ordinal);
+        Assert.Contains("UpdateTexts.resultFolderNotPrivate", result, StringComparison.Ordinal);
+        string lines = result.ReplaceLineEndings("\n");
+        int folderCase = lines.IndexOf("data.state === \"folder_not_private\"", StringComparison.Ordinal);
+        Assert.StartsWith("data.state === \"folder_not_private\") {\n    return UpdateTexts.resultFolderNotPrivate;",
+            lines[folderCase..], StringComparison.Ordinal);
+        Assert.Contains("if (data.state !== \"ok\") {\n    return UpdateTexts.resultRefused;", lines,
+            StringComparison.Ordinal);
         Assert.Contains("UpdateTexts.resultLoadFailed", result, StringComparison.Ordinal);
         Assert.Contains("updateVersion(data.version)", result, StringComparison.Ordinal);
         Assert.Contains("updateVersion(data.previous)", result, StringComparison.Ordinal);
@@ -179,6 +188,17 @@ public sealed partial class UpdatesWebAppTests
         {
             Assert.Contains("role=\"alert\"", StartTag(html, id), StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void Docs_NameTheFolderNotPrivateState_AndItsText()
+    {
+        string docs = RepoFiles.Read("docs/updates.md");
+        string flat = Regex.Replace(docs, "\\s+", " ");
+
+        Assert.Contains("`folder_not_private`", flat, StringComparison.Ordinal);
+        Assert.Contains("\"Can't read the last update result: the data folder must be private (mode 0700).\"", flat,
+            StringComparison.Ordinal);
     }
 
     [Fact]

@@ -38,8 +38,10 @@ Read-only, token-gated like every `/api/` path, `Cache-Control: no-store`, GET o
  "reason":null,"lastCheck":"2026-11-26T09:18:00Z"}
 ```
 
-- `state`: `ok`, `missing` (no `update-result.json`) or `refused`. Only `ok` fills `run`, `result`, `version`,
-  `previous` and `reason`; otherwise they are null. `lastCheck` is filled on its own.
+- `state`: `ok`, `missing` (no `update-result.json`), `folder_not_private` (the data folder is a folder of the user
+  but its mode is not exactly 0700) or `refused`. Only `ok` fills `run`, `result`, `version`, `previous` and
+  `reason`; otherwise they are null. `lastCheck` is filled on its own (null for `folder_not_private`, as the
+  `last-check` read fails the same folder check).
 - `update-result.json` (written by `scripts/updater.sh`): exactly four string keys, `run` (`YYYYMMDDTHHMMSSZ`, sent
   as ISO-8601 UTC), `result` and `version`, plus `previous` for `updated` or `reason` for `update_failed`
   (`check`, `no_answer`, `swap`, `bootstrap_failed`, `rollback_failed`). Versions match
@@ -51,12 +53,17 @@ Read-only, token-gated like every `/api/` path, `Cache-Control: no-store`, GET o
 Both files are read by `PrivateFileReader` in `UpdateInfo.cs`: the data folder (the token file's folder) is opened
 with `O_NOFOLLOW|O_DIRECTORY` and must be a folder of the user with mode 0700 on the opened descriptor (`fstat`);
 the file is opened with `openat` and `O_NOFOLLOW|O_NONBLOCK` and must be a regular file of the user with mode 0600
-on its descriptor; `update-result.json` is capped at 4 KiB. A link, another type, owner or mode, or a bigger file
-is `refused`. The folders above the data folder are followed as configured. Nothing on this route writes a file.
+on its descriptor; `update-result.json` is capped at 4 KiB. The folder is checked in this order: type, owner, mode.
+A data folder that passes the no-follow open, the type and the owner check but not the mode check is
+`folder_not_private`; a link, another type or owner of the folder, a file of another type, owner or mode, or a
+bigger file is `refused`. Every check stays: PRWatch never changes the folder's mode (RoomKit itself refuses a data
+folder that is not 0700), and the answer holds no path, mode value or file content. The folders above the data
+folder are followed as configured. Nothing on this route writes a file.
 
 ## Last result
 
 The page shows `updated` as "Last update: installed <version> (was <previous>) on <time>." and `update_failed` as
 "Last update: <version> failed on <time>" plus the fixed text of its reason. The page checks the versions and the
-time against the same patterns before it shows them. `missing` shows "Last update: none yet.", `refused` "Can't
-read the last update result." and a failed load "Can't load the last update result."
+time against the same patterns before it shows them. `missing` shows "Last update: none yet.", `folder_not_private`
+"Can't read the last update result: the data folder must be private (mode 0700).", `refused` and any unknown state
+"Can't read the last update result." and a failed load "Can't load the last update result."
