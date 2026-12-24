@@ -1666,6 +1666,10 @@ async function refresh() {
   } else if (!tokenViewShown()) {
     showMessage("home-status", Texts.unreachable);
   }
+  if (!hasToken() || tokenViewShown()) {
+    return;
+  }
+  await loadUpdateResult();
 }
 
 function stopRefresh() {
