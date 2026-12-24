@@ -70,7 +70,7 @@ public sealed class RestoreScriptTests : IDisposable
             "printf '%s\\n' \"$*\" >> '" + securityLog + "'\n" +
             "[ \"$1 $2 $3\" = \"find-generic-password -s prwatch-github-packages\" ] || exit 2\n" +
             "[ -f '" + keychain + "/user' ] || exit 44\n" +
-            "if [ \"${4:-}\" = \"-w\" ]; then [ -f '" + keychain + "/deny' ] && exit 51; cat '" + keychain + "/token'; exit 0; fi\n" +
+            "if [ \"${4:-}\" = \"-w\" ]; then [ -f '" + keychain + "/deny' ] && exit 51; [ -f '" + keychain + "/locked' ] && exit 36; cat '" + keychain + "/token'; exit 0; fi\n" +
             "printf 'keychain: \"/Users/x/Library/Keychains/login.keychain-db\"\\nclass: \"genp\"\\nattributes:\\n'\n" +
             "printf '    \"acct\"<blob>=\"%s\"\\n' \"$(cat '" + keychain + "/user')\"\n" +
             "printf '    \"svce\"<blob>=\"prwatch-github-packages\"\\n'\n");
@@ -177,16 +177,57 @@ public sealed class RestoreScriptTests : IDisposable
             return;
         }
 
+        AssertFailedKeychainRead("deny", 51);
+    }
+
+    [Fact]
+    public void LockedKeychain_FailsWithoutRunningDotnet_AndDoesNotFallBackToTheFile()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        AssertFailedKeychainRead("locked", 36);
+    }
+
+    [SupportedOSPlatform("macos")]
+    private void AssertFailedKeychainRead(string scene, int status)
+    {
         WriteKeychain(User, Token);
-        File.WriteAllText(Path.Combine(keychain, "deny"), "");
+        File.WriteAllText(Path.Combine(keychain, scene), "");
         WriteTokenFile(User + ":" + Token + "\n", UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         (int code, string stdout, string stderr) = RunScript([]);
 
+        string line = "The keychain did not hand out the token (prompt denied or cancelled, keychain locked, or no GUI "
+            + "session such as over SSH; security exit " + status + ").";
         Assert.Equal(1, code);
-        Assert.Contains("The keychain did not hand out the token (prompt denied?).", stderr, StringComparison.Ordinal);
+        Assert.Equal([line], stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.DoesNotContain("(prompt denied?)", stderr, StringComparison.Ordinal);
         Assert.True(!File.Exists(dotnetLog) || File.ReadAllText(dotnetLog).Length == 0);
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
+        Assert.Equal(User + ":" + Token + "\n", File.ReadAllText(tokenFile));
+        Assert.Equal(
+            [
+                "find-generic-password -s prwatch-github-packages",
+                "find-generic-password -s prwatch-github-packages",
+                "find-generic-password -s prwatch-github-packages -w",
+            ],
+            File.ReadAllLines(securityLog));
+    }
+
+    [Fact]
+    public void Readme_SaysTheRestoreNeedsAGuiSession()
+    {
+        string[] lines = RepoFiles.Read("README.md").Split('\n');
+        int setup = Array.FindIndex(lines, line => line.Contains("Run `scripts/restore.sh` once", StringComparison.Ordinal));
+        int end = Array.FindIndex(lines, setup + 1, line => line.Length == 0);
+
+        Assert.True(setup >= 0 && end > setup);
+        Assert.Contains(
+            lines[setup..end],
+            line => line.Contains("GUI session", StringComparison.Ordinal) && line.Contains("SSH", StringComparison.Ordinal));
     }
 
     [Fact]
