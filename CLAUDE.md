@@ -268,3 +268,5 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   which outcome gives which code and row text.
 - [Brake hint](docs/brake-hint.md): the PR row line while the token brake holds a Review, Merge or Cancel tap,
   the `brakeWait` field of `/api/prs` and its texts.
+- [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the
+  load replay command.
