@@ -160,6 +160,8 @@ public sealed partial class UpdatesWebAppTests
 
     // --- job 911: the last-check and next-due lines stay empty while the update settings failed to load ------
 
+    private static string Squash(string js) => Regex.Replace(js, "\\s+", " ");
+
     [Fact]
     public async Task ResultLoad_LeavesBothCheckLinesEmpty_AfterTheSettingsFailed()
     {
@@ -179,16 +181,16 @@ public sealed partial class UpdatesWebAppTests
 
         // The !data branch: with the flag set both lines are emptied, else the can't-load line shows as before.
         Assert.Contains(
-            "if (updateSettingsFailed) {\n      lastCheckLine.textContent = \"\";\n      nextCheckLine.textContent = \"\";\n"
-            + "    } else {\n      lastCheckLine.textContent = UpdateTexts.lastCheckFailed;\n"
-            + "      nextCheckLine.textContent = \"\";\n    }", failed, StringComparison.Ordinal);
+            "if (updateSettingsFailed) { lastCheckLine.textContent = \"\"; nextCheckLine.textContent = \"\"; "
+            + "} else { lastCheckLine.textContent = UpdateTexts.lastCheckFailed; "
+            + "nextCheckLine.textContent = \"\"; }", Squash(failed), StringComparison.Ordinal);
         Assert.Single(Regex.Matches(failed, "UpdateTexts\\.lastCheckFailed"));
         Assert.Contains("result.textContent = UpdateTexts.resultLoadFailed;", failed, StringComparison.Ordinal);
 
         // The success path: with the flag set both lines are emptied, else renderUpdateChecks runs as before.
         Assert.Contains(
-            "if (updateSettingsFailed) {\n    lastCheckLine.textContent = \"\";\n    nextCheckLine.textContent = \"\";\n"
-            + "  } else {\n    renderUpdateChecks(updateLastCheck);\n  }", success, StringComparison.Ordinal);
+            "if (updateSettingsFailed) { lastCheckLine.textContent = \"\"; nextCheckLine.textContent = \"\"; "
+            + "} else { renderUpdateChecks(updateLastCheck); }", Squash(success), StringComparison.Ordinal);
         Assert.Single(Regex.Matches(success, "renderUpdateChecks\\("));
         Assert.Contains("result.textContent = updateResultText(data);", success, StringComparison.Ordinal);
         Assert.DoesNotContain("renderUpdateChecks(", failed, StringComparison.Ordinal);
