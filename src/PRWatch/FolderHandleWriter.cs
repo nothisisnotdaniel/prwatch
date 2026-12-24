@@ -35,6 +35,11 @@ internal static class FolderHandleWriter
     /// <summary>True on macOS (x64, arm64) and on Linux glibc x64/arm64.</summary>
     public static bool IsSupported => Flags.Supported;
 
+    /// <summary>Test-only: called by both <see cref="ReadNoFollow(string, string, int)"/> overloads with the full
+    /// path <c>&lt;folder&gt;/&lt;fileName&gt;</c> after the name check passed and before the file is opened, so a
+    /// test can swap the file in that window. Null by default, and no production code sets it.</summary>
+    internal static Action<string>? BeforeOpen { get; set; }
+
     /// <summary>Writes <paramref name="bytes"/> to <c>&lt;root&gt;/&lt;folders…&gt;/&lt;fileName&gt;</c> as a new
     /// <c>0600</c> file (temp file <c>.&lt;fileName&gt;.&lt;32 hex&gt;.tmp</c>, <c>fsync</c>, <c>renameat</c>).
     /// <paramref name="openFolders"/> are opened as they are (no-follow); <paramref name="makeFolders"/> follow them
@@ -157,9 +162,11 @@ internal static class FolderHandleWriter
 
     /// <summary>Reads at most <paramref name="max"/> bytes of <c>&lt;folder&gt;/&lt;fileName&gt;</c> without following
     /// a symlink at either: the folder is opened with <c>O_NOFOLLOW | O_DIRECTORY</c>, the file relative to it with
-    /// <c>O_NOFOLLOW | O_NONBLOCK</c> (a FIFO never blocks) and only when it is a regular file. Returns the bytes, up
-    /// to <paramref name="max"/> + 1 so a caller can tell a longer file, or null when anything fails or the platform
-    /// is not supported.</summary>
+    /// <c>O_NOFOLLOW | O_NONBLOCK</c> (a FIFO never blocks) and only when its name is a regular file
+    /// (<c>fstatat</c>). The opened descriptor is then checked again with <c>fstat</c>, which decides: anything but a
+    /// regular file is closed unread and the result is null, so a file swapped between the name check and the open
+    /// (<see cref="BeforeOpen"/>) is never read. Returns the bytes, up to <paramref name="max"/> + 1 so a caller can
+    /// tell a longer file, or null when anything fails or the platform is not supported.</summary>
     public static byte[]? ReadNoFollow(string folderPath, string fileName, int max)
     {
         ArgumentNullException.ThrowIfNull(folderPath);
@@ -170,12 +177,13 @@ internal static class FolderHandleWriter
         }
 
         int folder = Open(folderPath, Flags.ReadOnly | Flags.Directory | Flags.NoFollow | Flags.CloseOnExec, 0);
-        return folder < 0 ? null : ReadAndClose(folder, fileName, max);
+        return folder < 0 ? null : ReadAndClose(folder, folderPath, [], fileName, max);
     }
 
     /// <summary>As <see cref="ReadNoFollow(string, string, int)"/> for
     /// <c>&lt;root&gt;/&lt;folders…&gt;/&lt;fileName&gt;</c>: every folder below the root is opened no-follow relative
-    /// to its parent's descriptor, the root as it is.</summary>
+    /// to its parent's descriptor, the root as it is. The file is checked on its name and again with <c>fstat</c>
+    /// on the opened descriptor, and <see cref="BeforeOpen"/> is called between the two, as there.</summary>
     public static byte[]? ReadNoFollow(string root, string[] folders, string fileName, int max)
     {
         ArgumentNullException.ThrowIfNull(root);
@@ -199,16 +207,25 @@ internal static class FolderHandleWriter
             folder = next;
         }
 
-        return folder < 0 ? null : ReadAndClose(folder, fileName, max);
+        return folder < 0 ? null : ReadAndClose(folder, root, folders, fileName, max);
     }
 
-    private static byte[]? ReadAndClose(int folder, string fileName, int max)
+    /// <summary>Reads <paramref name="fileName"/> in <paramref name="folder"/> and closes the folder.
+    /// <paramref name="basePath"/> and <paramref name="folders"/> only name the file for <see cref="BeforeOpen"/>,
+    /// and that path is built only when the hook is set.</summary>
+    private static byte[]? ReadAndClose(int folder, string basePath, string[] folders, string fileName, int max)
     {
         try
         {
             if (!IsRegular(folder, fileName))
             {
                 return null;
+            }
+
+            Action<string>? beforeOpen = BeforeOpen;
+            if (beforeOpen is not null)
+            {
+                beforeOpen(Path.Combine([basePath, .. folders, fileName]));
             }
 
             int file = OpenAt(folder, fileName, Flags.ReadOnly | Flags.NoFollow | Flags.NonBlock | Flags.CloseOnExec, 0);
@@ -219,6 +236,12 @@ internal static class FolderHandleWriter
 
             try
             {
+                // The name may have been swapped since the check above: the opened descriptor decides.
+                if (!IsRegularDescriptor(file))
+                {
+                    return null;
+                }
+
                 byte[] buffer = new byte[max + 1];
                 int total = 0;
                 while (total < buffer.Length)
@@ -259,6 +282,17 @@ internal static class FolderHandleWriter
     {
         byte[] buffer = new byte[Flags.StatSize];
         return Stat(folder, name, buffer) == 0 && (ModeOf(buffer) & TypeMask) == TypeRegular;
+    }
+
+    private static bool IsRegularDescriptor(int file)
+    {
+        byte[] buffer = new byte[Flags.StatSize];
+        return DescriptorStat(file, buffer) == 0 && (ModeOf(buffer) & TypeMask) == TypeRegular;
+    }
+
+    private static int DescriptorStat(int file, byte[] buffer)
+    {
+        return Flags.MacInode64Symbol ? FstatInode64(file, buffer) : Fstat(file, buffer);
     }
 
     private static int ModeOf(byte[] buffer)
@@ -339,7 +373,8 @@ internal static class FolderHandleWriter
         {
             // <sys/fcntl.h>: O_RDONLY 0, O_WRONLY 0x1, O_NONBLOCK 0x4, O_CREAT 0x200, O_EXCL 0x800, O_NOFOLLOW 0x100,
             // O_DIRECTORY 0x100000, O_CLOEXEC 0x1000000; AT_SYMLINK_NOFOLLOW 0x20.
-            // struct stat (64-bit inode, the only layout on arm64 and the fstatat$INODE64 symbol on x64):
+            // struct stat (64-bit inode, the only layout on arm64 and the fstatat$INODE64 and fstat$INODE64
+            // symbols on x64):
             // st_dev int32 at 0, st_mode uint16 at 4, ..., 144 bytes in all.
             return new Layout(true, ReadOnly: 0, WriteOnly: 0x1, Create: 0x200, Exclusive: 0x800, NoFollow: 0x100,
                 NonBlock: 0x4, Directory: 0x100000, CloseOnExec: 0x1000000, SymlinkNoFollow: 0x20, StatSize: 144, ModeOffset: 4,
@@ -404,6 +439,12 @@ internal static class FolderHandleWriter
     [DllImport("libc", EntryPoint = "fstatat$INODE64", SetLastError = true)]
     private static extern int FstatatInode64(int folder, [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
         [Out] byte[] buffer, int flags);
+
+    [DllImport("libc", EntryPoint = "fstat", SetLastError = true)]
+    private static extern int Fstat(int file, [Out] byte[] buffer);
+
+    [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
+    private static extern int FstatInode64(int file, [Out] byte[] buffer);
 
     [DllImport("libc", EntryPoint = "write", SetLastError = true)]
     private static extern nint WriteBytes(int file, byte[] bytes, nint count);
