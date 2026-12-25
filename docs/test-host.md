@@ -30,6 +30,15 @@ production behaviour is unchanged: the app starts one host for its whole life.
   HostBuildTimeout ..."), never passes. A build error is rethrown as it is.
 - `StallHostBuild` (test-only) blocks the build inside `Build()` until the factory is disposed; dispose releases
   it and disposes a host that finished late. `HostStartTests` covers both.
+- The stall ends safely (job 953). The build thread enters and leaves the wait under a lock. `Dispose` first
+  closes the stall, so a thread that has not reached it yet skips the wait and stops that build (its factory is
+  gone, so nothing would dispose the host). Then it releases the event, waits at most `HostBuildTimeout` for the
+  thread to leave the wait, and only then disposes the event. A thread still in the wait after that keeps the
+  event undisposed, so no thread ever waits on a disposed event (`ObjectDisposedException`).
+- A factory that is never disposed ends its stall on its own 5 s (`StallGrace`) after `CreateHost` has thrown its
+  timeout, never earlier. The 2 min `StallLimit` stays only as a backstop.
+- Test-only hooks: `BeforeStall` runs on the build thread just before the stall, and `StallEnded` completes when
+  the thread has left or skipped the stall, faulted with any exception thrown there.
 
 ## Load replay
 
