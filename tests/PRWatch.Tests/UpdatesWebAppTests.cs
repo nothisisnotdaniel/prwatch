@@ -88,7 +88,7 @@ public sealed partial class UpdatesWebAppTests
         Assert.Contains("note.textContent = " + text + ";", onError, StringComparison.Ordinal);
         Assert.True(onError.IndexOf(revert, StringComparison.Ordinal)
             < onError.IndexOf("note.textContent", StringComparison.Ordinal), "revert before the text");
-        Assert.Contains("  " + textLine, WebAppTests.Body(app, "const UpdateTexts ="), StringComparison.Ordinal);
+        AssertEntry(textLine, WebAppTests.Body(app, "const UpdateTexts ="));
     }
 
     [Fact]
@@ -115,12 +115,12 @@ public sealed partial class UpdatesWebAppTests
             "failed: \"Last update: \",",
         })
         {
-            Assert.Contains("  " + line, texts, StringComparison.Ordinal);
+            AssertEntry(line, texts);
         }
 
         foreach (string reason in new[] { "check", "no_answer", "swap", "bootstrap_failed", "rollback_failed" })
         {
-            Assert.Contains("  " + reason + ": \"", reasons, StringComparison.Ordinal);
+            AssertEntry(reason + ": \"", reasons);
         }
 
         string checks = WebAppTests.Body(app, "function renderUpdateChecks(lastCheck)");
@@ -135,11 +135,12 @@ public sealed partial class UpdatesWebAppTests
         Assert.Contains("UpdateTexts.resultRefused", result, StringComparison.Ordinal);
         Assert.Contains("data.state === \"folder_not_private\"", result, StringComparison.Ordinal);
         Assert.Contains("UpdateTexts.resultFolderNotPrivate", result, StringComparison.Ordinal);
-        string lines = result.ReplaceLineEndings("\n");
-        int folderCase = lines.IndexOf("data.state === \"folder_not_private\"", StringComparison.Ordinal);
-        Assert.StartsWith("data.state === \"folder_not_private\") {\n    return UpdateTexts.resultFolderNotPrivate;",
-            lines[folderCase..], StringComparison.Ordinal);
-        Assert.Contains("if (data.state !== \"ok\") {\n    return UpdateTexts.resultRefused;", lines,
+        string flatResult = Squash(result);
+        int folderCase = flatResult.IndexOf(Squash("data.state === \"folder_not_private\""), StringComparison.Ordinal);
+        Assert.True(folderCase >= 0, "the folder_not_private case");
+        Assert.StartsWith(Squash("data.state === \"folder_not_private\") { return UpdateTexts.resultFolderNotPrivate;"),
+            flatResult[folderCase..], StringComparison.Ordinal);
+        Assert.Contains(Squash("if (data.state !== \"ok\") { return UpdateTexts.resultRefused;"), flatResult,
             StringComparison.Ordinal);
         Assert.Contains("UpdateTexts.resultLoadFailed", result, StringComparison.Ordinal);
         Assert.Contains("updateVersion(data.version)", result, StringComparison.Ordinal);
@@ -160,39 +161,48 @@ public sealed partial class UpdatesWebAppTests
 
     // --- job 911: the last-check and next-due lines stay empty while the update settings failed to load ------
 
-    private static string Squash(string js) => Regex.Replace(js, "\\s+", " ");
+    /// <summary>The text with all whitespace removed, as <c>WebAppTests.AssertFlat</c> compares it, so no assert
+    /// depends on the line breaks or indentation of <c>app.js</c>.</summary>
+    private static string Squash(string js) => Regex.Replace(js, "\\s+", "");
+
+    /// <summary>The object body holds <paramref name="entry"/> as an entry of its own: compared without whitespace
+    /// and preceded by the body's start or a comma, so <c>failed:</c> never matches inside
+    /// <c>resultLoadFailed:</c>.</summary>
+    private static void AssertEntry(string entry, string body) =>
+        Assert.Matches("(^|,)" + Regex.Escape(Squash(entry)), Squash(body));
 
     [Fact]
     public async Task ResultLoad_LeavesBothCheckLinesEmpty_AfterTheSettingsFailed()
     {
         string app = await Fetch("/app.js");
-        string body = WebAppTests.Body(app, "async function loadUpdateResult()").ReplaceLineEndings("\n");
+        string body = Squash(WebAppTests.Body(app, "async function loadUpdateResult()"));
 
-        Assert.Contains("const lastCheckLine = document.getElementById(\"updates-last-check\");", body,
+        Assert.Contains(Squash("const lastCheckLine = document.getElementById(\"updates-last-check\");"), body,
             StringComparison.Ordinal);
-        Assert.Contains("const nextCheckLine = document.getElementById(\"updates-next-check\");", body,
+        Assert.Contains(Squash("const nextCheckLine = document.getElementById(\"updates-next-check\");"), body,
             StringComparison.Ordinal);
 
-        int failStart = body.IndexOf("if (!data) {", StringComparison.Ordinal);
-        int failEnd = body.IndexOf("return;\n  }", failStart, StringComparison.Ordinal);
+        // The !data branch ends at its first "return;}" (no whitespace): its nested if and else hold no return.
+        int failStart = body.IndexOf(Squash("if (!data) {"), StringComparison.Ordinal);
+        int failEnd = failStart < 0 ? -1 : body.IndexOf("return;}", failStart, StringComparison.Ordinal);
         Assert.True(failStart >= 0 && failEnd > failStart, "the !data branch");
         string failed = body[failStart..failEnd];
         string success = body[failEnd..];
 
         // The !data branch: with the flag set both lines are emptied, else the can't-load line shows as before.
-        Assert.Contains(
+        Assert.Contains(Squash(
             "if (updateSettingsFailed) { lastCheckLine.textContent = \"\"; nextCheckLine.textContent = \"\"; "
             + "} else { lastCheckLine.textContent = UpdateTexts.lastCheckFailed; "
-            + "nextCheckLine.textContent = \"\"; }", Squash(failed), StringComparison.Ordinal);
+            + "nextCheckLine.textContent = \"\"; }"), failed, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(failed, "UpdateTexts\\.lastCheckFailed"));
-        Assert.Contains("result.textContent = UpdateTexts.resultLoadFailed;", failed, StringComparison.Ordinal);
+        Assert.Contains(Squash("result.textContent = UpdateTexts.resultLoadFailed;"), failed, StringComparison.Ordinal);
 
         // The success path: with the flag set both lines are emptied, else renderUpdateChecks runs as before.
-        Assert.Contains(
+        Assert.Contains(Squash(
             "if (updateSettingsFailed) { lastCheckLine.textContent = \"\"; nextCheckLine.textContent = \"\"; "
-            + "} else { renderUpdateChecks(updateLastCheck); }", Squash(success), StringComparison.Ordinal);
+            + "} else { renderUpdateChecks(updateLastCheck); }"), success, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(success, "renderUpdateChecks\\("));
-        Assert.Contains("result.textContent = updateResultText(data);", success, StringComparison.Ordinal);
+        Assert.Contains(Squash("result.textContent = updateResultText(data);"), success, StringComparison.Ordinal);
         Assert.DoesNotContain("renderUpdateChecks(", failed, StringComparison.Ordinal);
         Assert.DoesNotContain("UpdateTexts.lastCheckFailed", success, StringComparison.Ordinal);
 
@@ -207,9 +217,11 @@ public sealed partial class UpdatesWebAppTests
     public async Task SettingsLoad_SetsTheFailedFlag()
     {
         string app = await Fetch("/app.js");
-        string body = WebAppTests.Body(app, "async function loadUpdateSettings()").ReplaceLineEndings("\n");
+        string body = WebAppTests.Body(app, "async function loadUpdateSettings()");
 
-        Assert.Contains("\nlet updateSettingsFailed = false;\n", app.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        // One declaration in the whole file, compared without whitespace.
+        Assert.Single(Regex.Matches(Squash(app), Regex.Escape(Squash("let updateSettingsFailed = false;"))));
+        Assert.Single(Regex.Matches(Squash(app), Regex.Escape("letupdateSettingsFailed")));
 
         // Each failure branch (failed fetch; non-OK answer or unreadable JSON) sets the flag beside loadFailed.
         string[] branches = body.Split("return;", StringSplitOptions.None);
@@ -238,16 +250,47 @@ public sealed partial class UpdatesWebAppTests
     public async Task Refresh_ReloadsTheUpdateResult_NotTheSettings()
     {
         string app = await Fetch("/app.js");
-        string body = WebAppTests.Body(app, "async function refresh()");
+        AssertRefreshChecks(WebAppTests.Body(app, "async function refresh()"));
+    }
 
-        int guard = body.IndexOf("if (!hasToken() || tokenViewShown()) {", StringComparison.Ordinal);
+    /// <summary>Job 960 (AC-2, AC-6): with the second token guard removed in memory the refresh checks fail, so
+    /// a change that drops it fails <see cref="Refresh_ReloadsTheUpdateResult_NotTheSettings"/>.</summary>
+    [Fact]
+    public async Task RefreshChecks_Fail_WithoutTheSecondTokenGuard()
+    {
+        string app = await Fetch("/app.js");
+        string body = Squash(WebAppTests.Body(app, "async function refresh()"));
+        string guard = Squash(RefreshGuard + " return; }");
+
+        AssertRefreshChecks(body);
+        int second = body.LastIndexOf(guard, StringComparison.Ordinal);
+        Assert.True(second > body.IndexOf(guard, StringComparison.Ordinal), "two guards in the real body");
+        string withoutSecond = body.Remove(second, guard.Length);
+
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertRefreshChecks(withoutSecond));
+    }
+
+    private const string RefreshGuard = "if (!hasToken() || tokenViewShown()) {";
+
+    /// <summary>The checks on the <c>refresh()</c> body, compared without whitespace: the token guard twice,
+    /// <c>loadUpdateResult()</c> after the <c>Promise.all</c> line and after the second guard, and no settings
+    /// load.</summary>
+    private static void AssertRefreshChecks(string refreshBody)
+    {
+        string body = Squash(refreshBody);
+        string guard = Squash(RefreshGuard);
+        string all = Squash("const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);");
+
+        Assert.Equal(2, Regex.Count(body, Regex.Escape(guard)));
+        int first = body.IndexOf(guard, StringComparison.Ordinal);
+        int second = body.IndexOf(guard, first + guard.Length, StringComparison.Ordinal);
+        int promise = body.IndexOf(all, StringComparison.Ordinal);
         int result = body.IndexOf("loadUpdateResult()", StringComparison.Ordinal);
-        Assert.True(guard >= 0, "token guard");
-        Assert.True(result > guard, "loadUpdateResult() after the token guard");
+        Assert.True(promise > first, "the Promise.all line after the first token guard");
+        Assert.True(second > promise, "the second token guard after the Promise.all line");
+        Assert.True(result > second, "loadUpdateResult() after the Promise.all line and the second token guard");
         Assert.DoesNotContain("loadUpdateSettings()", body, StringComparison.Ordinal);
         Assert.DoesNotContain("loadUpdates()", body, StringComparison.Ordinal);
-        Assert.Contains("const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);", body,
-            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -274,6 +317,7 @@ public sealed partial class UpdatesWebAppTests
             Assert.Contains("role=\"status\"", StartTag(html, id), StringComparison.Ordinal);
         }
 
+        // 28 is the role="alert" count on the page before job 905; a new alert region on the page changes it.
         Assert.Equal(28, Regex.Count(html, "role=\"alert\""));
         foreach (string id in new[] { "updates-error", "auto-update-error", "update-channel-error",
             "update-interval-error", "settings-error" })
