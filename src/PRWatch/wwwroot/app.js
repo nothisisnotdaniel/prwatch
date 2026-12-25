@@ -1428,10 +1428,10 @@ function updateVersion(value) {
 }
 
 // The data folder path of a folder_not_private answer: an absolute path of at most 1024 characters with no control
-// character, else null.
+// or format character, else null.
 function updateFolder(value) {
   return typeof value === "string" && value.startsWith("/") && value.length <= 1024
-    && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
+    && !/[\p{Cc}\p{Cf}]/u.test(value) ? value : null;
 }
 
 // The value in single quotes for a POSIX shell, each ' written as '\''.
