@@ -1501,7 +1501,7 @@ function updateResultText(data) {
   if (data.state === "folder_not_private") {
     const folder = updateFolder(data.folder);
     return folder !== null
-      ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder) + "."
+      ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder)
       : UpdateTexts.resultFolderNotPrivateUnknown;
   }
   if (data.state !== "ok") {
