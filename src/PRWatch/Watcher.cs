@@ -794,6 +794,7 @@ internal sealed class Watcher : BackgroundService
         // True when something is at <root>/factory/jobs/<id>/state.json that the no-follow read refused: a link on
         // any component, or the file itself in any form. False when a component is missing. A failed check counts
         // as present.
+        // Existence check only (lstat per component): the path is never opened by name here, so do not reuse it for reads.
         static bool Present(string root, string id)
         {
             try
