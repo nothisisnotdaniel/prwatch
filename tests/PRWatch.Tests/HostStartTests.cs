@@ -55,8 +55,18 @@ public sealed class HostStartTests
     {
         for (int round = 0; round < 20; round++)
         {
-            PrWatchFactory factory = new() { HostBuildTimeout = TimeSpan.FromSeconds(2), StallHostBuild = true };
+            using ManualResetEventSlim beforeStall = new(initialState: false);
+            PrWatchFactory factory = new()
+            {
+                HostBuildTimeout = TimeSpan.FromSeconds(2),
+                StallHostBuild = true,
+                BeforeStall = beforeStall.Set,
+            };
             Assert.Throws<TimeoutException>(() => factory.CreateClient());
+            Assert.True(beforeStall.Wait(TimeSpan.FromSeconds(30)), $"round {round}: BeforeStall was never entered");
+            Assert.True(
+                ((IAsyncResult)factory.StallEntered).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30)),
+                $"round {round}: the build thread never entered the stall");
 
             Exception? failure = Record.Exception(factory.Dispose);
 

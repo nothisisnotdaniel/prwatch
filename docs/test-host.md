@@ -39,6 +39,7 @@ production behaviour is unchanged: the app starts one host for its whole life.
   timeout, never earlier. The 2 min `StallLimit` stays only as a backstop.
 - Test-only hooks: `BeforeStall` runs on the build thread just before the stall, and `StallEnded` completes when
   the thread has left or skipped the stall, faulted with any exception thrown there.
+  `StallEntered` completes once the build thread is inside the stall, so a test can wait for it before `Dispose`.
 
 ## Load replay
 
