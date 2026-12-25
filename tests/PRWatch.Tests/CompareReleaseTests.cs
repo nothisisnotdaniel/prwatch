@@ -50,14 +50,14 @@ public sealed class CompareReleaseTests : IDisposable
     [InlineData("bytes", "file bytes differ: \"" + Top + "/PRWatch\"")]
     [InlineData("exec", "mode differs: \"" + Top + "/PRWatch\"")]
     [InlineData("user-exec", "mode differs: \"" + Top + "/PRWatch\"")]
-    [InlineData("setuid", "mode differs: \"" + Top + "/PRWatch\"")]
-    [InlineData("setgid", "mode differs: \"" + Top + "/PRWatch\"")]
-    [InlineData("group-write", "mode differs: \"" + Top + "/PRWatch\"")]
-    [InlineData("other-write", "mode differs: \"" + Top + "/PRWatch\"")]
+    [InlineData("setuid", "downloaded has a member with an unsafe mode 4755: \"" + Top + "/PRWatch\"")]
+    [InlineData("setgid", "downloaded has a member with an unsafe mode 2755: \"" + Top + "/PRWatch\"")]
+    [InlineData("group-write", "downloaded has a member with an unsafe mode 0775: \"" + Top + "/PRWatch\"")]
+    [InlineData("other-write", "downloaded has a member with an unsafe mode 0757: \"" + Top + "/PRWatch\"")]
     [InlineData("group-exec", "mode differs: \"" + Top + "/PRWatch\"")]
     [InlineData("other-exec", "mode differs: \"" + Top + "/PRWatch\"")]
-    [InlineData("dir-sticky", "mode differs: \"" + Top + "/wwwroot\"")]
-    [InlineData("dir-other-write", "mode differs: \"" + Top + "/wwwroot\"")]
+    [InlineData("dir-sticky", "downloaded has a member with an unsafe mode 1755: \"" + Top + "/wwwroot\"")]
+    [InlineData("dir-other-write", "downloaded has a member with an unsafe mode 0757: \"" + Top + "/wwwroot\"")]
     [InlineData("type", "member type differs: \"" + Top + "/wwwroot/index.html\"")]
     [InlineData("symlink", "downloaded has a symlink: \"" + Top + "/link\"")]
     [InlineData("hardlink", "downloaded has a hard link or device: \"" + Top + "/hard\"")]
@@ -187,20 +187,76 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal(line + "\n", error);
     }
 
+    [Theory]
+    [MemberData(nameof(UnsafeBitCases))]
+    public void UnsafeBitOnOneSide_FailsNamingThatSideAndTheMode(string side, UnixFileMode bit, string member)
+    {
+        List<Member> built = Base();
+        List<Member> downloaded = Base();
+        SetMode(side == "built" ? built : downloaded, member, ExecMode | bit);
+
+        (int code, string output, string error) = Compare(built, downloaded);
+
+        string mode = Convert.ToString((int)(ExecMode | bit), 8).PadLeft(4, '0');
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+        Assert.Equal(side + " has a member with an unsafe mode " + mode + ": \"" + member + "\"\n", error);
+    }
+
+    public static TheoryData<string, UnixFileMode, string> UnsafeBitCases()
+    {
+        TheoryData<string, UnixFileMode, string> cases = [];
+        foreach (string side in new[] { "built", "downloaded" })
+        {
+            foreach (UnixFileMode bit in new[]
+            {
+                UnixFileMode.SetUser, UnixFileMode.SetGroup, UnixFileMode.StickyBit, UnixFileMode.GroupWrite,
+                UnixFileMode.OtherWrite,
+            })
+            {
+                foreach (string member in new[] { Top + "/PRWatch", Top + "/wwwroot" })
+                {
+                    cases.Add(side, bit, member);
+                }
+            }
+        }
+
+        return cases;
+    }
+
     [Fact]
-    public void SameUnusualModesOnBothSides_Pass()
+    public void SameUnsafeModeOnBothSides_FailsNamingBuilt()
     {
         List<Member> built = Base();
         List<Member> downloaded = Base();
         foreach (List<Member> members in new[] { built, downloaded })
         {
             SetMode(members, Top + "/PRWatch", ExecMode | UnixFileMode.GroupWrite);
-            SetMode(members, Top + "/wwwroot", ExecMode | UnixFileMode.StickyBit);
-            SetMode(members, Top + "/wwwroot/index.html", FileMode | UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.OtherWrite);
         }
 
         (int code, string output, string error) = Compare(built, downloaded);
 
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+        Assert.Equal("built has a member with an unsafe mode 0775: \"" + Top + "/PRWatch\"\n", error);
+    }
+
+    [Fact]
+    public void ShippedModes_Pass()
+    {
+        UnixFileMode userOnlyExec = FileMode | UnixFileMode.UserExecute;
+        List<Member> built = Base();
+        List<Member> downloaded = Base();
+        foreach (List<Member> members in new[] { built, downloaded })
+        {
+            members.Add(File(Top + "/createdump", "dump\n", userOnlyExec));
+        }
+
+        (int code, string output, string error) = Compare(built, downloaded);
+
+        Assert.Equal("755", Convert.ToString((int)ExecMode, 8));
+        Assert.Equal("744", Convert.ToString((int)userOnlyExec, 8));
+        Assert.Equal("644", Convert.ToString((int)FileMode, 8));
         Assert.Equal(0, code);
         Assert.Equal("", output);
         Assert.Equal("", error);
@@ -221,7 +277,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal("", output);
         Assert.Equal("", error);
         Assert.Equal(1, setuidCode);
-        Assert.Equal("mode differs: \"" + Top + "/PRWatch\"\n", setuidError);
+        Assert.Equal("downloaded has a member with an unsafe mode 4755: \"" + Top + "/PRWatch\"\n", setuidError);
     }
 
     [Theory]

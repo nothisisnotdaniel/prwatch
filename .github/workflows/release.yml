@@ -13,7 +13,8 @@
 #   that download as the job output tarball_sha256, and compares the two tarballs member by member with
 #   .github/scripts/compare-release.py (same names, types, modes and bytes; in
 #   PRWatch.staticwebassets.endpoints.json only the Last-Modified header values, which come from file times, may
-#   differ). It fails, and nothing is released, unless the downloaded tarball holds what verify built itself.
+#   differ; no member of either tarball, file or directory, may have a setuid, setgid, sticky, group- or
+#   other-write bit). It fails, and nothing is released, unless the downloaded tarball holds what verify built itself.
 # - release needs version, macos and verify. It downloads the artifact, checks that dist/ holds exactly the
 #   tarball and that its hash is both the one macos reported and the one verify computed, then sums, attests and
 #   publishes it. Only this job may attest (id-token and attestations: write), and only it and prune have

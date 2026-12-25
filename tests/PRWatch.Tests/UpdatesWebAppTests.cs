@@ -143,7 +143,7 @@ public sealed partial class UpdatesWebAppTests
         Assert.True(folderCase >= 0, "the folder_not_private case");
         Assert.StartsWith(
             Squash("data.state === \"folder_not_private\") { const folder = updateFolder(data.folder); "
-                + "return folder !== null ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder) + \".\" "
+                + "return folder !== null ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder) "
                 + ": UpdateTexts.resultFolderNotPrivateUnknown; }"),
             flatResult[folderCase..], StringComparison.Ordinal);
         Assert.Contains(Squash("if (data.state !== \"ok\") { return UpdateTexts.resultRefused;"), flatResult,
@@ -340,7 +340,8 @@ public sealed partial class UpdatesWebAppTests
 
         Assert.Contains("`folder_not_private`", flat, StringComparison.Ordinal);
         Assert.Contains("\"Can't read the last update result: the data folder must be private (mode 0700). Run: "
-            + "chmod 700 '<folder>'.\"", flat, StringComparison.Ordinal);
+            + "chmod 700 '<folder>'\" (no full stop after the closing quote", flat, StringComparison.Ordinal);
+        Assert.DoesNotContain("'<folder>'.", flat, StringComparison.Ordinal);
         Assert.Contains("\"Can't read the last update result: the data folder must be private (mode 0700). Run "
             + "chmod 700 on PRWatch's data folder.\"", flat, StringComparison.Ordinal);
         Assert.Contains("`folder`", flat, StringComparison.Ordinal);
