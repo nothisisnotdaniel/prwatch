@@ -375,6 +375,36 @@ public sealed class ActiveJobsNoFollowTests
         Assert.Equal(("game", "factory", 1), (call.Root, call.Project, call.Number));
     }
 
+    // --- 954 round 3: a folder that cannot be searched or listed fails closed ------------------------
+
+    [Theory]
+    [InlineData("job-folder")]
+    [InlineData("jobs-folder")]
+    public async Task Folder_WithoutPermissions_FailsClosed(string which)
+    {
+        if (!FolderHandleWriter.IsSupported || OperatingSystem.IsWindows() || Geteuid() == 0)
+        {
+            return;
+        }
+
+        using WatcherRig rig = new();
+        rig.Job("1-a", "{\"project\":\"Beta\",\"stage\":\"done\"}");
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        string jobs = Path.Combine(rig.Root, "factory", "jobs");
+        string locked = which == "job-folder" ? Path.Combine(jobs, "1-a") : jobs;
+        File.SetUnixFileMode(locked, UnixFileMode.None);
+        try
+        {
+            await rig.Poll();
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        AssertBusy(rig);
+    }
+
     /// <summary>Puts an unreadable <c>factory/jobs/&lt;id&gt;/state.json</c> into <paramref name="root"/>: a FIFO, a
     /// folder, a dangling link or a 70 KiB file naming Alpha active, with <see cref="Marker"/> in it.</summary>
     private static void Unreadable(string root, string id, string kind)
@@ -420,6 +450,9 @@ public sealed class ActiveJobsNoFollowTests
         ReviewPick call = Assert.Single(rig.Runner.Calls);
         Assert.Equal(("Alpha", 1), (call.Project, call.Number));
     }
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint Geteuid();
 
     [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
     private static extern int Mkfifo([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int mode);

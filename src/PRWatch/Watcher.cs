@@ -733,7 +733,7 @@ internal sealed class Watcher : BackgroundService
                 return all;
             }
 
-            if (!jobs.Exists)
+            if (LinkAt(jobs.FullName) is null)
             {
                 return active;
             }
@@ -792,9 +792,10 @@ internal sealed class Watcher : BackgroundService
         return active;
 
         // True when something is at <root>/factory/jobs/<id>/state.json that the no-follow read refused: a link on
-        // any component, or the file itself in any form. False when a component is missing. A failed check counts
-        // as present.
-        // Existence check only (lstat per component): the path is never opened by name here, so do not reuse it for reads.
+        // any component, or the file itself in any form. False when a component is missing. A failed check (for
+        // example a job folder that cannot be searched) counts as present.
+        // Existence check only (lstat per component): the path is never opened by name here, so do not reuse it
+        // for reads.
         static bool Present(string root, string id)
         {
             try
@@ -822,24 +823,22 @@ internal sealed class Watcher : BackgroundService
             }
         }
 
-        // No follow on the last component: true for a link (dangling or not), null when nothing is there, false
-        // for anything else. A failure other than a missing path throws.
+        // No follow on the last component (lstat through File.GetAttributes): true for a link (dangling or not),
+        // null when nothing is there, false for anything else. Any other failure, such as a parent folder that
+        // cannot be searched, throws, so the callers count it as busy instead of missing.
         static bool? LinkAt(string path)
         {
+            FileAttributes attributes;
             try
             {
-                FileInfo info = new(path);
-                if (info.LinkTarget is not null)
-                {
-                    return true;
-                }
-
-                return info.Exists || Directory.Exists(path) ? false : null;
+                attributes = File.GetAttributes(path);
             }
             catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
                 return null;
             }
+
+            return (attributes & FileAttributes.ReparsePoint) != 0 || new FileInfo(path).LinkTarget is not null;
         }
     }
 
