@@ -109,7 +109,10 @@ public sealed partial class UpdatesWebAppTests
             "wakeNote: \" The updater wakes every 15 minutes, so a check can come up to 15 minutes later.\",",
             "resultMissing: \"Last update: none yet.\",",
             "resultRefused: \"Can't read the last update result.\",",
-            "resultFolderNotPrivate: \"Can't read the last update result: the data folder must be private (mode 0700).\",",
+            "resultFolderNotPrivate: \"Can't read the last update result: the data folder must be private (mode 0700). "
+                + "Run: chmod 700 \",",
+            "resultFolderNotPrivateUnknown: \"Can't read the last update result: the data folder must be private "
+                + "(mode 0700). Run chmod 700 on PRWatch's data folder.\",",
             "resultLoadFailed: \"Can't load the last update result.\",",
             "updated: \"Last update: installed \",",
             "failed: \"Last update: \",",
@@ -137,7 +140,10 @@ public sealed partial class UpdatesWebAppTests
         Assert.Contains("UpdateTexts.resultFolderNotPrivate", result, StringComparison.Ordinal);
         string lines = result.ReplaceLineEndings("\n");
         int folderCase = lines.IndexOf("data.state === \"folder_not_private\"", StringComparison.Ordinal);
-        Assert.StartsWith("data.state === \"folder_not_private\") {\n    return UpdateTexts.resultFolderNotPrivate;",
+        Assert.StartsWith(
+            "data.state === \"folder_not_private\") {\n    const folder = updateFolder(data.folder);\n"
+            + "    return folder !== null\n      ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder) + \".\"\n"
+            + "      : UpdateTexts.resultFolderNotPrivateUnknown;\n  }",
             lines[folderCase..], StringComparison.Ordinal);
         Assert.Contains("if (data.state !== \"ok\") {\n    return UpdateTexts.resultRefused;", lines,
             StringComparison.Ordinal);
@@ -289,7 +295,38 @@ public sealed partial class UpdatesWebAppTests
         string flat = Regex.Replace(docs, "\\s+", " ");
 
         Assert.Contains("`folder_not_private`", flat, StringComparison.Ordinal);
-        Assert.Contains("\"Can't read the last update result: the data folder must be private (mode 0700).\"", flat,
+        Assert.Contains("\"Can't read the last update result: the data folder must be private (mode 0700). Run: "
+            + "chmod 700 '<folder>'.\"", flat, StringComparison.Ordinal);
+        Assert.Contains("\"Can't read the last update result: the data folder must be private (mode 0700). Run "
+            + "chmod 700 on PRWatch's data folder.\"", flat, StringComparison.Ordinal);
+        Assert.Contains("`folder`", flat, StringComparison.Ordinal);
+        Assert.Contains("no path except `folder` for `folder_not_private`", flat, StringComparison.Ordinal);
+    }
+
+    /// <summary>Job 961, AC-1, AC-2, AC-6: the folder_not_private text names the checked data folder in a
+    /// single-quoted <c>chmod 700</c> command.</summary>
+    [Fact]
+    public async Task App_ChecksAndQuotesTheDataFolder_ForTheFolderNotPrivateText()
+    {
+        string app = await Fetch("/app.js");
+        string texts = WebAppTests.Body(app, "const UpdateTexts =");
+        Assert.Contains("Run: chmod 700 \",", texts, StringComparison.Ordinal);
+        Assert.Contains("Run chmod 700 on PRWatch's data folder.\",", texts, StringComparison.Ordinal);
+
+        string folder = WebAppTests.Body(app, "function updateFolder(value)").ReplaceLineEndings("\n");
+        Assert.Contains("typeof value === \"string\"", folder, StringComparison.Ordinal);
+        Assert.Contains("value.startsWith(\"/\")", folder, StringComparison.Ordinal);
+        Assert.Contains("value.length <= 1024", folder, StringComparison.Ordinal);
+        Assert.Contains("!/[\\u0000-\\u001f\\u007f]/.test(value)", folder, StringComparison.Ordinal);
+        Assert.Contains("? value : null", folder, StringComparison.Ordinal);
+
+        string quote = WebAppTests.Body(app, "function shellQuote(value)");
+        Assert.Contains("return \"'\" + value.replaceAll(\"'\", \"'\\\\''\") + \"'\";", quote,
+            StringComparison.Ordinal);
+
+        string result = WebAppTests.Body(app, "function updateResultText(data)");
+        Assert.Contains("updateFolder(data.folder)", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("innerHTML", WebAppTests.Body(app, "async function loadUpdateResult()"),
             StringComparison.Ordinal);
     }
 

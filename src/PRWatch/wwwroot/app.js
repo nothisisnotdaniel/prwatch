@@ -127,7 +127,8 @@ const UpdateTexts = {
   wakeNote: " The updater wakes every 15 minutes, so a check can come up to 15 minutes later.",
   resultMissing: "Last update: none yet.",
   resultRefused: "Can't read the last update result.",
-  resultFolderNotPrivate: "Can't read the last update result: the data folder must be private (mode 0700).",
+  resultFolderNotPrivate: "Can't read the last update result: the data folder must be private (mode 0700). Run: chmod 700 ",
+  resultFolderNotPrivateUnknown: "Can't read the last update result: the data folder must be private (mode 0700). Run chmod 700 on PRWatch's data folder.",
   resultLoadFailed: "Can't load the last update result.",
   updated: "Last update: installed ",
   updatedFrom: " (was ",
@@ -1426,6 +1427,18 @@ function updateVersion(value) {
   return typeof value === "string" && UpdateVersion.test(value) ? value : null;
 }
 
+// The data folder path of a folder_not_private answer: an absolute path of at most 1024 characters with no control
+// character, else null.
+function updateFolder(value) {
+  return typeof value === "string" && value.startsWith("/") && value.length <= 1024
+    && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
+}
+
+// The value in single quotes for a POSIX shell, each ' written as '\''.
+function shellQuote(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
 function renderInstalled(current) {
   const node = document.getElementById("updates-installed");
   if (current === "dev") {
@@ -1486,7 +1499,10 @@ function updateResultText(data) {
     return data ? UpdateTexts.resultMissing : UpdateTexts.resultLoadFailed;
   }
   if (data.state === "folder_not_private") {
-    return UpdateTexts.resultFolderNotPrivate;
+    const folder = updateFolder(data.folder);
+    return folder !== null
+      ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder) + "."
+      : UpdateTexts.resultFolderNotPrivateUnknown;
   }
   if (data.state !== "ok") {
     return UpdateTexts.resultRefused;
