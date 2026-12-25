@@ -35,6 +35,11 @@ internal sealed class Watcher : BackgroundService
 
     private readonly TimeProvider time;
 
+    /// <summary>Lists the job folders of <c>factory/jobs</c> for <see cref="ActiveProjects"/>:
+    /// <see cref="DirectoryInfo.EnumerateDirectories()"/> unless a test passes another one to the internal
+    /// constructor.</summary>
+    private readonly Func<DirectoryInfo, IEnumerable<DirectoryInfo>> listJobs;
+
     private readonly SemaphoreSlim wake = new(0, 1);
 
     private readonly object notedGate = new();
@@ -49,6 +54,16 @@ internal sealed class Watcher : BackgroundService
 
     public Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
         IReviewRunner runner, UsageLedger ledger, TimeProvider time)
+        : this(settings, status, poll, check, runner, ledger, time, null)
+    {
+    }
+
+    /// <summary>Test-only: as the public constructor, with <paramref name="listJobs"/> listing the job folders
+    /// (<see cref="ActiveProjects"/>); null lists them with <see cref="DirectoryInfo.EnumerateDirectories()"/>,
+    /// as the public constructor does.</summary>
+    internal Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
+        IReviewRunner runner, UsageLedger ledger, TimeProvider time,
+        Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
@@ -64,6 +79,7 @@ internal sealed class Watcher : BackgroundService
         this.runner = runner;
         this.ledger = ledger;
         this.time = time;
+        this.listJobs = listJobs ?? (jobs => jobs.EnumerateDirectories());
         settings.Changed += OnSettingsChanged;
     }
 
@@ -708,9 +724,10 @@ internal sealed class Watcher : BackgroundService
     /// <summary>The allowed projects that have a factory job in an active stage: each
     /// <c>factory/jobs/&lt;id&gt;/state.json</c> read through
     /// <see cref="FolderHandleWriter.ReadNoFollow(string, string[], string, int)"/> (64 KiB cap): job folders are
-    /// listed by name, then <c>factory</c>, <c>jobs</c> and <c>&lt;id&gt;</c> are opened no-follow, each relative
-    /// to its parent's descriptor, and the file is checked with <c>fstat</c> on its opened descriptor, so a folder
-    /// swapped for a link between the listing and the read is never followed. The gate fails closed (story 095):
+    /// listed by name (through the lister of the constructor, <see cref="DirectoryInfo.EnumerateDirectories()"/>
+    /// unless a test passes another one), then <c>factory</c>, <c>jobs</c> and <c>&lt;id&gt;</c> are opened
+    /// no-follow, each relative to its parent's descriptor, and the file is checked with <c>fstat</c> on its
+    /// opened descriptor, so a folder swapped for a link between the listing and the read is never followed. The gate fails closed (story 095):
     /// a job whose state cannot be trusted makes every allowed project of the root active, since its
     /// <c>project</c> field is unknown. That is a linked <c>factory</c> or <c>factory/jobs</c> folder, a listing
     /// that fails, a linked job folder, a file over 64 KiB, and a null read while something is at the path: each
@@ -720,7 +737,7 @@ internal sealed class Watcher : BackgroundService
     /// Nothing of an unreadable file is read or stored. The callers split them by
     /// <see cref="PrMergeProjects"/>: a project that merges locally shares its checkout with the job and is
     /// skipped (<c>job_active</c>); a <c>pr</c> project is not, but its release PRs wait.</summary>
-    private static SortedSet<string> ActiveProjects(string root, IReadOnlySet<string> allowed)
+    private SortedSet<string> ActiveProjects(string root, IReadOnlySet<string> allowed)
     {
         SortedSet<string> active = new(StringComparer.Ordinal);
         SortedSet<string> all = new(allowed, StringComparer.Ordinal);
@@ -738,7 +755,7 @@ internal sealed class Watcher : BackgroundService
                 return active;
             }
 
-            folders = [.. jobs.EnumerateDirectories()];
+            folders = [.. listJobs(jobs)];
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

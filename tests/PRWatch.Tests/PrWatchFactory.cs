@@ -55,6 +55,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
 
     /// <summary>The build thread is inside the stall wait.</summary>
     private bool inStall;
+    private readonly TaskCompletionSource stallEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary><see cref="stallRelease"/> is disposed: nothing calls Set or Wait on it any more.</summary>
     private bool stallReleaseDisposed;
@@ -113,6 +114,10 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     /// <summary>Test-only: completes when the build thread has left the stall section or has skipped it, faulted
     /// with any exception thrown there.</summary>
     public Task StallEnded => stallEnded.Task;
+
+    /// <summary>Test-only: completes when the build thread is inside the stall section (set under the stall lock
+    /// right after the stall is entered); never completes when the stall is skipped.</summary>
+    public Task StallEntered => stallEntered.Task;
 
     /// <summary>The app's clock.</summary>
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
@@ -190,6 +195,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
             }
 
             inStall = true;
+            stallEntered.TrySetResult();
         }
 
         try
