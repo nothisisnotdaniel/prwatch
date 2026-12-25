@@ -186,10 +186,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   `pr fetch` demands, is `baseRefused`: no check, run or retry (a `cancel` request still runs), only Cancel is
   offered, and `POST` review or merge answers `409 base_refused`. The base's name is never kept.
 - **Check before a start:** runs outside the status lock and only for the PR that would start next. A failed check
-  (`waiting`: `unreachable` or `timeout`) starts nothing and uses neither the ledger, a run entry nor the request;
-  the project is not checked again in that poll, the next project's PR is. After a passed check the settings, jobs
-  and status are judged again, and only the same PR and head starts. `pick` is set only for a run that started;
-  `waiting` goes away when a check passes, the head changes or the PR is no longer due.
+  (`waiting`: `unreachable`, `timeout` or `login_check_failed`, a failed `gh api user` after ls-remote passed)
+  starts nothing and uses neither the ledger, a run entry nor the request; the project is not checked again in
+  that poll, the next project's PR is. After a passed check the settings, jobs and status are judged again, and
+  only the same PR and head starts. `pick` is set only for a run that started; `waiting` goes away when a check
+  passes, the head changes or the PR is no longer due.
 - **Token brake:** read from the run's stream-json: `total_cost_usd` and `modelUsage` are cumulative (take the
   last), `rate_limit_event.unifiedWindows.five_hour.utilization` / `seven_day.utilization` with `resetsAt` are the
   plan usage. Stop starting runs when the 5-hour or weekly utilization passes its setting, when PRWatch's own
