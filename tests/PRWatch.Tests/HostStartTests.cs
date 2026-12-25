@@ -51,6 +51,81 @@ public sealed class HostStartTests
     }
 
     [Fact]
+    public void HostBuild_StalledInTheWait_DisposeReleasesWaitsAndEndsCleanly()
+    {
+        for (int round = 0; round < 20; round++)
+        {
+            PrWatchFactory factory = new() { HostBuildTimeout = TimeSpan.FromSeconds(2), StallHostBuild = true };
+            Assert.Throws<TimeoutException>(() => factory.CreateClient());
+
+            Exception? failure = Record.Exception(factory.Dispose);
+
+            Assert.Null(failure);
+            Assert.True(
+                factory.StallEnded.IsCompleted, $"round {round}: the stall had not ended when Dispose returned");
+            Assert.False(factory.StallEnded.IsFaulted, $"round {round}: {factory.StallEnded.Exception}");
+            Assert.False(Directory.Exists(factory.TempFolder));
+        }
+    }
+
+    [Fact]
+    public void HostBuild_DisposedBeforeTheStall_SkipsTheWaitWithoutObjectDisposedException()
+    {
+        using ManualResetEventSlim entered = new(initialState: false);
+        using ManualResetEventSlim go = new(initialState: false);
+        PrWatchFactory factory = new()
+        {
+            HostBuildTimeout = TimeSpan.FromSeconds(2),
+            StallHostBuild = true,
+            BeforeStall = () =>
+            {
+                entered.Set();
+                go.Wait(TimeSpan.FromSeconds(60));
+            },
+        };
+        try
+        {
+            Assert.Throws<TimeoutException>(() => factory.CreateClient());
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(30)), "BeforeStall was never entered");
+
+            factory.Dispose();
+        }
+        finally
+        {
+            go.Set();
+        }
+
+        Assert.True(
+            ((IAsyncResult)factory.StallEnded).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30)),
+            "the stall did not end within 30 s");
+        Assert.Null(factory.StallEnded.Exception);
+        Assert.True(factory.StallEnded.IsCompletedSuccessfully);
+    }
+
+    [Fact]
+    public void HostBuild_StalledAndNeverDisposed_EndsTheStallSoonAfterTheTimeout()
+    {
+        PrWatchFactory factory = new() { HostBuildTimeout = TimeSpan.FromSeconds(2), StallHostBuild = true };
+        try
+        {
+            Assert.Throws<TimeoutException>(() => factory.CreateClient());
+            Assert.False(factory.StallEnded.IsCompleted, "the stall ended before the timeout was thrown");
+            Stopwatch watch = Stopwatch.StartNew();
+
+            bool ended = ((IAsyncResult)factory.StallEnded).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(60));
+
+            watch.Stop();
+            Assert.True(ended, "the stall did not end within 60 s");
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"the stall ended after {watch.Elapsed}");
+            Assert.True(factory.StallEnded.IsCompletedSuccessfully, $"{factory.StallEnded.Exception}");
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    [Fact]
     public void DefaultBound_IsWellUnderFiveMinutes()
     {
         using PrWatchFactory factory = new();

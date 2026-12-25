@@ -37,9 +37,27 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     /// disposed.</summary>
     private static readonly TimeSpan StallLimit = TimeSpan.FromMinutes(2);
 
+    /// <summary>How long after <see cref="CreateHost"/> has thrown its timeout a forced stall of a factory that is
+    /// never disposed ends on its own (docs/test-host.md).</summary>
+    private static readonly TimeSpan StallGrace = TimeSpan.FromSeconds(5);
+
     private readonly bool ownsFolder;
 
     private readonly ManualResetEventSlim stallRelease = new(initialState: false);
+
+    /// <summary>Guards <see cref="stallRelease"/> and the three stall flags below.</summary>
+    private readonly object stallGate = new();
+
+    private readonly TaskCompletionSource stallEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Set by Dispose: a build thread that has not yet entered the stall skips it.</summary>
+    private bool stallClosed;
+
+    /// <summary>The build thread is inside the stall wait.</summary>
+    private bool inStall;
+
+    /// <summary><see cref="stallRelease"/> is disposed: nothing calls Set or Wait on it any more.</summary>
+    private bool stallReleaseDisposed;
 
     private Task<IHost>? abandonedBuild;
 
@@ -84,8 +102,17 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     public TimeSpan HostBuildTimeout { get; set; } = DefaultHostBuildTimeout;
 
     /// <summary>Test-only: when <c>true</c> (set before the host starts) the host build blocks inside
-    /// <c>Build()</c>, before the host is built, until the factory is disposed.</summary>
+    /// <c>Build()</c>, before the host is built, until the factory is disposed or, never disposed, a short grace after
+    /// <see cref="CreateHost"/> has thrown its timeout.</summary>
     public bool StallHostBuild { get; set; }
+
+    /// <summary>Test-only: run on the build thread just before the guarded stall section (only with
+    /// <see cref="StallHostBuild"/>); set before the host starts.</summary>
+    public Action? BeforeStall { get; set; }
+
+    /// <summary>Test-only: completes when the build thread has left the stall section or has skipped it, faulted
+    /// with any exception thrown there.</summary>
+    public Task StallEnded => stallEnded.Task;
 
     /// <summary>The app's clock.</summary>
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
@@ -143,9 +170,88 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
             TestServices?.Invoke(services);
             if (StallHostBuild)
             {
-                stallRelease.Wait(StallLimit);
+                BeforeStall?.Invoke();
+                Stall();
             }
         });
+    }
+
+    /// <summary>The forced stall on the build thread: waits until Dispose or the grace after the timeout releases
+    /// it (at most <see cref="StallLimit"/>), and skips the wait once Dispose has run. A build whose stall was
+    /// skipped stops there, because its factory is gone and nothing would dispose the host.</summary>
+    private void Stall()
+    {
+        lock (stallGate)
+        {
+            if (stallClosed)
+            {
+                stallEnded.TrySetResult();
+                throw new OperationCanceledException("PrWatchFactory: disposed before the forced stall.");
+            }
+
+            inStall = true;
+        }
+
+        try
+        {
+            stallRelease.Wait(StallLimit);
+        }
+        catch (Exception error)
+        {
+            lock (stallGate)
+            {
+                inStall = false;
+            }
+
+            stallEnded.TrySetException(error);
+            throw;
+        }
+
+        lock (stallGate)
+        {
+            inStall = false;
+        }
+
+        stallEnded.TrySetResult();
+    }
+
+    /// <summary>Releases the stall unless its event is already disposed.</summary>
+    private void ReleaseStall()
+    {
+        lock (stallGate)
+        {
+            if (!stallReleaseDisposed)
+            {
+                stallRelease.Set();
+            }
+        }
+    }
+
+    /// <summary>Dispose's end of the stall: release it, wait at most <see cref="HostBuildTimeout"/> for the build
+    /// thread to leave it, then dispose the event, but never while a thread may still be in it.</summary>
+    private void EndStall()
+    {
+        bool waitForThread;
+        lock (stallGate)
+        {
+            stallClosed = true;
+            waitForThread = inStall;
+        }
+
+        ReleaseStall();
+        if (waitForThread)
+        {
+            ((IAsyncResult)stallEnded.Task).AsyncWaitHandle.WaitOne(HostBuildTimeout);
+        }
+
+        lock (stallGate)
+        {
+            if (!inStall && !stallReleaseDisposed)
+            {
+                stallReleaseDisposed = true;
+                stallRelease.Dispose();
+            }
+        }
     }
 
     /// <summary>Builds and starts the host on its own thread and waits at most <see cref="HostBuildTimeout"/>; past
@@ -161,6 +267,9 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
         if (!((IAsyncResult)build).AsyncWaitHandle.WaitOne(HostBuildTimeout))
         {
             abandonedBuild = build;
+            // The test learns of the failure now; a factory it never disposes ends its stall a short grace later.
+            _ = Task.Delay(StallGrace).ContinueWith(
+                _ => ReleaseStall(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             throw new TimeoutException(HostBuildTimedOutText);
         }
 
@@ -171,7 +280,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     {
         if (disposing)
         {
-            stallRelease.Set();
+            EndStall();
             DisposeAbandonedBuild();
         }
 
