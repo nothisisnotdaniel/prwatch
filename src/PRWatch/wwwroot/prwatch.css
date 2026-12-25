@@ -83,7 +83,8 @@
   background: var(--card);
 }
 
-.status-line {
+.status-line,
+.status-root-polls {
   margin: 4px 0;
   font-size: 0.95rem;
 }
@@ -96,10 +97,8 @@
 }
 
 .status-root-polls {
-  margin: 4px 0;
   padding: 0;
   list-style: none;
-  font-size: 0.95rem;
 }
 
 .status-root-polls li {
