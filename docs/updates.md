@@ -70,8 +70,8 @@ to the rule of checking every path component. Nothing on this route writes a fil
 The page shows `updated` as "Last update: installed <version> (was <previous>) on <time>." and `update_failed` as
 "Last update: <version> failed on <time>" plus the fixed text of its reason. The page checks the versions and the
 time against the same patterns before it shows them. `missing` shows "Last update: none yet.", `folder_not_private`
-"Can't read the last update result: the data folder must be private (mode 0700). Run: chmod 700 '<folder>'" (no full stop after the closing quote, so a copied line is the command) with
-`<folder>` the answer's `folder` in single quotes (each `'` written as `'\''`, so a path with a space such as
+"Can't read the last update result: the data folder must be private (mode 0700). Run: chmod 700 '<folder>'" (no full stop after the
+closing quote, so a copied line is the command) with `<folder>` the answer's `folder` in single quotes (each `'` written as `'\''`, so a path with a space such as
 `Application Support` works when copied). The page shows the path only when it starts with `/`, has at most 1024
 characters and no Unicode control or format character (`\p{Cc}`, `\p{Cf}`, for example U+202E or U+200B, so the
 shown command reads the same as the one that runs); otherwise it shows "Can't read the last update result: the data
