@@ -396,14 +396,10 @@ public sealed class WatcherTests
         rig.Job("2-b", "{\"project\":\"Beta\",\"stage\":\"done\"}");
         rig.Job("3-c", "{\"project\":\"Beta\",\"stage\":");
         rig.Job("4-d", "{\"project\":\"factory\",\"stage\":\"approve\"}");
-        rig.Job("5-e", "{\"project\":\"Beta\",\"stage\":\"review\",\"pad\":\"" + new string('x', 70 * 1024) + "\"}");
         rig.Job("6-f", "{\"project\":\"Gamma\",\"stage\":\"spec\"}");
         rig.Job("7-g", "[\"Beta\",\"spec\"]");
-        string outside = Path.Combine(rig.Folder, "outside-job");
-        Directory.CreateDirectory(outside);
-        File.WriteAllText(Path.Combine(outside, "state.json"), "{\"project\":\"Beta\",\"stage\":\"build\"}");
-        Directory.CreateSymbolicLink(Path.Combine(rig.Root, "factory", "jobs", "8-link"), outside);
 
+        // The too-large (5-e) and linked (8-link) jobs of story 898 now fail closed (ActiveJobsNoFollowTests).
         await rig.Poll();
 
         Assert.Equal(
@@ -2322,8 +2318,9 @@ public sealed class WatcherTests
 
     // The rig's root must keep its real factory folder (the poll runs its job.py), so the linked folder is
     // checked on the game root: its factory folder is moved aside and replaced by a link to a copy that has a
-    // pr row for factory and the active job. Every component below the root is opened no-follow, so the job
-    // behind the link is ignored: no job_active skip, and the game PR starts.
+    // pr row for factory and a job. Every component below the root is opened no-follow, so neither file behind
+    // the link is read: the gate fails closed (story 095) and factory is local, so it is skipped as job_active
+    // and the game PR does not start.
     private static async Task AssertLinkedFactoryFolderIsLocal(WatcherRig rig)
     {
         rig.AddGame();
@@ -2334,16 +2331,15 @@ public sealed class WatcherTests
         File.WriteAllText(Path.Combine(real, "projects.json"), "{\"factory\":{\"merge\":\"pr\"}}");
         Directory.CreateDirectory(Path.Combine(real, "jobs", "1-g"));
         File.WriteAllText(Path.Combine(real, "jobs", "1-g", "state.json"),
-            "{\"project\":\"factory\",\"stage\":\"build\"}");
+            "{\"project\":\"factory\",\"stage\":\"done\"}");
         Directory.CreateSymbolicLink(factory, real);
 
         await rig.Poll();
 
         Assert.Empty(rig.Status.Current.RootErrors);
-        Assert.DoesNotContain(new SkipStatus { Root = "game", Project = "factory", Reason = SkipStatus.JobActive },
+        Assert.Contains(new SkipStatus { Root = "game", Project = "factory", Reason = SkipStatus.JobActive },
             rig.Status.Current.Skipped);
-        Assert.Contains(rig.Status.Current.Prs, pr => pr.Root == "game" && pr.Project == "factory");
-        Assert.Contains(rig.Runner.Calls, call => call.Root == "game" && call.Project == "factory");
+        Assert.DoesNotContain(rig.Runner.Calls, call => call.Root == "game");
     }
 
     [Theory]
