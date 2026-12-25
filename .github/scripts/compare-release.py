@@ -10,8 +10,10 @@ its value replaced, and each replaced value must be an HTTP date.
 
 Exits 1 with one fixed line on stderr (naming the member, escaped, never its contents) on any difference, on a
 symlink, hard link, device or other member type, on an absolute name, a ".." or "." component, a name outside the
-one top folder or a duplicate name, and on an unreadable archive; exits 2 on a wrong argument count. The archives
-come from a build job that is not trusted, so the script only reads them: no extraction, no link is followed.
+one top folder or a duplicate name, on a member of either archive, file or directory, with an unsafe mode (any of
+the setuid, setgid, sticky, group-write or other-write bits, mode & 0o7022, even when both archives agree on it),
+and on an unreadable archive; exits 2 on a wrong argument count. The archives come from a build job that is not
+trusted, so the script only reads them: no extraction, no link is followed.
 """
 
 import json
@@ -29,6 +31,9 @@ MAX_JSON = 64 << 20
 MAX_SHOWN = 200
 # Permission bits plus setuid, setgid and sticky; some tar writers keep file type bits above these.
 MODE_BITS = 0o7777
+# Never shipped, on a file or a directory: setuid 0o4000, setgid 0o2000, sticky 0o1000, group-write 0o020 and
+# other-write 0o002.
+UNSAFE_BITS = 0o7022
 
 
 class Mismatch(Exception):
@@ -72,6 +77,8 @@ def members(archive, label):
             raise Mismatch(f"{label} has a top member that is not a folder: {shown(name)}")
         if name in found:
             raise Mismatch(f"{label} has a duplicate member: {shown(name)}")
+        if member.mode & UNSAFE_BITS:
+            raise Mismatch(f"{label} has a member with an unsafe mode {member.mode & MODE_BITS:04o}: {shown(name)}")
         found[name] = member
     if top is None:
         raise Mismatch(f"{label} has no members")
