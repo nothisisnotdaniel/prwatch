@@ -345,6 +345,9 @@ public sealed partial class UpdatesWebAppTests
             + "chmod 700 on PRWatch's data folder.\"", flat, StringComparison.Ordinal);
         Assert.Contains("`folder`", flat, StringComparison.Ordinal);
         Assert.Contains("no path except `folder` for `folder_not_private`", flat, StringComparison.Ordinal);
+        // Job 1003, AC-7: the rule names the control and format character categories.
+        Assert.Contains("no Unicode control or format character (`\\p{Cc}`, `\\p{Cf}`", flat,
+            StringComparison.Ordinal);
     }
 
     /// <summary>Job 961, AC-1, AC-2, AC-6: the folder_not_private text names the checked data folder in a
@@ -361,7 +364,8 @@ public sealed partial class UpdatesWebAppTests
         Assert.Contains("typeof value === \"string\"", folder, StringComparison.Ordinal);
         Assert.Contains("value.startsWith(\"/\")", folder, StringComparison.Ordinal);
         Assert.Contains("value.length <= 1024", folder, StringComparison.Ordinal);
-        Assert.Contains("!/[\\u0000-\\u001f\\u007f]/.test(value)", folder, StringComparison.Ordinal);
+        Assert.Contains("!/[\\p{Cc}\\p{Cf}]/u.test(value)", folder, StringComparison.Ordinal);
+        Assert.DoesNotContain("/[\\u0000-\\u001f\\u007f]/", folder, StringComparison.Ordinal);
         Assert.Contains("? value : null", folder, StringComparison.Ordinal);
 
         string quote = WebAppTests.Body(app, "function shellQuote(value)");
@@ -372,6 +376,63 @@ public sealed partial class UpdatesWebAppTests
         Assert.Contains("updateFolder(data.folder)", result, StringComparison.Ordinal);
         Assert.DoesNotContain("innerHTML", WebAppTests.Body(app, "async function loadUpdateResult()"),
             StringComparison.Ordinal);
+    }
+
+    /// <summary>Job 1003, AC-1, AC-5: the regex <c>updateFolder</c> uses refuses a path with a Unicode control
+    /// (<c>Cc</c>) or format (<c>Cf</c>) character, bidi marks included, so the page shows the text without the
+    /// command. .NET <c>\p{Cc}</c> and <c>\p{Cf}</c> name the same categories as JavaScript's with the <c>/u</c> flag;
+    /// every sample is a BMP character, passed as a code point so no test name holds it.</summary>
+    [Theory]
+    [InlineData(0x202E)]
+    [InlineData(0x200B)]
+    [InlineData(0x0000)]
+    [InlineData(0x001F)]
+    [InlineData(0x007F)]
+    [InlineData(0x0085)]
+    [InlineData(0x00AD)]
+    [InlineData(0x200E)]
+    [InlineData(0x202A)]
+    [InlineData(0x202B)]
+    [InlineData(0x202C)]
+    [InlineData(0x202D)]
+    [InlineData(0x2066)]
+    [InlineData(0x2067)]
+    [InlineData(0x2068)]
+    [InlineData(0x2069)]
+    [InlineData(0xFEFF)]
+    public async Task UpdateFolder_RefusesControlAndFormatCharacters(int codePoint)
+    {
+        Regex check = new(await UpdateFolderPattern());
+
+        Assert.Matches(check, "/Users/me/PR" + (char)codePoint + "Watch");
+    }
+
+    /// <summary>Job 1003, AC-2, AC-5: plain paths, a quote, a space and non-ASCII letters still pass the regex, so
+    /// the page still shows the chmod command for them.</summary>
+    [Theory]
+    [InlineData("/Users/me/Library/Application Support/PRWatch")]
+    [InlineData("/Users/me/it's/PRWatch")]
+    [InlineData("/Users/me/my folder/PRWatch")]
+    [InlineData("/Users/jürgen/Données")]
+    public async Task UpdateFolder_AllowsPlainPaths(string path)
+    {
+        Regex check = new(await UpdateFolderPattern());
+
+        Assert.DoesNotMatch(check, path);
+    }
+
+    /// <summary>The regex literal of <c>updateFolder</c> (between <c>!/</c> and <c>/u.test(value)</c>), pinned to
+    /// <c>[\p{Cc}\p{Cf}]</c> so the tests above cannot pass on a different regex.</summary>
+    private static async Task<string> UpdateFolderPattern()
+    {
+        string app = await Fetch("/app.js");
+        string folder = Squash(WebAppTests.Body(app, "function updateFolder(value)"));
+        int start = folder.IndexOf("!/", StringComparison.Ordinal);
+        int end = start < 0 ? -1 : folder.IndexOf("/u.test(value)", start + 2, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start, "regex literal in updateFolder");
+        string pattern = folder[(start + 2)..end];
+        Assert.Equal("[\\p{Cc}\\p{Cf}]", pattern);
+        return pattern;
     }
 
     [Fact]

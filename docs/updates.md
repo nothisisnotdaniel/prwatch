@@ -73,6 +73,8 @@ time against the same patterns before it shows them. `missing` shows "Last updat
 "Can't read the last update result: the data folder must be private (mode 0700). Run: chmod 700 '<folder>'." with
 `<folder>` the answer's `folder` in single quotes (each `'` written as `'\''`, so a path with a space such as
 `Application Support` works when copied). The page shows the path only when it starts with `/`, has at most 1024
-characters and no control character; otherwise it shows "Can't read the last update result: the data folder must be
-private (mode 0700). Run chmod 700 on PRWatch's data folder." The text is set through `textContent`. `refused` and
-any unknown state show "Can't read the last update result." and a failed load "Can't load the last update result."
+characters and no Unicode control or format character (`\p{Cc}`, `\p{Cf}`, for example U+202E or U+200B, so the
+shown command reads the same as the one that runs); otherwise it shows "Can't read the last update result: the data
+folder must be private (mode 0700). Run chmod 700 on PRWatch's data folder." The text is set through `textContent`.
+`refused` and any unknown state show "Can't read the last update result." and a failed load "Can't load the last
+update result."
