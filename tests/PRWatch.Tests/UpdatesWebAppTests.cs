@@ -140,11 +140,12 @@ public sealed partial class UpdatesWebAppTests
         Assert.Contains("UpdateTexts.resultFolderNotPrivate", result, StringComparison.Ordinal);
         string lines = result.ReplaceLineEndings("\n");
         int folderCase = lines.IndexOf("data.state === \"folder_not_private\"", StringComparison.Ordinal);
+        string folderBranch = string.Join(" ", lines[folderCase..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         Assert.StartsWith(
-            "data.state === \"folder_not_private\") {\n    const folder = updateFolder(data.folder);\n"
-            + "    return folder !== null\n      ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder) + \".\"\n"
-            + "      : UpdateTexts.resultFolderNotPrivateUnknown;\n  }",
-            lines[folderCase..], StringComparison.Ordinal);
+            "data.state === \"folder_not_private\") { const folder = updateFolder(data.folder); "
+            + "return folder !== null ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder) + \".\" "
+            + ": UpdateTexts.resultFolderNotPrivateUnknown; }",
+            folderBranch, StringComparison.Ordinal);
         Assert.Contains("if (data.state !== \"ok\") {\n    return UpdateTexts.resultRefused;", lines,
             StringComparison.Ordinal);
         Assert.Contains("UpdateTexts.resultLoadFailed", result, StringComparison.Ordinal);
