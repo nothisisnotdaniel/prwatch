@@ -859,6 +859,11 @@ public sealed partial class WebAppTests
         return [.. QuotedString().Matches(list.Groups["body"].Value).Select(match => match.Groups["value"].Value)];
     }
 
+    private static void AssertFlat(string expected, string actual) =>
+        Assert.Contains(Squash(expected), Squash(actual), StringComparison.Ordinal);
+
+    private static string Squash(string js) => Regex.Replace(js, "\\s+", "");
+
     internal static string Body(string source, string signature)
     {
         Match match = new Regex(Regex.Escape(signature) + @" \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(source);
@@ -925,29 +930,28 @@ public sealed partial class WebAppTests
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
         string render = Body(app, "function renderStatus(status)");
 
-        Assert.Contains("  rootPoll: \" last poll: \",\n", app, StringComparison.Ordinal);
-        Assert.Contains("  noRootPoll: \"none yet\",\n", app, StringComparison.Ordinal);
-        Assert.Contains("const rootPolls = document.getElementById(\"status-root-polls\");\n  rootPolls.replaceChildren();",
-            render, StringComparison.Ordinal);
-        Assert.Contains("for (const kind of RootKinds) {\n    const polled = Object.prototype.hasOwnProperty.call(polledRoots, kind);",
-            render, StringComparison.Ordinal);
-        Assert.Contains("if (polled || Object.prototype.hasOwnProperty.call(erredRoots, kind)) {", render,
-            StringComparison.Ordinal);
-        Assert.Contains("const at = polled ? formatClock(polledRoots[kind]) : \"\";", render, StringComparison.Ordinal);
-        Assert.Contains(
+        AssertFlat("rootPoll: \" last poll: \",", app);
+        AssertFlat("noRootPoll: \"none yet\",", app);
+        AssertFlat("const rootPolls = document.getElementById(\"status-root-polls\"); rootPolls.replaceChildren();",
+            render);
+        AssertFlat("for (const kind of RootKinds) { const polled = Object.prototype.hasOwnProperty.call(polledRoots, kind);",
+            render);
+        AssertFlat("if (polled || Object.prototype.hasOwnProperty.call(erredRoots, kind)) {", render);
+        AssertFlat("const at = polled ? formatClock(polledRoots[kind]) : \"\";", render);
+        AssertFlat(
             "rootPolls.append(element(\"li\", \"\", RootLabels[kind] + Texts.rootPoll + (at || Texts.noRootPoll)));",
-            render, StringComparison.Ordinal);
-        Assert.Contains("if (!rootPolls.hasChildNodes()) {\n    const poll = formatTime(status && status.lastPoll);\n"
-            + "    rootPolls.append(element(\"li\", \"\", poll ? Texts.lastPoll + poll : Texts.noPoll));",
-            render, StringComparison.Ordinal);
-        Assert.DoesNotContain("status-poll\"", app, StringComparison.Ordinal);
+            render);
+        AssertFlat("if (!rootPolls.hasChildNodes()) { const poll = formatTime(status && status.lastPoll);"
+            + "rootPolls.append(element(\"li\", \"\", poll ? Texts.lastPoll + poll : Texts.noPoll));",
+            render);
+        Assert.DoesNotContain("status-poll\"", app);
 
         string clock = Body(app, "function formatClock(value)");
-        Assert.Contains("if (typeof value !== \"string\") {\n    return \"\";", clock, StringComparison.Ordinal);
-        Assert.Contains("if (Number.isNaN(date.getTime())) {\n    return \"\";", clock, StringComparison.Ordinal);
-        Assert.Contains(
+        AssertFlat("if (typeof value !== \"string\") { return \"\";", clock);
+        AssertFlat("if (Number.isNaN(date.getTime())) { return \"\";", clock);
+        AssertFlat(
             "return date.toLocaleTimeString([], { hour: \"2-digit\", minute: \"2-digit\", hourCycle: \"h23\" });",
-            clock, StringComparison.Ordinal);
+            clock);
     }
 
     [Fact]
@@ -955,29 +959,25 @@ public sealed partial class WebAppTests
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
-        Assert.Contains("const RootKinds = [\"claude\", \"game\"];", app, StringComparison.Ordinal);
+        AssertFlat("const RootKinds = [\"claude\", \"game\"];", app);
         Assert.Equal(RootKinds.Names, ["claude", "game"]);
-        Assert.Contains("const RootLabels = {\n  claude: \"Claude\",\n  game: \"Game\",\n};", app, StringComparison.Ordinal);
-        Assert.Contains("meta.append(element(\"span\", \"chip chip-root\", rootLabel(pr.root)));", app,
-            StringComparison.Ordinal);
-        Assert.Contains(
+        AssertFlat("const RootLabels = { claude: \"Claude\", game: \"Game\", };", app);
+        AssertFlat("meta.append(element(\"span\", \"chip chip-root\", rootLabel(pr.root)));", app);
+        AssertFlat(
             "return typeof kind === \"string\" && RootKinds.includes(kind) ? RootLabels[kind] : null;",
-            Body(app, "function rootLabel(kind)"), StringComparison.Ordinal);
-        Assert.Contains(
-            "rootErrors.append(element(\"li\", \"\", RootLabels[kind] + Texts.rootError\n"
-            + "        + textFor(StatusErrors, failed.code, ErrorFallback)));",
-            app, StringComparison.Ordinal);
-        Assert.Contains("rootErrors.replaceChildren();", app, StringComparison.Ordinal);
-        Assert.Contains("node.textContent = text;", Body(app, "function element(tag, className, text)"),
-            StringComparison.Ordinal);
+            Body(app, "function rootLabel(kind)"));
+        AssertFlat(
+            "rootErrors.append(element(\"li\", \"\", RootLabels[kind] + Texts.rootError"
+            + "+ textFor(StatusErrors, failed.code, ErrorFallback)));",
+            app);
+        AssertFlat("rootErrors.replaceChildren();", app);
+        AssertFlat("node.textContent = text;", Body(app, "function element(tag, className, text)"));
         AssertMapHas(app, "RequestErrors", ["root_not_ready"]);
-        Assert.Contains(
-            "  root_not_ready: \"PRWatch does not start reviews of this root yet. Nothing was sent.\",\n", app,
-            StringComparison.Ordinal);
-        Assert.DoesNotContain("Game reviews", app, StringComparison.Ordinal);
-        Assert.DoesNotContain("permission lists are pinned", RepoFiles.Read("src/PRWatch/wwwroot/index.html"),
-            StringComparison.Ordinal);
-        Assert.Contains(".chip-root {", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"), StringComparison.Ordinal);
+        AssertFlat(
+            "root_not_ready: \"PRWatch does not start reviews of this root yet. Nothing was sent.\",", app);
+        Assert.DoesNotContain("Game reviews", app);
+        Assert.DoesNotContain("permission lists are pinned", RepoFiles.Read("src/PRWatch/wwwroot/index.html"));
+        AssertFlat(".chip-root {", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"));
     }
 
     [Fact]
