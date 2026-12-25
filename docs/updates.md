@@ -58,7 +58,10 @@ A data folder that passes the no-follow open, the type and the owner check but n
 `folder_not_private`; a link, another type or owner of the folder, a file of another type, owner or mode, or a
 bigger file is `refused`. Every check stays: PRWatch never changes the folder's mode (RoomKit itself refuses a data
 folder that is not 0700), and the answer holds no path, mode value or file content. The folders above the data
-folder are followed as configured. Nothing on this route writes a file.
+folder are followed on purpose: macOS itself puts links on common paths (`/var` is `private/var`), and a user may
+keep Application Support on a link, so refusing every link would refuse working setups. Only the data folder
+itself and the file are opened no-follow; this route is the exception to the rule of checking every path
+component. Nothing on this route writes a file.
 
 ## Last result
 
