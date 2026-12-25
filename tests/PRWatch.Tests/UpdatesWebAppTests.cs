@@ -158,6 +158,80 @@ public sealed partial class UpdatesWebAppTests
             "const UpdateVersion = /^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$/;", app, StringComparison.Ordinal);
     }
 
+    // --- job 911: the last-check and next-due lines stay empty while the update settings failed to load ------
+
+    private static string Squash(string js) => Regex.Replace(js, "\\s+", " ");
+
+    [Fact]
+    public async Task ResultLoad_LeavesBothCheckLinesEmpty_AfterTheSettingsFailed()
+    {
+        string app = await Fetch("/app.js");
+        string body = WebAppTests.Body(app, "async function loadUpdateResult()").ReplaceLineEndings("\n");
+
+        Assert.Contains("const lastCheckLine = document.getElementById(\"updates-last-check\");", body,
+            StringComparison.Ordinal);
+        Assert.Contains("const nextCheckLine = document.getElementById(\"updates-next-check\");", body,
+            StringComparison.Ordinal);
+
+        int failStart = body.IndexOf("if (!data) {", StringComparison.Ordinal);
+        int failEnd = body.IndexOf("return;\n  }", failStart, StringComparison.Ordinal);
+        Assert.True(failStart >= 0 && failEnd > failStart, "the !data branch");
+        string failed = body[failStart..failEnd];
+        string success = body[failEnd..];
+
+        // The !data branch: with the flag set both lines are emptied, else the can't-load line shows as before.
+        Assert.Contains(
+            "if (updateSettingsFailed) { lastCheckLine.textContent = \"\"; nextCheckLine.textContent = \"\"; "
+            + "} else { lastCheckLine.textContent = UpdateTexts.lastCheckFailed; "
+            + "nextCheckLine.textContent = \"\"; }", Squash(failed), StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(failed, "UpdateTexts\\.lastCheckFailed"));
+        Assert.Contains("result.textContent = UpdateTexts.resultLoadFailed;", failed, StringComparison.Ordinal);
+
+        // The success path: with the flag set both lines are emptied, else renderUpdateChecks runs as before.
+        Assert.Contains(
+            "if (updateSettingsFailed) { lastCheckLine.textContent = \"\"; nextCheckLine.textContent = \"\"; "
+            + "} else { renderUpdateChecks(updateLastCheck); }", Squash(success), StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(success, "renderUpdateChecks\\("));
+        Assert.Contains("result.textContent = updateResultText(data);", success, StringComparison.Ordinal);
+        Assert.DoesNotContain("renderUpdateChecks(", failed, StringComparison.Ordinal);
+        Assert.DoesNotContain("UpdateTexts.lastCheckFailed", success, StringComparison.Ordinal);
+
+        // The settings load runs first, so the flag is set before the result load reads it.
+        string updates = WebAppTests.Body(app, "async function loadUpdates()");
+        int settings = updates.IndexOf("await loadUpdateSettings();", StringComparison.Ordinal);
+        int result = updates.IndexOf("await loadUpdateResult();", StringComparison.Ordinal);
+        Assert.True(settings >= 0 && result > settings, "loadUpdateSettings before loadUpdateResult");
+    }
+
+    [Fact]
+    public async Task SettingsLoad_SetsTheFailedFlag()
+    {
+        string app = await Fetch("/app.js");
+        string body = WebAppTests.Body(app, "async function loadUpdateSettings()").ReplaceLineEndings("\n");
+
+        Assert.Contains("\nlet updateSettingsFailed = false;\n", app.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+
+        // Each failure branch (failed fetch; non-OK answer or unreadable JSON) sets the flag beside loadFailed.
+        string[] branches = body.Split("return;", StringSplitOptions.None);
+        Assert.Equal(3, branches.Length);
+        foreach (string branch in branches[..2])
+        {
+            Assert.Contains("updateSettingsFailed = true;", branch, StringComparison.Ordinal);
+            Assert.Contains("showMessage(\"updates-error\", UpdateTexts.loadFailed);", branch, StringComparison.Ordinal);
+        }
+        Assert.Equal(2, Regex.Matches(body, "updateSettingsFailed = true;").Count);
+
+        // The path with an answer to render clears it before renderUpdateControls.
+        string loaded = branches[2];
+        int clear = loaded.IndexOf("updateSettingsFailed = false;", StringComparison.Ordinal);
+        int render = loaded.IndexOf("renderUpdateControls(", StringComparison.Ordinal);
+        Assert.True(clear >= 0 && render > clear, "updateSettingsFailed = false before renderUpdateControls");
+        Assert.DoesNotContain("updateSettingsFailed = true;", loaded, StringComparison.Ordinal);
+        Assert.DoesNotContain("updateSettingsFailed",
+            WebAppTests.Body(app, "function renderUpdateControls(autoUpdate, channel, interval)"),
+            StringComparison.Ordinal);
+    }
+
     /// <summary>Job 904 (AC-1, AC-2, AC-4): the 30 s refresh reloads the update result after the token guard, but
     /// never the update settings, and the update result stays out of the calls that decide <c>home-status</c>.</summary>
     [Fact]

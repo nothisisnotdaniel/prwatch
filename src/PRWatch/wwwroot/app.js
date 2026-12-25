@@ -372,6 +372,8 @@ let armTimer = null;
 let loadedSettings = null;
 // The updater's last check (a UTC time string, or null) as last loaded, for the next-due line.
 let updateLastCheck = null;
+// True while the update settings failed to load: the last-check and next-due lines then stay empty.
+let updateSettingsFailed = false;
 
 // The label of a known root kind, else null.
 function rootLabel(kind) {
@@ -1516,6 +1518,7 @@ async function loadUpdateSettings() {
   } catch {
     document.getElementById("updates-controls").hidden = true;
     renderInstalled(null);
+    updateSettingsFailed = true;
     showMessage("updates-error", UpdateTexts.loadFailed);
     return;
   }
@@ -1523,9 +1526,11 @@ async function loadUpdateSettings() {
   if (!data) {
     document.getElementById("updates-controls").hidden = true;
     renderInstalled(null);
+    updateSettingsFailed = true;
     showMessage("updates-error", UpdateTexts.loadFailed);
     return;
   }
+  updateSettingsFailed = false;
   renderInstalled(data.current);
   renderUpdateControls(
     typeof data.autoUpdate === "boolean" ? data.autoUpdate : null,
@@ -1542,15 +1547,27 @@ async function loadUpdateResult() {
     data = null;
   }
   const result = document.getElementById("updates-result");
+  const lastCheckLine = document.getElementById("updates-last-check");
+  const nextCheckLine = document.getElementById("updates-next-check");
   if (!data) {
     updateLastCheck = null;
-    document.getElementById("updates-last-check").textContent = UpdateTexts.lastCheckFailed;
-    document.getElementById("updates-next-check").textContent = "";
+    if (updateSettingsFailed) {
+      lastCheckLine.textContent = "";
+      nextCheckLine.textContent = "";
+    } else {
+      lastCheckLine.textContent = UpdateTexts.lastCheckFailed;
+      nextCheckLine.textContent = "";
+    }
     result.textContent = UpdateTexts.resultLoadFailed;
     return;
   }
   updateLastCheck = updateTime(data.lastCheck);
-  renderUpdateChecks(updateLastCheck);
+  if (updateSettingsFailed) {
+    lastCheckLine.textContent = "";
+    nextCheckLine.textContent = "";
+  } else {
+    renderUpdateChecks(updateLastCheck);
+  }
   result.textContent = updateResultText(data);
 }
 
