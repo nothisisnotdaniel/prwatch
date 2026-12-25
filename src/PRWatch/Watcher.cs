@@ -710,18 +710,30 @@ internal sealed class Watcher : BackgroundService
     /// <see cref="FolderHandleWriter.ReadNoFollow(string, string[], string, int)"/> (64 KiB cap): job folders are
     /// listed by name, then <c>factory</c>, <c>jobs</c> and <c>&lt;id&gt;</c> are opened no-follow, each relative
     /// to its parent's descriptor, and the file is checked with <c>fstat</c> on its opened descriptor, so a folder
-    /// swapped for a link between the listing and the read is never followed. A null result (a link, a file that
-    /// is not regular, a failed call), a file over 64 KiB and an invalid file are ignored. The callers split them by
+    /// swapped for a link between the listing and the read is never followed. The gate fails closed (story 095):
+    /// a job whose state cannot be trusted makes every allowed project of the root active, since its
+    /// <c>project</c> field is unknown. That is a linked <c>factory</c> or <c>factory/jobs</c> folder, a listing
+    /// that fails, a linked job folder, a file over 64 KiB, and a null read while something is at the path: each
+    /// component below the root is checked with <c>lstat</c> (no follow, no read), so a link anywhere on it, a
+    /// dangling link, a FIFO or a folder named <c>state.json</c> count. A missing <c>factory/jobs</c> folder, a job
+    /// folder with no <c>state.json</c> (or gone since the listing) and a readable but invalid file are ignored.
+    /// Nothing of an unreadable file is read or stored. The callers split them by
     /// <see cref="PrMergeProjects"/>: a project that merges locally shares its checkout with the job and is
     /// skipped (<c>job_active</c>); a <c>pr</c> project is not, but its release PRs wait.</summary>
     private static SortedSet<string> ActiveProjects(string root, IReadOnlySet<string> allowed)
     {
         SortedSet<string> active = new(StringComparer.Ordinal);
+        SortedSet<string> all = new(allowed, StringComparer.Ordinal);
         DirectoryInfo jobs = new(Path.Combine(root, "factory", "jobs"));
         IEnumerable<DirectoryInfo> folders;
         try
         {
-            if (!jobs.Exists || jobs.LinkTarget is not null)
+            if (LinkAt(Path.Combine(root, "factory")) == true || LinkAt(jobs.FullName) == true)
+            {
+                return all;
+            }
+
+            if (!jobs.Exists)
             {
                 return active;
             }
@@ -730,22 +742,32 @@ internal sealed class Watcher : BackgroundService
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return active;
+            return all;
         }
 
         foreach (DirectoryInfo folder in folders)
         {
             if (folder.LinkTarget is not null)
             {
-                continue;
+                return all;
             }
 
             BeforeJobRead?.Invoke(root, folder.Name);
             byte[]? bytes = FolderHandleWriter.ReadNoFollow(root, ["factory", "jobs", folder.Name], "state.json",
                 (int)MaxStateBytes);
-            if (bytes is null || bytes.Length > MaxStateBytes)
+            if (bytes is null)
             {
+                if (Present(root, folder.Name))
+                {
+                    return all;
+                }
+
                 continue;
+            }
+
+            if (bytes.Length > MaxStateBytes)
+            {
+                return all;
             }
 
             try
@@ -763,11 +785,61 @@ internal sealed class Watcher : BackgroundService
             }
             catch (JsonException)
             {
-                // An invalid state file is ignored.
+                // A readable but invalid state file is ignored.
             }
         }
 
         return active;
+
+        // True when something is at <root>/factory/jobs/<id>/state.json that the no-follow read refused: a link on
+        // any component, or the file itself in any form. False when a component is missing. A failed check counts
+        // as present.
+        static bool Present(string root, string id)
+        {
+            try
+            {
+                string path = root;
+                foreach (string name in new[] { "factory", "jobs", id, "state.json" })
+                {
+                    path = Path.Combine(path, name);
+                    switch (LinkAt(path))
+                    {
+                        case null:
+                            return false;
+                        case true:
+                            return true;
+                        default:
+                            break;
+                    }
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
+
+        // No follow on the last component: true for a link (dangling or not), null when nothing is there, false
+        // for anything else. A failure other than a missing path throws.
+        static bool? LinkAt(string path)
+        {
+            try
+            {
+                FileInfo info = new(path);
+                if (info.LinkTarget is not null)
+                {
+                    return true;
+                }
+
+                return info.Exists || Directory.Exists(path) ? false : null;
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+        }
     }
 
     /// <summary>The projects whose merge setting is <c>pr</c> in the root's <c>factory/projects.json</c>, read
