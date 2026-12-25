@@ -10,12 +10,13 @@ namespace PRWatch;
 /// <summary>The updater's last result and last check as <c>GET /api/update-result</c> serves them: read-only from
 /// <c>&lt;data folder&gt;/update-result.json</c> and <c>&lt;data folder&gt;/last-check</c> (both written by RoomKit's
 /// <c>scripts/updater.sh</c>, never by PRWatch) through <see cref="PrivateFileReader"/>. The answer is exactly
-/// <c>{"state","run","result","version","previous","reason","lastCheck"}</c>: <c>state</c> is <c>ok</c>,
+/// <c>{"state","run","result","version","previous","reason","lastCheck","folder"}</c>: <c>state</c> is <c>ok</c>,
 /// <c>missing</c>, <c>folder_not_private</c> (the data folder is the user's but its mode is not exactly
 /// <c>0700</c>) or <c>refused</c>; only an <c>ok</c> state fills <c>run</c> (ISO-8601 UTC), <c>result</c>,
 /// <c>version</c> and <c>previous</c> (updated) or <c>reason</c> (update_failed), every value checked against the
-/// fixed codes and patterns. <c>lastCheck</c> is the stamp as ISO-8601 UTC, or null. Nothing read is logged, and
-/// a refused file's text never reaches the answer.</summary>
+/// fixed codes and patterns. <c>lastCheck</c> is the stamp as ISO-8601 UTC, or null. <c>folder</c> is the data
+/// folder as given, only for <c>folder_not_private</c> (so the page can name it in its fix), else null; it is the
+/// one path in the answer. Nothing read is logged, and a refused file's text never reaches the answer.</summary>
 internal static partial class UpdateInfo
 {
     public const string ResultFileName = "update-result.json";
@@ -67,6 +68,7 @@ internal static partial class UpdateInfo
             ["previous"] = parsed?.Previous,
             ["reason"] = parsed?.Reason,
             ["lastCheck"] = LastCheck(folder, now),
+            ["folder"] = state == FolderNotPrivate ? folder : null,
         };
     }
 

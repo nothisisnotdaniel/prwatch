@@ -13,7 +13,7 @@ const PushAppTexts = {
 };
 
 // Service worker (sw.js). Caches only the app shell. Bump the version whenever a shell file changes.
-const CacheVersion = "v14";
+const CacheVersion = "v15";
 const CacheName = "prwatch-shell-" + CacheVersion;
 
 const Shell = [
