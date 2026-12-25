@@ -258,6 +258,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - In scripts and workflows, capture a command's output and check its exit status before using it: a pipe or an empty result hides a failure.
 - Wrap comment and doc lines at the file's usual width before committing.
 - Run dotnet test with NUGET_PACKAGES set to the machine's NuGet package folder; without it two ScriptTests fail for the setup, not the code.
+- In source-text tests of app.js or CSS, strip whitespace before matching (AssertFlat); never pin line breaks or indentation.
 
 ## Docs
 - [Limits panel](docs/limits.md): the panel on the main page, its headline order and the `/api/limits` shape.
