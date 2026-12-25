@@ -40,7 +40,7 @@ public sealed class UpdateResultRouteTests
 
         AssertJson(
             "{\"state\":\"ok\",\"run\":\"2026-11-25T08:15:00Z\",\"result\":\"updated\",\"version\":\"0.2.0\","
-            + "\"previous\":\"0.1.0\",\"reason\":null,\"lastCheck\":null}",
+            + "\"previous\":\"0.1.0\",\"reason\":null,\"lastCheck\":null,\"folder\":null}",
             body);
     }
 
@@ -56,7 +56,8 @@ public sealed class UpdateResultRouteTests
 
         AssertJson(
             "{\"state\":\"ok\",\"run\":\"2026-11-25T09:15:00Z\",\"result\":\"update_failed\","
-            + "\"version\":\"0.3.0-develop.7\",\"previous\":null,\"reason\":\"no_answer\",\"lastCheck\":null}",
+            + "\"version\":\"0.3.0-develop.7\",\"previous\":null,\"reason\":\"no_answer\",\"lastCheck\":null,"
+            + "\"folder\":null}",
             body);
     }
 
@@ -267,9 +268,15 @@ public sealed class UpdateResultRouteTests
         string body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        AssertJson(Empty("folder_not_private", null), body);
-        Assert.DoesNotContain(factory.DataFolder, body, StringComparison.Ordinal);
-        Assert.DoesNotContain("755", body, StringComparison.Ordinal);
+        AssertJson(Empty("folder_not_private", null, factory.DataFolder), body);
+        JsonObject json = JsonNode.Parse(body)!.AsObject();
+        Assert.Equal(factory.DataFolder, (string?)json["folder"]);
+        json.Remove("folder");
+        string rest = json.ToJsonString();
+        Assert.DoesNotContain("755", rest, StringComparison.Ordinal);
+        Assert.DoesNotContain("0755", rest, StringComparison.Ordinal);
+        Assert.DoesNotContain("0.2.0", rest, StringComparison.Ordinal);
+        Assert.DoesNotContain("20261125T081500Z", rest, StringComparison.Ordinal);
         Assert.Equal(Loose, File.GetUnixFileMode(factory.DataFolder));
         Dictionary<string, byte[]> after = Snapshot(factory.DataFolder);
         Assert.Equal(before.Keys.Order(StringComparer.Ordinal), after.Keys.Order(StringComparer.Ordinal));
@@ -332,7 +339,8 @@ public sealed class UpdateResultRouteTests
 
             File.SetUnixFileMode(real, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                 | UnixFileMode.GroupRead | UnixFileMode.GroupExecute);
-            AssertJson(Empty("folder_not_private", null), UpdateInfo.Read(real, Now).ToJsonString());
+            AssertJson(Empty("folder_not_private", null, real), UpdateInfo.Read(real, Now).ToJsonString());
+            Assert.Null(UpdateInfo.Read(link, Now)["folder"]);
             Assert.Equal("missing", (string?)UpdateInfo.Read(Path.Combine(folder, "none"), Now)["state"]);
         }
         finally
@@ -357,7 +365,7 @@ public sealed class UpdateResultRouteTests
 
         AssertJson(
             "{\"state\":\"ok\",\"run\":\"2026-11-25T08:15:00Z\",\"result\":\"updated\",\"version\":\"0.2.0\","
-            + "\"previous\":\"0.1.0\",\"reason\":null,\"lastCheck\":\"2026-11-26T09:18:00Z\"}",
+            + "\"previous\":\"0.1.0\",\"reason\":null,\"lastCheck\":\"2026-11-26T09:18:00Z\",\"folder\":null}",
             body);
     }
 
@@ -536,7 +544,7 @@ public sealed class UpdateResultRouteTests
         return at.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private static string Empty(string state, string? lastCheck)
+    private static string Empty(string state, string? lastCheck, string? folder = null)
     {
         return new JsonObject
         {
@@ -547,6 +555,7 @@ public sealed class UpdateResultRouteTests
             ["previous"] = null,
             ["reason"] = null,
             ["lastCheck"] = lastCheck,
+            ["folder"] = folder,
         }.ToJsonString();
     }
 
