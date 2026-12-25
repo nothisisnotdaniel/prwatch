@@ -526,6 +526,32 @@ public sealed partial class WebAppTests
     }
 
     [Fact]
+    public void StatusLineAndRootPollsShareOneRuleForMarginAndFontSize()
+    {
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+        List<(string Sel, string Body)> rules = Regex.Matches(css, @"([^{}]+)\{([^}]*)\}")
+            .Select(m => (Sel: Regex.Replace(m.Groups[1].Value.Trim(), @"\s+", " "), Body: m.Groups[2].Value))
+            .ToList();
+
+        List<(string Sel, string Body)> shared = rules.Where(r => r.Sel == ".status-line, .status-root-polls").ToList();
+        Assert.Single(shared);
+        Assert.Contains("margin: 4px 0;", shared[0].Body);
+        Assert.Contains("font-size: 0.95rem;", shared[0].Body);
+
+        foreach ((string Sel, string Body) r in rules.Where(r => r.Sel is ".status-line" or ".status-root-polls"))
+        {
+            Assert.DoesNotContain("margin:", r.Body);
+            Assert.DoesNotContain("font-size:", r.Body);
+        }
+
+        (string Sel, string Body) polls = rules.Single(r => r.Sel == ".status-root-polls");
+        Assert.Contains("padding: 0;", polls.Body);
+        Assert.Contains("list-style: none;", polls.Body);
+        Assert.DoesNotContain("padding: 0", rules.Single(r => r.Sel == ".status-line.warn").Body.Replace("padding: 4px 8px", ""));
+        Assert.DoesNotContain(rules, r => r.Sel.Contains(".status-line") && r.Body.Contains("list-style"));
+    }
+
+    [Fact]
     public void AppJs_OffersReviewAgain_OnOneTap_WithoutConsent()
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
