@@ -177,6 +177,38 @@ public sealed partial class UpdatesWebAppTests
     }
 
     [Fact]
+    public async Task Index_InstalledLine_IsNoLiveRegion_AndKeepsItsClassAndText()
+    {
+        string html = await Fetch("/index.html");
+        string tag = StartTag(html, "updates-installed");
+
+        Assert.DoesNotContain("role=\"status\"", tag, StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-live", tag, StringComparison.Ordinal);
+        Assert.Contains("class=\"updates-line\"", tag, StringComparison.Ordinal);
+        int textStart = html.IndexOf(tag, StringComparison.Ordinal) + tag.Length;
+        int textEnd = html.IndexOf("</p>", textStart, StringComparison.Ordinal);
+        Assert.Equal("Loading…", html[textStart..textEnd]);
+    }
+
+    [Fact]
+    public async Task Index_KeepsTheOtherLiveRegions()
+    {
+        string html = await Fetch("/index.html");
+
+        foreach (string id in new[] { "limits-headline", "home-status", "settings-status" })
+        {
+            Assert.Contains("role=\"status\"", StartTag(html, id), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(28, Regex.Count(html, "role=\"alert\""));
+        foreach (string id in new[] { "updates-error", "auto-update-error", "update-channel-error",
+            "update-interval-error", "settings-error" })
+        {
+            Assert.Contains("role=\"alert\"", StartTag(html, id), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void Docs_NameTheFolderNotPrivateState_AndItsText()
     {
         string docs = RepoFiles.Read("docs/updates.md");
@@ -201,6 +233,17 @@ public sealed partial class UpdatesWebAppTests
         using PrWatchFactory factory = new();
         using HttpClient client = factory.CreateClient();
         return await client.GetStringAsync(path);
+    }
+
+    /// <summary>The start tag (<c>&lt;tag …&gt;</c>) of the element whose attributes hold
+    /// <c>id="<paramref name="id"/>"</c>.</summary>
+    private static string StartTag(string html, string id)
+    {
+        int at = html.IndexOf("id=\"" + id + "\"", StringComparison.Ordinal);
+        Assert.True(at >= 0, "element #" + id);
+        int start = html.LastIndexOf('<', at);
+        int end = html.IndexOf('>', at);
+        return html[start..(end + 1)];
     }
 
     [GeneratedRegex("<input class=\"switch\" id=\"auto-update\" type=\"checkbox\" role=\"switch\"")]
