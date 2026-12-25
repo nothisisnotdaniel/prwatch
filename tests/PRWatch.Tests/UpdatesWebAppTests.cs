@@ -158,6 +158,24 @@ public sealed partial class UpdatesWebAppTests
             "const UpdateVersion = /^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$/;", app, StringComparison.Ordinal);
     }
 
+    /// <summary>Job 904 (AC-1, AC-2, AC-4): the 30 s refresh reloads the update result after the token guard, but
+    /// never the update settings, and the update result stays out of the calls that decide <c>home-status</c>.</summary>
+    [Fact]
+    public async Task Refresh_ReloadsTheUpdateResult_NotTheSettings()
+    {
+        string app = await Fetch("/app.js");
+        string body = WebAppTests.Body(app, "async function refresh()");
+
+        int guard = body.IndexOf("if (!hasToken() || tokenViewShown()) {", StringComparison.Ordinal);
+        int result = body.IndexOf("loadUpdateResult()", StringComparison.Ordinal);
+        Assert.True(guard >= 0, "token guard");
+        Assert.True(result > guard, "loadUpdateResult() after the token guard");
+        Assert.DoesNotContain("loadUpdateSettings()", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("loadUpdates()", body, StringComparison.Ordinal);
+        Assert.Contains("const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);", body,
+            StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Index_InstalledLine_IsNoLiveRegion_AndKeepsItsClassAndText()
     {
