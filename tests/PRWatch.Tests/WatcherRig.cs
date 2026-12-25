@@ -25,10 +25,13 @@ internal sealed class WatcherRig : IDisposable
     /// <param name="readVariable">The poll runner's environment reader (<see cref="PollRunner.ReadVariable"/>);
     /// <c>null</c> keeps the real process environment.</param>
     /// <param name="beforeKill">The poll runner's kill hook (<see cref="PollRunner.BeforeKill"/>).</param>
+    /// <param name="listJobs">The watcher's job-folder lister; <c>null</c> keeps
+    /// <see cref="DirectoryInfo.EnumerateDirectories()"/>.</param>
     public WatcherRig(TimeSpan? timeout = null, string? searchPath = null, bool open = true, bool pollOnClock = false,
         Func<WatcherRig, CancellationToken, Task>? afterExit = null, Func<string, string?>? readVariable = null,
-        Action? beforeKill = null)
+        Action? beforeKill = null, Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs = null)
     {
+        ListJobs = listJobs;
         BeforeKill = beforeKill;
         PollOnClock = pollOnClock;
         ReadVariable = readVariable;
@@ -83,6 +86,9 @@ internal sealed class WatcherRig : IDisposable
     /// <summary>The poll runner's environment reader, or <c>null</c> for the real process environment.</summary>
     public Func<string, string?>? ReadVariable { get; }
 
+    /// <summary>The watcher's job-folder lister, or <c>null</c> for the default one.</summary>
+    public Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? ListJobs { get; }
+
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
 
     /// <summary>The repository check; passes unless a test sets <see cref="FakeRepositoryCheck.Answer"/>.</summary>
@@ -108,7 +114,7 @@ internal sealed class WatcherRig : IDisposable
         Runner.Status = Status;
         Runner.Clock = Clock;
         Ledger = new UsageLedger(DataFolder, Status, Clock);
-        Watcher = new Watcher(Settings, Status, Poller(), Check, Runner, Ledger, Clock);
+        Watcher = new Watcher(Settings, Status, Poller(), Check, Runner, Ledger, Clock, ListJobs);
     }
 
     /// <summary>A poll runner with the rig's timeout, search path, clock choice, hooks and environment reader.</summary>
