@@ -727,7 +727,8 @@ internal sealed class Watcher : BackgroundService
     /// listed by name (through the lister of the constructor, <see cref="DirectoryInfo.EnumerateDirectories()"/>
     /// unless a test passes another one), then <c>factory</c>, <c>jobs</c> and <c>&lt;id&gt;</c> are opened
     /// no-follow, each relative to its parent's descriptor, and the file is checked with <c>fstat</c> on its
-    /// opened descriptor, so a folder swapped for a link between the listing and the read is never followed. The gate fails closed (story 095):
+    /// opened descriptor, so a folder swapped for a link between the listing and the read is never followed. The gate
+    /// fails closed (story 095):
     /// a job whose state cannot be trusted makes every allowed project of the root active, since its
     /// <c>project</c> field is unknown. That is a linked <c>factory</c> or <c>factory/jobs</c> folder, a listing
     /// that fails, a linked job folder, a file over 64 KiB, and a null read while something is at the path: each
