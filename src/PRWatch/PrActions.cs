@@ -18,9 +18,11 @@ internal static class PrActions
 
     /// <summary>No tap while a request is waiting (a request a run already used, <c>requestUnused</c>, waits for
     /// nothing: its PR gets the taps it would have without it). Otherwise <c>consent</c> for an untrusted author whose round
-    /// is missing, not current or has no tests verdict; <c>review</c> for a trusted author whose head has no finished
-    /// round (<see cref="RunJudge.IsFinished"/>) while no run of the PR is going; <c>merge</c> for a current clean or
-    /// nit-only round (<see cref="PrRules.IsNitsOnly"/>) whose tests verdict is exactly <c>pass</c> or <c>none</c>
+    /// is missing, not current or has no tests verdict; <c>review</c> for a trusted author while no run of the PR is
+    /// going, when the head has no finished round (<see cref="RunJudge.IsFinished"/>) or the finished current round
+    /// has the tests verdict exactly <c>fail</c> (ordinal; the web app labels it Review again, so a round that failed
+    /// on flaky tests runs again for the same head); <c>merge</c> for a current clean or nit-only round
+    /// (<see cref="PrRules.IsNitsOnly"/>) whose tests verdict is exactly <c>pass</c> or <c>none</c>
     /// (ordinal; <c>fail</c>, a missing verdict or any other value offers none) unless it merges on its own
     /// (<see cref="PrRules.MergesAlone"/>: a trusted author, the root's <c>autoMergeTrusted</c>, a <c>ci</c> that
     /// passes <see cref="PrRules.MayAutoMerge"/>, no release, and a clean round, or a round whose nits are all low
@@ -56,7 +58,9 @@ internal static class PrActions
             actions.Add(Consent);
         }
 
-        if (pr.Trusted && !RunJudge.IsFinished(pr) && run is not { EndedAt: null })
+        if (pr.Trusted && run is not { EndedAt: null }
+            && (!RunJudge.IsFinished(pr)
+                || (round is { Current: true } && string.Equals(round.Tests, "fail", StringComparison.Ordinal))))
         {
             actions.Add(Review);
         }
