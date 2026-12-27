@@ -10,3 +10,5 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [004](004-page-server-certificate.md) | The worker accepts only the set address with a valid certificate | accepted | #113 |
 | [005](005-state-in-memory-only.md) | The page server keeps the reported state in memory only | accepted | #113 |
 | [006](006-several-workers-any-machine.md) | One page can have several workers on any kind of machine | accepted | #113 |
+| [007](007-tag-before-review.md) | A machine tags a pull request before it reviews it | accepted | #123 |
+| [008](008-settings-per-machine.md) | Each machine keeps its own settings, off switch and limits | accepted | #123 |
