@@ -37,5 +37,18 @@ internal static class RequestErrors
 
     public const string WriteFailed = "write_failed";
 
-    public static readonly string[] All = [Invalid, RootNotReady, UnknownPr, Stale, BaseRefused, WriteFailed];
+    /// <summary>A merge or a consent that a signature would have to cover came through a page server on another
+    /// machine, which can't prove yet that the tap is the user's.</summary>
+    public const string RemoteTap = "remote_tap";
+
+    /// <summary>The signing key or its folder belongs to another account, or others may open it.</summary>
+    public const string KeyNotPrivate = "key_not_private";
+
+    /// <summary>The signing key or its folder is there but is a link, the wrong kind or holds no key.</summary>
+    public const string KeyInvalid = "key_invalid";
+
+    public static readonly string[] All =
+    [
+        Invalid, RootNotReady, UnknownPr, Stale, BaseRefused, WriteFailed, RemoteTap, KeyNotPrivate, KeyInvalid,
+    ];
 }

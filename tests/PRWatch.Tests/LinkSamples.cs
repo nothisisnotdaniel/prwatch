@@ -139,6 +139,7 @@ internal static class LinkSamples
             Trusted = true,
             Request = PrActions.Merge,
             RequestUnused = true,
+            RequestExpired = PrActions.Merge,
             Waiting = PrWaiting.Timeout,
             Round = new RoundStatus
             {
@@ -195,7 +196,15 @@ internal static class LinkSamples
 
     private static TapStatus Tap()
     {
-        return new TapStatus { Root = RootKinds.Game, Action = PrActions.Cancel, HeadSha = Sha, At = At(17) };
+        return new TapStatus
+        {
+            Root = RootKinds.Game,
+            Action = PrActions.Cancel,
+            HeadSha = Sha,
+            At = At(17),
+            ExpiresAt = At(18),
+            Taken = true,
+        };
     }
 
     private static DateTimeOffset At(int minutes)

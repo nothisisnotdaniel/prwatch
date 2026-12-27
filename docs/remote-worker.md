@@ -6,7 +6,9 @@ everything works as in [Worker link](worker-link.md).
 
 **Don't set an address for real use before #114.** Until then whoever controls the page server can send the worker taps
 and settings changes, the path of the `claude` program included, and the worker carries them out after its usual
-checks.
+checks. One kind of tap is refused: while the Game Factory's signing key exists, a Merge or Consent for a `game` PR gets
+`409 remote_tap`, because the worker can't tell yet that it is the user's
+([Signed requests](signed-requests.md)).
 
 ## Set it up
 
@@ -99,7 +101,8 @@ paired already may pair again, for a new name, without `confirm`.
 | `pairing` | `{"name","code","needsConfirm"}` while a pairing runs, else `null` |
 
 While the worker is away the page shows its last state with that time, and taps and settings changes get
-`503 worker_not_running`.
+`503 worker_not_running`. A Merge or Consent for a `game` PR gets `409 remote_tap` while the worker's machine has the
+Game Factory's signing key; the page shows a fixed text for it.
 
 ## The tests
 

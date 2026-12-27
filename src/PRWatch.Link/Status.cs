@@ -128,6 +128,14 @@ internal sealed record TapStatus
     public required string HeadSha { get; init; }
 
     public required DateTimeOffset At { get; init; }
+
+    /// <summary>When the factory stops accepting the tap's signature; <c>null</c> for an unsigned tap, which never
+    /// expires.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>True once a poll that started after a signed tap and ended before <see cref="ExpiresAt"/> listed the
+    /// PR at the tapped head without a request: the factory took the file.</summary>
+    public bool Taken { get; init; }
 }
 
 /// <summary>The Claude plan usage from a run's last <c>rate_limit_event</c>: the five-hour and seven-day windows,
@@ -181,6 +189,11 @@ internal sealed record PrStatus
     /// <summary>True when the last run already used <see cref="Request"/> (the file was left behind): the PR is
     /// judged as if it had no request until the user taps again.</summary>
     public bool RequestUnused { get; init; }
+
+    /// <summary>The user's signed tap that expired before anything used it (<see cref="PrRules.ExpiredTap"/>):
+    /// <c>merge</c> or <c>consent</c>, else <c>null</c>. The worker works it out for every state it hands over;
+    /// <c>status.json</c> never holds one. The PR is then judged as if it had no request.</summary>
+    public string? RequestExpired { get; init; }
 
     /// <summary>Why the PR waits: the code of its last failed <see cref="IRepositoryCheck"/> (one of
     /// <see cref="PrWaiting.All"/>), or <c>null</c>.</summary>
@@ -797,8 +810,39 @@ internal static partial class PrRules
             return false;
         }
 
-        return tap is null
-            || (run.HeadSha == pr.HeadSha && run.StartedAt is { } started && started >= tap.At);
+        return tap is null || IsHandedTap(run, pr, tap);
+    }
+
+    /// <summary>The PR's signed tap when it has expired (<see cref="PrActions.Merge"/> or
+    /// <see cref="PrActions.Consent"/>), else <c>null</c>: <paramref name="now"/> is past its
+    /// <see cref="TapStatus.ExpiresAt"/>, the PR still has the tapped head, no run that was handed a request for that
+    /// head started at or after the tap, and no poll found the file taken in time.</summary>
+    public static string? ExpiredTap(Status status, PrStatus pr, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        ArgumentNullException.ThrowIfNull(pr);
+        string key = RunKey(pr.Root, pr.Project, pr.Number);
+        if (!status.Taps.TryGetValue(key, out TapStatus? tap)
+            || tap.ExpiresAt is not { } expiresAt
+            || now <= expiresAt
+            || tap.Taken
+            || tap.HeadSha != pr.HeadSha
+            || (status.Runs.TryGetValue(key, out RunStatus? run) && IsHandedTap(run, pr, tap)))
+        {
+            return null;
+        }
+
+        return tap.Action == PrActions.Merge ? PrActions.Merge : PrActions.Consent;
+    }
+
+    /// <summary>True when <paramref name="run"/> was handed a request for the PR's head and started no earlier than
+    /// <paramref name="tap"/>.</summary>
+    private static bool IsHandedTap(RunStatus run, PrStatus pr, TapStatus tap)
+    {
+        return run.Request is not null
+            && run.HeadSha == pr.HeadSha
+            && run.StartedAt is { } started
+            && started >= tap.At;
     }
 
     /// <summary>The round object's <c>nits</c> when it is a JSON integer from 0 to <see cref="MaxNits"/>, else
@@ -846,6 +890,7 @@ internal static partial class PrRules
             && (pr.Url is null || IsPullUrl(pr.Url, pr.Number))
             && IsSha(pr.HeadSha)
             && IsRequest(pr.Request)
+            && pr.RequestExpired is null or PrActions.Merge or PrActions.Consent
             && IsStage(pr.Stage)
             && (pr.Job is null || IsJobId(pr.Job))
             && (pr.Rework is null || IsRework(pr.Rework))

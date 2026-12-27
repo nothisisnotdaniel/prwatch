@@ -194,12 +194,54 @@ internal static class FolderHandleWriter
             return null;
         }
 
+        int folder = OpenPath(root, folders);
+        return folder < 0 ? null : ReadAndClose(folder, root, folders, fileName, max);
+    }
+
+    /// <summary>Removes <c>&lt;root&gt;/&lt;folders…&gt;/&lt;fileName&gt;</c> when <paramref name="mayRemove"/> accepts
+    /// its bytes (up to <paramref name="max"/> + 1, as <see cref="ReadNoFollow(string, string[], string, int)"/> reads
+    /// them); true when it was removed. The file is read and removed through the same folder descriptor, opened
+    /// no-follow, so a folder swapped for a link in between redirects nothing. A link or anything but a regular file
+    /// stays.</summary>
+    public static bool RemoveIf(string root, string[] folders, string fileName, int max, Func<byte[], bool> mayRemove)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(folders);
+        ArgumentNullException.ThrowIfNull(fileName);
+        ArgumentNullException.ThrowIfNull(mayRemove);
+        if (!Flags.Supported || max < 0)
+        {
+            return false;
+        }
+
+        int folder = OpenPath(root, folders);
+        if (folder < 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            return ReadIn(folder, root, folders, fileName, max) is { } bytes
+                && mayRemove(bytes)
+                && UnlinkAt(folder, fileName, 0) == 0;
+        }
+        finally
+        {
+            _ = Close(folder);
+        }
+    }
+
+    /// <summary>The descriptor of <c>&lt;root&gt;/&lt;folders…&gt;</c>, every folder below the root opened no-follow
+    /// relative to its parent; negative when one can't be opened.</summary>
+    private static int OpenPath(string root, string[] folders)
+    {
         int folder = Open(root, Flags.ReadOnly | Flags.Directory | Flags.CloseOnExec, 0);
         foreach (string name in folders)
         {
             if (folder < 0)
             {
-                return null;
+                return folder;
             }
 
             int next = OpenFolder(folder, name);
@@ -207,74 +249,81 @@ internal static class FolderHandleWriter
             folder = next;
         }
 
-        return folder < 0 ? null : ReadAndClose(folder, root, folders, fileName, max);
+        return folder;
     }
 
-    /// <summary>Reads <paramref name="fileName"/> in <paramref name="folder"/> and closes the folder.
-    /// <paramref name="basePath"/> and <paramref name="folders"/> only name the file for <see cref="BeforeOpen"/>,
-    /// and that path is built only when the hook is set.</summary>
+    /// <summary>Reads <paramref name="fileName"/> in <paramref name="folder"/> as <see cref="ReadIn"/> does, then closes
+    /// the folder.</summary>
     private static byte[]? ReadAndClose(int folder, string basePath, string[] folders, string fileName, int max)
     {
         try
         {
-            if (!IsRegular(folder, fileName))
-            {
-                return null;
-            }
-
-            Action<string>? beforeOpen = BeforeOpen;
-            if (beforeOpen is not null)
-            {
-                beforeOpen(Path.Combine([basePath, .. folders, fileName]));
-            }
-
-            int file = OpenAt(folder, fileName, Flags.ReadOnly | Flags.NoFollow | Flags.NonBlock | Flags.CloseOnExec, 0);
-            if (file < 0)
-            {
-                return null;
-            }
-
-            try
-            {
-                // The name may have been swapped since the check above: the opened descriptor decides.
-                if (!IsRegularDescriptor(file))
-                {
-                    return null;
-                }
-
-                byte[] buffer = new byte[max + 1];
-                int total = 0;
-                while (total < buffer.Length)
-                {
-                    nint count = Read(file, ref buffer[total], buffer.Length - total);
-                    if (count < 0)
-                    {
-                        if (Marshal.GetLastPInvokeError() == Eintr)
-                        {
-                            continue;
-                        }
-
-                        return null;
-                    }
-
-                    if (count == 0)
-                    {
-                        break;
-                    }
-
-                    total += (int)count;
-                }
-
-                return buffer[..total];
-            }
-            finally
-            {
-                _ = Close(file);
-            }
+            return ReadIn(folder, basePath, folders, fileName, max);
         }
         finally
         {
             _ = Close(folder);
+        }
+    }
+
+    /// <summary>Reads <paramref name="fileName"/> in <paramref name="folder"/>, which stays open.
+    /// <paramref name="basePath"/> and <paramref name="folders"/> only name the file for <see cref="BeforeOpen"/>,
+    /// and that path is built only when the hook is set.</summary>
+    private static byte[]? ReadIn(int folder, string basePath, string[] folders, string fileName, int max)
+    {
+        if (!IsRegular(folder, fileName))
+        {
+            return null;
+        }
+
+        Action<string>? beforeOpen = BeforeOpen;
+        if (beforeOpen is not null)
+        {
+            beforeOpen(Path.Combine([basePath, .. folders, fileName]));
+        }
+
+        int file = OpenAt(folder, fileName, Flags.ReadOnly | Flags.NoFollow | Flags.NonBlock | Flags.CloseOnExec, 0);
+        if (file < 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            // The name may have been swapped since the check above: the opened descriptor decides.
+            if (!IsRegularDescriptor(file))
+            {
+                return null;
+            }
+
+            byte[] buffer = new byte[max + 1];
+            int total = 0;
+            while (total < buffer.Length)
+            {
+                nint count = Read(file, ref buffer[total], buffer.Length - total);
+                if (count < 0)
+                {
+                    if (Marshal.GetLastPInvokeError() == Eintr)
+                    {
+                        continue;
+                    }
+
+                    return null;
+                }
+
+                if (count == 0)
+                {
+                    break;
+                }
+
+                total += (int)count;
+            }
+
+            return buffer[..total];
+        }
+        finally
+        {
+            _ = Close(file);
         }
     }
 
