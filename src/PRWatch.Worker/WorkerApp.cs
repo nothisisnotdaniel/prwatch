@@ -7,9 +7,10 @@ using PRWatch.Link;
 namespace PRWatch;
 
 /// <summary>The Mac worker: a generic host with the services of <see cref="WorkerServices"/>, without Kestrel, that
-/// listens on nothing. The page server starts it (<c>WorkerProcess</c>) with stdin as a pipe that it holds open: when
-/// stdin ends, the page server is gone and the worker stops. It connects to the page server first
-/// (<see cref="PageConnection"/>) and only then polls, so a worker the page server refuses does nothing.</summary>
+/// listens on nothing. The user runs it with <c>version</c> or one of <see cref="RemoteCommands"/>. The page server
+/// starts it (<c>WorkerProcess</c>) with stdin as a pipe that it holds open: when stdin ends, the page server is gone and
+/// the worker stops. It connects to the page server first (<see cref="PageConnection"/>) and only then polls, so a worker
+/// the page server refuses does nothing.</summary>
 internal static class WorkerApp
 {
     public const string ShortName = "PRWatch.Worker";
@@ -28,6 +29,12 @@ internal static class WorkerApp
         {
             Console.WriteLine(ShortName + " " + Version);
             return 0;
+        }
+
+        if (RemoteCommands.IsCommand(args))
+        {
+            return await new RemoteCommands(Console.In, Console.Out, Version)
+                .RunAsync(args, Environment.MachineName, CancellationToken.None);
         }
 
         if (!LeadProcessGroup())
@@ -65,7 +72,10 @@ internal static class WorkerApp
             dev.Port ?? DevOptions.DefaultPort,
             Version,
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<PageConnection>>()));
+            provider.GetRequiredService<ILogger<PageConnection>>())
+        {
+            Files = new RemoteFiles(Path.GetDirectoryName(tokenFile)!),
+        });
         // Started in this order, stopped in the reverse one: the link closes first, then the watcher and the run end.
         services.AddHostedService<StdinWatcher>();
         services.AddHostedService<PageConnector>();

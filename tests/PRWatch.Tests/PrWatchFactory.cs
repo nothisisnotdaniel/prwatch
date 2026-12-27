@@ -179,7 +179,12 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<TimeProvider>(Clock);
-            services.Remove(services.Single(service => service.ImplementationType == typeof(WorkerStarter)));
+            // With --RemoteWorkers there is none to take out.
+            if (services.SingleOrDefault(service => service.ImplementationType == typeof(WorkerStarter)) is { } starter)
+            {
+                services.Remove(starter);
+            }
+
             if (!WithoutWorker)
             {
                 AddWorker(services);

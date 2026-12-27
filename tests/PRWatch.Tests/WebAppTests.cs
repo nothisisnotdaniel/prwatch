@@ -184,6 +184,20 @@ public sealed partial class WebAppTests
         Assert.True(File.Exists(RepoFiles.PathOf("src/PRWatch/wwwroot/icons/favicon-32.png")));
     }
 
+    /// <summary>Job 1059: the connection block is hidden until the page server says that it serves workers on other
+    /// machines, and a long name wraps on a phone.</summary>
+    [Fact]
+    public void ConnectionBlock_StartsHidden_AndWraps()
+    {
+        string index = RepoFiles.Read("src/PRWatch/wwwroot/index.html");
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+
+        AssertFlat("<section class=\"connection\" id=\"connection\" aria-label=\"Review worker\" hidden>", index);
+        AssertFlat("<div class=\"pairing\" id=\"pairing\" role=\"status\" hidden></div>", index);
+        AssertFlat(".connection[hidden], .pairing[hidden] { display: none; }", css);
+        AssertFlat("max-width: 100%; overflow-wrap: anywhere;", Body(css, ".connection"));
+    }
+
     [Fact]
     public void AppJs_LoadsThePageAfterSignIn_WithFixedTexts()
     {
@@ -272,6 +286,7 @@ public sealed partial class WebAppTests
             ["UpdateRoute"] = "/api/update",
             ["UpdateSettingsRoute"] = "/api/update/" + "settings",
             ["UpdateResultRoute"] = PrWatchApp.UpdateResultRoute,
+            ["ConnectionRoute"] = PrWatchApp.ConnectionRoute,
         };
         foreach (KeyValuePair<string, string> route in routes)
         {

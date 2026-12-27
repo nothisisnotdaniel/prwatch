@@ -1,7 +1,8 @@
 # Worker link
 
 PRWatch is two programs. The page server (`PRWatch`) serves the page and its routes; the worker (`PRWatch.Worker`)
-keeps everything that needs the Mac. They meet only at `IWorkerLink`, over one connection that the worker opens.
+keeps everything that needs the Mac. They meet only at `IWorkerLink`, over one connection that the worker opens. This
+page is about both on one machine; [A worker on another machine](remote-worker.md) has what differs there.
 
 ## The two programs
 
@@ -16,7 +17,8 @@ keeps everything that needs the Mac. They meet only at `IWorkerLink`, over one c
 - **Shared, pure code** (`src/PRWatch.Link/`): the link itself, the records of `Status.cs` and `Settings.cs`,
   `PrWatchJson`, `PrRules` (with `IsRequestUsed`), `PrActions`, `RootKinds`, `TokenBrake`, `LedgerEntry`, `Limits`,
   `LockHolder`, `RunReason`, `PrRequest`, `RunJudge` (its part that reads files is the worker's `RunVerdicts`), and what
-  both programs need to start: `DataPaths`, `ChildEnvironment` and `DevOptions`.
+  both programs need to start: `DataPaths`, `ChildEnvironment` and `DevOptions`. For a worker on another machine also
+  its messages and rules (`RemoteMessages.cs`, `RemoteRules.cs`) and `PrivateFolder`, which reads and writes files.
 
 `dotnet publish src/PRWatch` puts both programs into one folder through a plain `ProjectReference`, so the install
 script, the updater and the release package carry both. The updater swaps that folder as a whole, so the two programs
@@ -110,12 +112,12 @@ of every child stay on `FIXED_PATH` in any case.
 
 - `PageBoundaryTests` follows the compiled code (`CodeWalk`) from every type in `PRWatch.Page` and `PRWatch.Link`
   through calls, lambdas, async bodies, static constructors and interface calls. It fails on a worker type, a process, a
-  file or folder, native code and any RoomKit type but `RoomRoutes`. It stops at `IWorkerLink`. The one exception is
-  `UpdateInfo` with `PrivateFileReader`. It does not see code that is reached only by reflection. A new worker class
-  goes into its `WorkerTypes` list.
+  file or folder, native code and any RoomKit type but `RoomRoutes`. It stops at `IWorkerLink`. The two exceptions are
+  `UpdateInfo` with `PrivateFileReader`, and `KnownWorkersFile` with `PrivateFolder`. It does not see code that is reached
+  only by reflection. A new worker class goes into its `WorkerTypes` list.
 - `PageOnlyTests` hosts the page with a stand-in worker, no factory folder and none of the worker's services.
   `PrWatchFactory` runs the worker's services in the page's host, and never starts a worker.
 - `WorkerConnectionTests` (both ends of the connection, in memory), `WorkerStarterTests` (waits and stop, with a fake
   worker and clock), `WorkerProcessTests` (arguments and environment) and `DevOptionsTests`.
-- `TwoProgramsTests` starts both real programs with stand-in tools. It is the only test that opens a port: a free one on
-  `127.0.0.1`.
+- `TwoProgramsTests` starts both real programs with stand-in tools. It and `RemoteWorkerHttpsTests` are the only
+  tests that open a port: a free one on `127.0.0.1`.

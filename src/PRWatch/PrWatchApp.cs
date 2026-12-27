@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.Extensions.Configuration.CommandLine;
 using PRWatch.Link;
 using PRWatch.Page;
 
@@ -6,8 +7,10 @@ namespace PRWatch;
 
 /// <summary>PRWatch's values for RoomKit's core: names, port, release repository and version, and the
 /// wiring of the page server: its routes (<see cref="PageRoutes"/>), the worker's connection
-/// (<see cref="WorkerConnection"/>) and the worker's starter (<see cref="WorkerStarter"/>). PRWatch has no factory module
-/// and no job format.</summary>
+/// (<see cref="WorkerConnection"/>) and the worker's starter (<see cref="WorkerStarter"/>). With
+/// <see cref="RemoteWorkersName"/> it starts no worker and serves one on another machine instead
+/// (<see cref="RemoteWorkers"/>, <c>docs/remote-worker.md</c>). PRWatch has no factory module and no job
+/// format.</summary>
 internal static class PrWatchApp
 {
     public const string SettingsRoute = "/api/settings";
@@ -26,6 +29,18 @@ internal static class PrWatchApp
 
     /// <summary>The updater's last result and last check, read-only (<see cref="UpdateInfo"/>).</summary>
     public const string UpdateResultRoute = "/api/update-result";
+
+    /// <summary>Whether a worker on another machine is connected, and the pairing that runs
+    /// (<see cref="RemoteRoute"/>).</summary>
+    public const string ConnectionRoute = "/api/connection";
+
+    /// <summary>The switch for workers on other machines, read from the command line only.</summary>
+    public const string RemoteWorkersName = "RemoteWorkers";
+
+    public const string BadRemoteWorkersText = "--RemoteWorkers must be true or false.";
+
+    public const string RemoteWorkersNeedHostText =
+        "--RemoteWorkers needs --TailnetHost, the name that the workers connect to.";
 
     /// <summary>The page server's version: this assembly's informational version (<c>dev</c> without
     /// <c>-p:Version</c>), never RoomKit's.</summary>
@@ -57,13 +72,41 @@ internal static class PrWatchApp
         return DataPaths.DataFolder(configuration["TokenFile"]);
     }
 
+    /// <summary>True with <c>--RemoteWorkers true</c> on the command line; a value from the environment or a config file
+    /// doesn't count. <c>null</c> for another value than <c>true</c> or <c>false</c>.</summary>
+    public static bool? ServesRemoteWorkers(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        IEnumerable<IConfigurationProvider> providers = (configuration as IConfigurationRoot)?.Providers ?? [];
+        string? given = null;
+        foreach (CommandLineConfigurationProvider provider in providers.OfType<CommandLineConfigurationProvider>())
+        {
+            given = provider.TryGet(RemoteWorkersName, out string? value) ? value ?? "" : given;
+        }
+
+        return given is null ? false : bool.TryParse(given, out bool remote) ? remote : null;
+    }
+
     /// <summary>Registers the worker's connection as the page's <see cref="IWorkerLink"/> and the starter that keeps the
-    /// worker running. The clock comes from RoomKit.</summary>
+    /// worker running, or, with <see cref="RemoteWorkersName"/>, what serves a worker on another machine. The clock comes
+    /// from RoomKit.</summary>
     public static void AddServices(RoomServices services)
     {
         ArgumentNullException.ThrowIfNull(services);
         IConfiguration configuration = services.Configuration;
         services.Services.AddSingleton<WorkerConnection>();
+        if (ServesRemoteWorkers(configuration) is not { } remote)
+        {
+            Refuse(BadRemoteWorkersText);
+            return;
+        }
+
+        if (remote)
+        {
+            AddRemoteWorkers(services.Services, configuration);
+            return;
+        }
+
         services.Services.AddSingleton<IWorkerLink>(provider => provider.GetRequiredService<WorkerConnection>());
         services.Services.AddSingleton<Func<IWorkerRun?>>(() => WorkerProcess.Start(WorkerProcess.StartInfo(
             Environment.ProcessPath, AppContext.BaseDirectory, configuration, Dev,
@@ -76,6 +119,38 @@ internal static class PrWatchApp
     {
         ArgumentNullException.ThrowIfNull(routes);
         PageRoutes.Map(routes, DataFolder(routes.App.Configuration));
+        if (routes.App.Services.GetService<RemoteHost>() is { } host)
+        {
+            RemoteRoute.Map(routes, host, Version ?? "");
+            return;
+        }
+
+        RemoteRoute.MapWithout(routes);
         WorkerRoute.Map(routes, Options.DefaultPort, Version ?? "");
+    }
+
+    private static void AddRemoteWorkers(IServiceCollection services, IConfiguration configuration)
+    {
+        // RoomKit has checked both values already.
+        string? host = configuration["TailnetHost"];
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            Refuse(RemoteWorkersNeedHostText);
+            return;
+        }
+
+        services.AddSingleton(new RemoteHost(host, configuration.GetValue<int?>("TailnetPort")));
+        services.AddSingleton<IKnownWorkers>(new KnownWorkersFile(DataFolder(configuration)));
+        services.AddSingleton(RemoteRandom.Secure);
+        services.AddSingleton<Pairings>();
+        services.AddSingleton<RemoteWorkers>();
+        services.AddSingleton<IWorkerLink>(provider => provider.GetRequiredService<RemoteWorkers>());
+    }
+
+    /// <summary>Ends the process with a fixed text, as <see cref="DevOptions.ReadOrExit"/> does.</summary>
+    private static void Refuse(string text)
+    {
+        Console.Error.WriteLine(text);
+        Environment.Exit(DevOptions.RefusedExitCode);
     }
 }
