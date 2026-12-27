@@ -26,7 +26,7 @@ public sealed partial class UpdatesWebAppTests
         Assert.All(signed, text => Assert.DoesNotContain(
             "/", text.Replace(NewKey, "", StringComparison.Ordinal), StringComparison.Ordinal));
         Assert.Contains("another machine", signed[0], StringComparison.Ordinal);
-        Assert.Contains("`PRWatch.Worker disconnect`", signed[0], StringComparison.Ordinal);
+        Assert.Contains("`dotnet PRWatch.Worker.dll disconnect`", signed[0], StringComparison.Ordinal);
         Assert.Contains("mode 600 for the key file and 700 for its folder", signed[1], StringComparison.Ordinal);
         Assert.Contains(NewKey, signed[2], StringComparison.Ordinal);
     }

@@ -82,12 +82,13 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     through a symlink; a lock without the marker is the updater's and is never changed; the marker names its owner
     (PID and start time); a lock is removed at start only when that owner is gone, and a run's end removes only the
     lock whose marker names the current process) and the request files
-    `factory/prs/<repo>-<n>/request.json` of the root (atomic write: temp file in the same folder, then rename; never through a
-    symlink; written relative to no-follow folder handles). Of the request files it deletes only an expired one that it
-    signed itself, in a `game` root ([Signed requests](docs/signed-requests.md)). It never writes job records, backlogs, reviews, comments
-    or any file in a project repo or a root, the request files aside. For a worker on another machine the worker's own
-    files are also `page-address.json` and `worker-key.pem`, the page server's `workers.json` (all `0600`, in a `0700` folder);
-    the page server never writes a state that a worker reported, and no key or pairing code is logged.
+    `factory/prs/<repo>-<n>/request.json` of the root (atomic write: temp file in the same folder, then rename; never
+    through a symlink; written relative to no-follow folder handles). Of the request files it deletes only an expired
+    one that it signed itself, in a `game` root ([Signed requests](docs/signed-requests.md)). It never writes job
+    records, backlogs, reviews, comments or any file in a project repo or a root, the request files aside. For a worker
+    on another machine the worker's own files are also `page-address.json` and `worker-key.pem`, the page server's
+    `workers.json` (all `0600`, in a `0700` folder); the page server never writes a state that a worker reported, and no
+    key or pairing code is logged.
   - **Processes:** PRWatch runs exactly five programs: the page server only the worker (program 5), the worker only
     programs 1 to 4. Each has a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
@@ -151,13 +152,13 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     user taps Consent (a `review` request with `consent: true` for the current `headSha`); an untrusted clean
     round merges only after a Merge tap (a `merge` request for that head). Every request names the `headSha` the
     user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). In a `game` root a Merge or Consent
-    is signed with the Game Factory's key, at the user's tap only, never for a retry or an automatic run; a tap through a
-    remote page server is refused while that key exists, and a key that can't be used refuses the tap. Without a key
-    they stay unsigned; requests to a `claude` root always do. Only the worker reads the key: it never reaches the
-    page server, a log, an environment variable or a process argument. A signed tap expires after 24 hours. Auto-merge for trusted authors
-    is a setting per root, off by default: `job.py pr merge` merges a trusted clean round headless without a
-    `merge` request only when the run's environment holds `FACTORY_PR_AUTOMERGE=1`, and the deny list forbids the
-    agent to set it. A release (`PrRules.IsRelease`: polled base exactly `main` or the poll's `release` true; either
+    is signed with the Game Factory's key, at the user's tap only, never for a retry or an automatic run; a tap through
+    a remote page server is refused while that key exists, and a key that can't be used refuses the tap. Without a key
+    they stay unsigned; requests to a `claude` root always do. Only the worker reads the key: it never reaches the page
+    server, a log, an environment variable or a process argument. A signed tap expires after 24 hours. Auto-merge for
+    trusted authors is a setting per root, off by default: `job.py pr merge` merges a trusted clean round headless
+    without a `merge` request only when the run's environment holds `FACTORY_PR_AUTOMERGE=1`, and the deny list forbids
+    the agent to set it. A release (`PrRules.IsRelease`: polled base exactly `main` or the poll's `release` true; either
     signal is enough) merges only after a Merge tap for the head the user saw, whatever the settings say: its current
     clean round offers Merge ("Merge release") under the tests rule below and its run never gets
     `FACTORY_PR_AUTOMERGE`. A current clean or nit-only round, a release's included, offers Merge only when its tests
