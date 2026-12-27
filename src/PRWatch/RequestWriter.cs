@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PRWatch.Link;
 
 namespace PRWatch;
 
@@ -18,7 +19,7 @@ internal sealed record PrRequest(string Root, string Action, string Project, int
 /// path.</summary>
 internal static class RequestWriter
 {
-    public const int MaxBodyBytes = 1024;
+    public const int MaxBodyBytes = RequestCommand.MaxBodyBytes;
 
     public const int MaxFileBytes = 4096;
 

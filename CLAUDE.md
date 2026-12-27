@@ -201,7 +201,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - **Layout:**
   - `PRWatch.slnx`, `Directory.Build.props` (nullable, implicit usings, code style in build), `.editorconfig`,
     `nuget.config` (RoomKit from GitHub Packages), `roomkit.sha256` (the pinned package's SHA-256), `README.md`.
-  - `src/PRWatch/`: `Program.cs`, `PrWatchApp` (options and routes), the watcher, the `claude` runner, the check
+  - `src/PRWatch/`: `Program.cs`, `PrWatchApp` (options, route names, wiring), `Page/` (the page side: routes and
+    views), `Link/` (`IWorkerLink`, the only way from the page to the worker, and its JSON form); the worker side
+    (`WorkerServices`, `WorkerLink`): the watcher, the `claude` runner, the check
     before a start (`RepositoryCheck`) and the git variables (`GitAccess`), the brake
     (`TokenBrake`, `UsageLedger`), the request writer, the taps of a PR (`PrActions`, served by `GET /api/prs`),
     settings (shared fields plus `roots.<kind>` with `path`, `projects`, `reviewerMode`, `autoReviewTrusted`,
@@ -271,5 +273,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   which outcome gives which code and row text.
 - [Brake hint](docs/brake-hint.md): the PR row line while the token brake holds a Review, Merge or Cancel tap,
   the `brakeWait` field of `/api/prs` and its texts.
+- [Worker link](docs/worker-link.md): the page side and the worker side, the link between them, its JSON form and
+  the test that keeps the page off files, processes and the worker's types.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the
   load replay command.

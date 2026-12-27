@@ -1,0 +1,188 @@
+using System.Text.Json;
+using PRWatch.Link;
+
+namespace PRWatch;
+
+/// <summary>The worker's end of <see cref="IWorkerLink"/>: it reads the stores, the update lock and the roots at each
+/// call, and makes every check of a command itself, whatever the page checked.</summary>
+internal sealed class WorkerLink : IWorkerLink
+{
+    private readonly SettingsStore settings;
+
+    private readonly StatusStore status;
+
+    private readonly UsageLedger ledger;
+
+    private readonly UpdateLock updateLock;
+
+    private readonly Watcher watcher;
+
+    private readonly TimeProvider time;
+
+    public WorkerLink(SettingsStore settings, StatusStore status, UsageLedger ledger, UpdateLock updateLock,
+        Watcher watcher, TimeProvider time)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(status);
+        ArgumentNullException.ThrowIfNull(ledger);
+        ArgumentNullException.ThrowIfNull(updateLock);
+        ArgumentNullException.ThrowIfNull(watcher);
+        ArgumentNullException.ThrowIfNull(time);
+        this.settings = settings;
+        this.status = status;
+        this.ledger = ledger;
+        this.updateLock = updateLock;
+        this.watcher = watcher;
+        this.time = time;
+    }
+
+    public Task<WorkerState> GetStateAsync()
+    {
+        Settings current = settings.Current;
+        return Task.FromResult(new WorkerState
+        {
+            Status = status.Current with { UpdateLock = updateLock.Holder() },
+            Settings = current,
+            Ledger = ledger.Entries,
+            Roots = ReadRoots(current),
+        });
+    }
+
+    public Task<RequestAnswer> SubmitRequestAsync(RequestCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return Task.FromResult(Submit(command));
+    }
+
+    public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return Task.FromResult(Change(command));
+    }
+
+    /// <summary>Checks the body (<c>invalid_request</c>, also for a missing or unknown <c>root</c>, a root without a
+    /// valid path, or a project outside that root's list), refuses a root whose argv is not pinned
+    /// (<c>root_not_ready</c>; both kinds of the table are pinned, so only a future row gets it), finds the PR among
+    /// that root's PRs of the last poll (<c>unknown_pr</c>) with the head the user saw (<c>stale_request</c>) and a
+    /// base PRWatch reviews (<c>base_refused</c>, a cancel needs none), writes the request file under that root only
+    /// (<c>write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the clock's time) in the
+    /// status and, while <c>enabled</c> is on, has the watcher poll at once.</summary>
+    private RequestAnswer Submit(RequestCommand command)
+    {
+        Settings current = settings.Current;
+        PrRequest? request = RequestWriter.Parse(command.Action, command.Body, kind =>
+            current.Root(kind).Path is { } path && SettingsRules.IsFactoryRoot(path)
+                ? FactoryInfo.Read(path).Projects
+                : null);
+        if (request is null || current.Root(request.Root).Path is not { } root)
+        {
+            return Refused(RequestErrors.Invalid);
+        }
+
+        if (!RootKinds.IsReady(request.Root))
+        {
+            return Refused(RequestErrors.RootNotReady);
+        }
+
+        PrStatus? pr = status.Current.Prs.FirstOrDefault(item => IsFor(item, request));
+        if (pr is null)
+        {
+            return Refused(RequestErrors.UnknownPr);
+        }
+
+        if (pr.HeadSha != request.HeadSha)
+        {
+            return Refused(RequestErrors.Stale);
+        }
+
+        if (pr.BaseRefused && request.Action != RequestWriter.Cancel)
+        {
+            return Refused(RequestErrors.BaseRefused);
+        }
+
+        if (!RequestWriter.Write(root, request))
+        {
+            return Refused(RequestErrors.WriteFailed);
+        }
+
+        watcher.NoteRequest(request);
+        DateTimeOffset tappedAt = time.GetUtcNow();
+        status.Update(previous => previous with
+        {
+            Prs = [.. previous.Prs.Select(item =>
+                IsFor(item, request) && item.HeadSha == request.HeadSha
+                    ? item with { Request = request.Action, RequestUnused = false }
+                    : item)],
+            Taps = previous.Taps.SetItem(
+                PrRules.RunKey(request.Root, request.Project, request.Number),
+                new TapStatus
+                {
+                    Root = request.Root,
+                    Action = request.Action,
+                    HeadSha = request.HeadSha,
+                    At = tappedAt,
+                }),
+        });
+        if (settings.Current.Enabled)
+        {
+            watcher.PollSoon();
+        }
+
+        return new RequestAnswer { Accepted = request };
+    }
+
+    /// <summary>Checks and saves the settings in the body (<c>invalid_settings</c> with the invalid fields, none for a
+    /// body that is too large or no JSON; <c>save_failed</c>) and resets the login state.</summary>
+    private SettingsAnswer Change(SettingsCommand command)
+    {
+        if (command.Body.Length > SettingsCommand.MaxBodyBytes)
+        {
+            return new SettingsAnswer { Error = SettingsErrors.Invalid };
+        }
+
+        SettingsChange change;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(command.Body);
+            change = settings.Change(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return new SettingsAnswer { Error = SettingsErrors.Invalid };
+        }
+
+        if (change.SaveFailed)
+        {
+            return new SettingsAnswer { Error = SettingsErrors.SaveFailed };
+        }
+
+        if (change.Saved is null)
+        {
+            return new SettingsAnswer { Error = SettingsErrors.Invalid, Fields = change.Fields };
+        }
+
+        // A saved change is the user's way back from "needs login": the next run checks the login again.
+        status.Update(previous => previous with { Login = previous.Login with { State = LoginStatus.Unknown } });
+        return new SettingsAnswer { Saved = change.Saved, Roots = ReadRoots(change.Saved) };
+    }
+
+    private static RequestAnswer Refused(string code)
+    {
+        return new RequestAnswer { Error = code };
+    }
+
+    /// <summary>True when <paramref name="pr"/> is the request's PR: the same root, project and number.</summary>
+    private static bool IsFor(PrStatus pr, PrRequest request)
+    {
+        return pr.Root == request.Root && pr.Project == request.Project && pr.Number == request.Number;
+    }
+
+    private static RootInfos ReadRoots(Settings settings)
+    {
+        return new RootInfos
+        {
+            Claude = FactoryInfo.Read(settings.Root(RootKinds.Claude).Path),
+            Game = FactoryInfo.Read(settings.Root(RootKinds.Game).Path),
+        };
+    }
+}

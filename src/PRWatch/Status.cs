@@ -24,7 +24,7 @@ internal sealed record Status
         ImmutableSortedDictionary.Create<string, RunStatus>(StringComparer.Ordinal);
 
     /// <summary>The user's last tap per PR (keyed like <see cref="Runs"/>, the latest wins): what makes a request
-    /// count again after a run used it (<see cref="Watcher.IsRequestUsed"/>).</summary>
+    /// count again after a run used it (<see cref="PrRules.IsRequestUsed"/>).</summary>
     public ImmutableSortedDictionary<string, TapStatus> Taps { get; init; } =
         ImmutableSortedDictionary.Create<string, TapStatus>(StringComparer.Ordinal);
 
@@ -770,6 +770,35 @@ internal static partial class PrRules
         }
 
         return round.Clean || (IsLowNitsOnly(round) && pr.Root == RootKinds.Claude);
+    }
+
+    /// <summary>True when <paramref name="pr"/>'s request counts for nothing (it is judged as no request): the
+    /// PR's last tap named another head (the author pushed since; the leftover file starts no run for the new
+    /// head), or the PR's last run was handed a request and either there is no tap or the run was for the PR's
+    /// head and started no earlier than the tap.</summary>
+    public static bool IsRequestUsed(Status status, PrStatus pr)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        ArgumentNullException.ThrowIfNull(pr);
+        if (pr.Request is null)
+        {
+            return false;
+        }
+
+        string key = RunKey(pr.Root, pr.Project, pr.Number);
+        status.Taps.TryGetValue(key, out TapStatus? tap);
+        if (tap is not null && tap.HeadSha != pr.HeadSha)
+        {
+            return true;
+        }
+
+        if (!status.Runs.TryGetValue(key, out RunStatus? run) || run.Request is null)
+        {
+            return false;
+        }
+
+        return tap is null
+            || (run.HeadSha == pr.HeadSha && run.StartedAt is { } started && started >= tap.At);
     }
 
     /// <summary>The round object's <c>nits</c> when it is a JSON integer from 0 to <see cref="MaxNits"/>, else

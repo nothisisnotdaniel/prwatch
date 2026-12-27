@@ -207,7 +207,7 @@ internal sealed class Watcher : BackgroundService
             {
                 Prs = [.. next.Prs.Select(pr => pr.Root != kind ? pr : pr with
                 {
-                    RequestUnused = IsRequestUsed(next, pr),
+                    RequestUnused = PrRules.IsRequestUsed(next, pr),
                     Waiting = IsDue(next, pr, current, activeKeys, activePrKeys, now, out _, out _) ? pr.Waiting : null,
                 })],
                 Pick = null,
@@ -408,8 +408,8 @@ internal sealed class Watcher : BackgroundService
     /// whose argv is not pinned is never picked (both kinds of the table are pinned, so PRs of both roots are). A PR
     /// with a <c>review</c>, <c>merge</c> or <c>cancel</c> request is picked past the round, trust and same-head rules,
     /// but never during the quiet time or while a job of its project is active. A request a run already used
-    /// (<see cref="IsRequestUsed"/>) skips no rule: the PR is judged, and handed on, as if it had no request. A failed
-    /// run is started once more (<see cref="RunJudge.IsRetry"/>) with the request of the failed one.</summary>
+    /// (<see cref="PrRules.IsRequestUsed"/>) skips no rule: the PR is judged, and handed on, as if it had no request.
+    /// A failed run is started once more (<see cref="RunJudge.IsRetry"/>) with the request of the failed one.</summary>
     public static ReviewPick? Choose(Status status, Settings settings, IReadOnlySet<string> activeProjects,
         DateTimeOffset now, IReadOnlySet<string>? activePrProjects = null)
     {
@@ -459,7 +459,7 @@ internal sealed class Watcher : BackgroundService
         // for nothing until the user taps again.
         requested = pr.Request is not null
             && PrRules.Requests.Contains(pr.Request, StringComparer.Ordinal)
-            && !IsRequestUsed(status, pr);
+            && !PrRules.IsRequestUsed(status, pr);
         if (now - pr.HeadSeenAt < TimeSpan.FromMinutes(settings.QuietMinutes)
             || activeProjects.Contains(ActiveKey(pr.Root, pr.Project))
             || (pr.Release && activePrProjects.Contains(ActiveKey(pr.Root, pr.Project))))
@@ -487,35 +487,6 @@ internal sealed class Watcher : BackgroundService
 
         // A current round without a run of this head may be a person's review that is still going.
         return pr.Round is not { Current: true } && pr.Trusted && settings.Root(pr.Root).AutoReviewTrusted;
-    }
-
-    /// <summary>True when <paramref name="pr"/>'s request counts for nothing (it is judged as no request): the
-    /// PR's last tap named another head (the author pushed since; the leftover file starts no run for the new
-    /// head), or the PR's last run was handed a request and either there is no tap or the run was for the PR's
-    /// head and started no earlier than the tap.</summary>
-    public static bool IsRequestUsed(Status status, PrStatus pr)
-    {
-        ArgumentNullException.ThrowIfNull(status);
-        ArgumentNullException.ThrowIfNull(pr);
-        if (pr.Request is null)
-        {
-            return false;
-        }
-
-        string key = Key(pr);
-        status.Taps.TryGetValue(key, out TapStatus? tap);
-        if (tap is not null && tap.HeadSha != pr.HeadSha)
-        {
-            return true;
-        }
-
-        if (!status.Runs.TryGetValue(key, out RunStatus? run) || run.Request is null)
-        {
-            return false;
-        }
-
-        return tap is null
-            || (run.HeadSha == pr.HeadSha && run.StartedAt is { } started && started >= tap.At);
     }
 
     /// <summary>Notes a request just written by <c>POST /api/prs/&lt;action&gt;</c>, so that a poll that started

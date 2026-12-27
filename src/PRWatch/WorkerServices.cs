@@ -1,0 +1,143 @@
+using System.Collections.Immutable;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using PRWatch.Link;
+
+namespace PRWatch;
+
+/// <summary>The worker side's services: all that needs the factory roots, starts a process or writes PRWatch's files.
+/// The page side reaches them only through <see cref="IWorkerLink"/>.</summary>
+internal static class WorkerServices
+{
+    /// <summary>Registers the status and settings stores, the usage ledger and the update lock (all in the data
+    /// folder <paramref name="folder"/>, clock from the container), loads the settings at start, so an unreadable
+    /// file shows in the status at once, removes an update lock that PRWatch left behind, and adds the watcher with
+    /// its poll runner, the repository check and the review runner (<see cref="ClaudeReviewRunner"/> with the config
+    /// value <c>RunTimeoutSeconds</c>, unless one is already registered), which is stopped with the app, and the
+    /// worker's end of the link (<see cref="WorkerLink"/>).</summary>
+    public static void Add(RoomServices services, string folder)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(folder);
+        string? factoryRoot = services.Configuration["FactoryRoot"];
+        services.Services.AddSingleton(provider => new StatusStore(
+            folder, provider.GetRequiredService<TimeProvider>()));
+        services.Services.AddSingleton(provider => new SettingsStore(
+            folder, factoryRoot, provider.GetRequiredService<StatusStore>()));
+        services.Services.AddHostedService<SettingsLoader>();
+        services.Services.AddSingleton(_ => new UpdateLock(folder));
+        services.Services.AddHostedService<UpdateLockCleaner>();
+        services.Services.AddSingleton(provider => new UsageLedger(
+            folder, provider.GetRequiredService<StatusStore>(), provider.GetRequiredService<TimeProvider>()));
+        services.Services.AddSingleton(_ => PollRunner.FromConfiguration(services.Configuration));
+        services.Services.TryAddSingleton<IRepositoryCheck>(provider =>
+            new RepositoryCheck(provider.GetRequiredService<TimeProvider>()));
+        services.Services.TryAddSingleton<IReviewRunner>(provider => new ClaudeReviewRunner(
+            provider.GetRequiredService<SettingsStore>(),
+            provider.GetRequiredService<StatusStore>(),
+            provider.GetRequiredService<UsageLedger>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<UpdateLock>(),
+            ClaudeReviewRunner.TimeoutFrom(services.Configuration)));
+        // Hosted services stop in reverse order: the watcher first, then the running claude run.
+        services.Services.AddHostedService<RunnerStopper>();
+        services.Services.AddSingleton<Watcher>();
+        services.Services.AddHostedService(provider => provider.GetRequiredService<Watcher>());
+        services.Services.AddSingleton<IWorkerLink, WorkerLink>();
+    }
+
+    /// <summary>Builds the settings store when the host starts.</summary>
+    private sealed class SettingsLoader : IHostedService
+    {
+        private readonly IServiceProvider services;
+
+        public SettingsLoader(IServiceProvider services)
+        {
+            this.services = services;
+        }
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            services.GetRequiredService<SettingsStore>();
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>At start, before the watcher, ends the runs no instance is going to end (recorded as <c>stopped</c>,
+    /// unless a run of another instance holds the lock) after it removes a <c>.update.lock</c> that holds PRWatch's
+    /// marker when the marker's owner is no longer running (a run that never reached its end; a second instance never
+    /// removes a live run's lock) and writes the lock's holder to the status when it changed. Any other
+    /// <c>.update.lock</c> is the updater's and stays.</summary>
+    private sealed class UpdateLockCleaner : IHostedService
+    {
+        private readonly UpdateLock updateLock;
+
+        private readonly StatusStore status;
+
+        private readonly TimeProvider time;
+
+        public UpdateLockCleaner(UpdateLock updateLock, StatusStore status, TimeProvider time)
+        {
+            this.time = time;
+            this.updateLock = updateLock;
+            this.status = status;
+        }
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            updateLock.ReleaseLeftBehind();
+            string? holder = updateLock.Holder();
+            bool leftOver = holder != LockHolder.Run
+                && status.Current.Runs.Values.Any(run => run.EndedAt is null);
+            if (status.Current.UpdateLock != holder || leftOver)
+            {
+                DateTimeOffset now = time.GetUtcNow();
+                status.Update(previous => previous with
+                {
+                    UpdateLock = holder,
+                    Runs = leftOver
+                        ? previous.Runs.ToImmutableSortedDictionary(
+                            run => run.Key,
+                            run => run.Value.EndedAt is null
+                                ? run.Value with { EndedAt = now, Result = RunStatus.Stopped }
+                                : run.Value,
+                            StringComparer.Ordinal)
+                        : previous.Runs,
+                });
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Stops the <see cref="ClaudeReviewRunner"/> (kills a running run, recorded as <c>stopped</c>)
+    /// when the host stops.</summary>
+    private sealed class RunnerStopper : IHostedService
+    {
+        private readonly IReviewRunner runner;
+
+        public RunnerStopper(IReviewRunner runner)
+        {
+            this.runner = runner;
+        }
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            return runner is ClaudeReviewRunner claude ? claude.StopAsync(cancellationToken) : Task.CompletedTask;
+        }
+    }
+}

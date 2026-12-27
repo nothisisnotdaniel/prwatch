@@ -226,7 +226,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
             if (!updateLock.TryAcquire())
             {
-                string? holder = updateLock.Holder() ?? UpdateLock.Updater;
+                string? holder = updateLock.Holder() ?? LockHolder.Updater;
                 status.Update(previous => previous with { UpdateLock = holder });
                 return false;
             }
@@ -269,7 +269,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                         && StatusError.RunCodes.Contains(error.Code, StringComparer.Ordinal)
                             ? null
                             : previous.LastError,
-                    UpdateLock = UpdateLock.Run,
+                    UpdateLock = LockHolder.Run,
                 });
                 timeout = new CancellationTokenSource(Timeout, time);
                 Run run = new(process, key, pick.HeadSha, entry, timeout);

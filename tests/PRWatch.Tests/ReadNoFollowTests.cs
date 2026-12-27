@@ -38,7 +38,7 @@ public sealed class ReadNoFollowTests
         {
             UpdateLock updateLock = new(folder);
             Assert.True(updateLock.TryAcquire());
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
             string marker = updateLock.MarkerPath;
             int calls = 0;
             FolderHandleWriter.BeforeOpen = path =>
@@ -56,7 +56,7 @@ public sealed class ReadNoFollowTests
 
             RemoveSwapped(marker, swap);
             File.WriteAllBytes(marker, UpdateLock.OwnMarker());
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
 
             Assert.False(updateLock.Release());
             Assert.Equal(2, calls);

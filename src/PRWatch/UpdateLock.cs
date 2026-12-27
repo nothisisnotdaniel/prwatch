@@ -19,14 +19,6 @@ internal sealed class UpdateLock
 
     public const string MarkerName = "prwatch-run";
 
-    /// <summary>The <see cref="Holder"/> while PRWatch holds the lock for a run.</summary>
-    public const string Run = "run";
-
-    /// <summary>The <see cref="Holder"/> for any other <c>.update.lock</c>.</summary>
-    public const string Updater = "updater";
-
-    public static readonly string[] Holders = [Run, Updater];
-
     /// <summary>The most bytes of the marker that are ever read.</summary>
     public const int MaxMarkerBytes = 64;
 
@@ -108,7 +100,7 @@ internal sealed class UpdateLock
     /// updater never counts a run's lock as stale.</summary>
     public void Touch(DateTimeOffset now)
     {
-        if (Holder() != Run)
+        if (Holder() != LockHolder.Run)
         {
             return;
         }
@@ -128,7 +120,7 @@ internal sealed class UpdateLock
     /// gone.</summary>
     public bool Release()
     {
-        if (Holder() != Run)
+        if (Holder() != LockHolder.Run)
         {
             return false;
         }
@@ -148,7 +140,7 @@ internal sealed class UpdateLock
     /// the lock is gone.</summary>
     public bool ReleaseLeftBehind()
     {
-        if (Holder() != Run)
+        if (Holder() != LockHolder.Run)
         {
             return false;
         }
@@ -162,9 +154,9 @@ internal sealed class UpdateLock
         return TryDeleteMarker() && TryDeleteFolder();
     }
 
-    /// <summary>Who holds the lock: <c>null</c> when nothing is at the path, <see cref="Run"/> for a folder that
-    /// holds the marker (a regular file), else <see cref="Updater"/> (a folder without the marker, a symlink, a
-    /// file or anything that can't be read). Never follows a symlink.</summary>
+    /// <summary>Who holds the lock: <c>null</c> when nothing is at the path, <see cref="LockHolder.Run"/> for a folder
+    /// that holds the marker (a regular file), else <see cref="LockHolder.Updater"/> (a folder without the
+    /// marker, a symlink, a file or anything that can't be read). Never follows a symlink.</summary>
     public string? Holder()
     {
         try
@@ -172,12 +164,12 @@ internal sealed class UpdateLock
             FileInfo entry = new(Path);
             if (entry.LinkTarget is not null)
             {
-                return Updater;
+                return LockHolder.Updater;
             }
 
             if (File.Exists(Path))
             {
-                return Updater;
+                return LockHolder.Updater;
             }
 
             if (!Directory.Exists(Path))
@@ -186,11 +178,11 @@ internal sealed class UpdateLock
             }
 
             FileInfo marker = new(MarkerPath);
-            return marker.LinkTarget is null && marker.Exists ? Run : Updater;
+            return marker.LinkTarget is null && marker.Exists ? LockHolder.Run : LockHolder.Updater;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return Updater;
+            return LockHolder.Updater;
         }
     }
 

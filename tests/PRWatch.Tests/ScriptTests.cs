@@ -82,7 +82,7 @@ public sealed partial class ScriptTests
 
             Assert.EndsWith(" busy v0.1.0", last, StringComparison.Ordinal);
             Assert.False(File.Exists(install.CurlCalls));
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
             Assert.True(updateLock.Release());
         }
         finally
@@ -110,7 +110,7 @@ public sealed partial class ScriptTests
 
             Assert.EndsWith(" off", last, StringComparison.Ordinal);
             Assert.False(File.Exists(install.CurlCalls));
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
         }
         finally
         {
@@ -153,7 +153,7 @@ public sealed partial class ScriptTests
 
             Assert.EndsWith(" busy v0.1.0", last, StringComparison.Ordinal);
             Assert.False(File.Exists(install.CurlCalls));
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
             Assert.True(updateLock.Release());
         }
         finally

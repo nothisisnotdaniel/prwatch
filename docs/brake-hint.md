@@ -10,7 +10,7 @@ null>}`. It is set only when all of these hold:
 
 - `status.brake.holding` is true;
 - the PR's `request` is exactly `review`, `merge` or `cancel`;
-- `requestUnused` is false, and `Watcher.IsRequestUsed` is false (no run was handed the request for this head
+- `requestUnused` is false, and `PrRules.IsRequestUsed` is false (no run was handed the request for this head
   since the tap, and the tap named the PR's head);
 - the PR is not `baseRefused` with a `review` or `merge` request (a refused base starts nothing; its base line
   says why). A `cancel` request of a refused-base PR keeps the hint.
