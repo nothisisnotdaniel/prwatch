@@ -25,6 +25,7 @@ public sealed class PageBoundaryTests
         typeof(PageConnection), typeof(RemoteFiles), typeof(RemoteDial), typeof(RemoteCommands),
         typeof(IReviewTag), typeof(ReviewTag), typeof(TagLabel), typeof(EarlierRounds), typeof(IGitHubCalls),
         typeof(GitHubCalls),
+        typeof(RequestSigner), typeof(ITapLink), typeof(TapOrigin),
     ];
 
     /// <summary>The types of <c>System.IO</c> that hold no file: everything else there is refused.</summary>

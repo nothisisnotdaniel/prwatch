@@ -90,7 +90,7 @@ public sealed class PrViewTests
         Assert.Equal(
             "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":12,\"title\":\"Title 12\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/12\",\"trusted\":true,\"headSha\":\"" + HeadA + "\","
-            + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"waiting\":null,\"waitingOn\":null,"
+            + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"requestExpired\":null,\"waiting\":null,\"waitingOn\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
             + "\"round\":{\"k\":2,\"current\":true,\"clean\":true,\"tests\":\"pass\",\"mergeable\":true,\"nitsOnly\":false,"
             + "\"lowNitsOnly\":false,\"nits\":null,\"reuse\":null},"
@@ -102,7 +102,7 @@ public sealed class PrViewTests
         Assert.Equal(
             "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":2,\"title\":\"Title 2\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/2\",\"trusted\":false,\"headSha\":\"" + HeadA + "\","
-            + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"waiting\":null,\"waitingOn\":null,"
+            + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"requestExpired\":null,\"waiting\":null,\"waitingOn\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
             + "\"round\":null,\"run\":null,\"mergesAlone\":false,\"actions\":[],\"brakeWait\":null}",
             prs[0].GetRawText());

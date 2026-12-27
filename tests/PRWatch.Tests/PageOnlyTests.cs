@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using PRWatch.Link;
 using PRWatch.Page;
@@ -189,6 +190,7 @@ public sealed class PageOnlyTests
                     Removed.Add(service);
                 }
 
+                services.RemoveAll<IWorkerLink>();
                 services.AddSingleton<IWorkerLink>(Worker);
             };
             Client = Factory.CreateTokenClient();

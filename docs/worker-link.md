@@ -70,10 +70,15 @@ connection.
 
 - A command carries the bytes as the client sent them. The page only caps their size (1024 bytes for a tap, 16 KiB
   for the settings); the worker makes every check itself, the caps too.
-- One request command is one worker call: write the request file, `Watcher.NoteRequest`, the status with the tap, then
-  `PollSoon`, in this order. One settings command saves the change and resets the login state.
-- The HTTP code of an error code is the page's: `invalid_request` 400, `root_not_ready`, `stale_request` and
-  `base_refused` 409, `unknown_pr` 404, `write_failed` 500; `invalid_settings` 400, `save_failed` 500.
+- One request command is one worker call: read the signing key when the tap needs one and refuse it if it must be, write
+  the request file, `Watcher.NoteRequest`, the status with the tap, then `PollSoon`, in this order. The file and the tap
+  share one clock read. One settings command saves the change and resets the login state.
+- `PageConnection` hands a tap to the worker with where it came from (`ITapLink`, `TapOrigin`): the page server on this
+  machine, or a remote one. It takes that from the connection that carried the call, never from the message. A tap handed
+  over without it counts as remote. [Signed requests](signed-requests.md) says what depends on it.
+- The HTTP code of an error code is the page's: `invalid_request` 400, `root_not_ready`, `stale_request`,
+  `base_refused`, `remote_tap`, `key_not_private` and `key_invalid` 409, `unknown_pr` 404, `write_failed` 500;
+  `invalid_settings` 400, `save_failed` 500.
 
 ## Without a worker or an answer
 

@@ -11,8 +11,8 @@ namespace PRWatch.Tests;
 public sealed class ShellCacheTests
 {
     // Update both together: bump CacheVersion in room.js, then paste the hash the failing test prints.
-    private const string PinnedVersion = "v20";
-    private const string PinnedHash = "f7c4cc604d011c4229999e34ac772f3c7038d8f66d243f456c5eb14693bf83d2";
+    private const string PinnedVersion = "v21";
+    private const string PinnedHash = "c21c6df078768ced5ad55caa6e6fe2e34bff7835869ca27a095f38dc5ca0887a";
 
     private static readonly string[] RoomKitServed = { "/app.css", "/token.js" };
 

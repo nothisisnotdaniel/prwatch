@@ -44,6 +44,14 @@ internal sealed class Watcher : BackgroundService
 
     private readonly SemaphoreSlim wake = new(0, 1);
 
+    /// <summary>Held while a request file is written and its tap recorded, and while an expired one is checked and
+    /// removed, so a removal never takes a new tap's file.</summary>
+    internal object RequestGate { get; } = new();
+
+    /// <summary>Test-only: called between the check of an expired request file and its removal. Null in
+    /// production.</summary>
+    internal Action? BeforeRemove { get; set; }
+
     private readonly object notedGate = new();
 
     /// <summary>The recent requests, at most one per PR (<see cref="PrRules.RunKey"/>, latest wins), each with
@@ -123,10 +131,11 @@ internal sealed class Watcher : BackgroundService
     /// ended before (<see cref="RunJudge"/>), and stores that root's PRs and skipped projects (the other roots'
     /// stay), the token brake (<see cref="TokenBrake.Evaluate"/> on the plan usage and the usage ledger) and
     /// <c>login.expiresSoon</c>, sets the root's time in <c>rootPolls</c> and <c>lastPoll</c>, and clears the root's
-    /// entry in <c>rootErrors</c>. A failed poll (an invalid root, a non-zero exit, a timeout, invalid output)
-    /// records its fixed code in <c>rootErrors</c> and <c>lastError</c>, keeps that root's <c>prs</c> and
-    /// <c>rootPolls</c> time, and returns false: nothing of that root starts in this
-    /// tick, and the noted requests (<see cref="NoteRequest"/>) stay until a successful poll drops them.</summary>
+    /// entry in <c>rootErrors</c>. Then it removes that root's expired request files
+    /// (<see cref="RemoveExpiredRequests"/>). A failed poll (an invalid root, a non-zero exit, a timeout, invalid
+    /// output) records its fixed code in <c>rootErrors</c> and <c>lastError</c>, keeps that root's <c>prs</c> and
+    /// <c>rootPolls</c> time, and returns false: nothing of that root starts in this tick, and the noted requests (<see
+    /// cref="NoteRequest"/>) stay until a successful poll drops them.</summary>
     private async Task<bool> PollRootAsync(string kind, string root, Settings current,
         ImmutableSortedDictionary<string, RunStatus> before, CancellationToken cancellationToken)
     {
@@ -195,10 +204,11 @@ internal sealed class Watcher : BackgroundService
                             && !known.Contains(PrRules.RunKeyProject(key))).ToList()),
                     before,
                     verdicts),
-                Taps = previous.Taps.RemoveRange(
+                Taps = MarkTaken(previous.Taps.RemoveRange(
                     previous.Taps.Keys.Where(key => PrRules.RunKeyRoot(key) == kind
                         && (!known.Contains(PrRules.RunKeyProject(key))
                             || (read.Contains(PrRules.RunKeyProject(key)) && !listed.Contains(key)))).ToList()),
+                    prs, now),
                 RootErrors = rootErrors,
                 // The poll error goes once no root's poll is failing any more.
                 LastError = previous.LastError is { } error
@@ -220,7 +230,56 @@ internal sealed class Watcher : BackgroundService
             };
             return next;
         });
+        RemoveExpiredRequests(kind, root);
         return true;
+    }
+
+    /// <summary>Marks the signed taps whose request the factory has taken: this good poll, which ended at
+    /// <paramref name="now"/> within the tap's time, lists the PR at the tapped head without a request.
+    /// <paramref name="prs"/> come from <see cref="ApplyNoted"/>, so a poll that started before the tap still shows its
+    /// request.</summary>
+    private static ImmutableSortedDictionary<string, TapStatus> MarkTaken(
+        ImmutableSortedDictionary<string, TapStatus> taps, IEnumerable<PrStatus> prs, DateTimeOffset now)
+    {
+        foreach (PrStatus pr in prs)
+        {
+            if (pr.Request is null
+                && taps.TryGetValue(Key(pr), out TapStatus? tap)
+                && tap.HeadSha == pr.HeadSha
+                && tap.ExpiresAt is { } expiresAt
+                && now <= expiresAt)
+            {
+                taps = taps.SetItem(Key(pr), tap with { Taken = true });
+            }
+        }
+
+        return taps;
+    }
+
+    /// <summary>Removes the request file of each listed <c>game</c> PR whose last tap was signed and has expired, when
+    /// no run of the PR is going (<see cref="RequestWriter.RemoveExpired"/> checks the file itself): the next
+    /// automatic run would stop at it without a review. A file that stays stops nothing.</summary>
+    private void RemoveExpiredRequests(string kind, string root)
+    {
+        if (kind != RootKinds.Game)
+        {
+            return;
+        }
+
+        foreach (PrStatus pr in status.Current.Prs.Where(pr => pr.Root == kind))
+        {
+            lock (RequestGate)
+            {
+                Status current = status.Current;
+                DateTimeOffset now = time.GetUtcNow();
+                if (current.Taps.TryGetValue(Key(pr), out TapStatus? tap)
+                    && now > tap.ExpiresAt
+                    && !(current.Runs.TryGetValue(Key(pr), out RunStatus? run) && run.EndedAt is null))
+                {
+                    RequestWriter.RemoveExpired(root, pr.Project, pr.Number, now, BeforeRemove);
+                }
+            }
+        }
     }
 
     /// <summary>The status without the PRs, skips, runs, taps, root polls and root errors of a kind outside
@@ -486,8 +545,9 @@ internal sealed class Watcher : BackgroundService
     /// whose argv is not pinned is never picked (both kinds of the table are pinned, so PRs of both roots are). A PR
     /// with a <c>review</c>, <c>merge</c> or <c>cancel</c> request is picked past the round, trust and same-head rules,
     /// but never during the quiet time or while a job of its project is active. A request a run already used
-    /// (<see cref="PrRules.IsRequestUsed"/>) skips no rule: the PR is judged, and handed on, as if it had no request.
-    /// A failed run is started once more (<see cref="RunJudge.IsRetry"/>) with the request of the failed one.</summary>
+    /// (<see cref="PrRules.IsRequestUsed"/>) or that expired (<see cref="PrRules.ExpiredTap"/>) skips no rule: the PR
+    /// is judged, and handed on, as if it had no request. A failed run is started once more (<see
+    /// cref="RunJudge.IsRetry"/>) with the request of the failed one.</summary>
     public static ReviewPick? Choose(Status status, Settings settings, IReadOnlySet<string> activeProjects,
         DateTimeOffset now, IReadOnlySet<string>? activePrProjects = null)
     {
@@ -537,7 +597,8 @@ internal sealed class Watcher : BackgroundService
         // for nothing until the user taps again.
         requested = pr.Request is not null
             && PrRules.Requests.Contains(pr.Request, StringComparer.Ordinal)
-            && !PrRules.IsRequestUsed(status, pr);
+            && !PrRules.IsRequestUsed(status, pr)
+            && PrRules.ExpiredTap(status, pr, now) is null;
         if (now - pr.HeadSeenAt < TimeSpan.FromMinutes(settings.QuietMinutes)
             || activeProjects.Contains(ActiveKey(pr.Root, pr.Project))
             || (pr.Release && activePrProjects.Contains(ActiveKey(pr.Root, pr.Project))))

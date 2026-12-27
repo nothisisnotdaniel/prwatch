@@ -14,7 +14,7 @@ namespace PRWatch.Tests;
 /// write of <c>factory/prs/&lt;repo&gt;-&lt;n&gt;/request.json</c>. Each test has its own temp folder, factory root,
 /// fake <c>job.py</c>, fake runner and clock.</summary>
 [Collection("RequestWriter")]
-public sealed class RequestTests
+public sealed partial class RequestTests
 {
     private const string Sha = WatcherRig.ShaA;
 
