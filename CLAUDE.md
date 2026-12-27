@@ -139,9 +139,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        activity, the own label and `user`; writes of the own label and of it on the PR, never a comment. 15 s and
        1 MiB per call (4 MiB for comments), then killed. Its output is data: never an argument, never logged, kept only in
        `earlier-rounds.md`. Details: [Review tag](docs/review-tag.md).
-    Only when 3 and 4 both exit 0 and the claim (program 6) holds does the run start; a cancel needs no claim. 3 and 4 together get 15 s; then, at 64 KiB of output on a stream,
-    or when the app stops, the running one is killed with its process tree. The output of 3 and 4 is thrown away, never stored,
-    shown or logged, and no token is in an argument, a file, a log or the UI.
+    Only when 3 and 4 both exit 0 and the claim (program 6) holds does the run start; a cancel needs no claim. 3 and 4
+    together get 15 s; then, at 64 KiB of output on a stream, or when the app stops, the running one is killed with its
+    process tree. The output of 3 and 4 is thrown away, never stored, shown or logged, and no token is in an argument, a
+    file, a log or the UI.
   - **Environment of the `claude` run:** only `HOME`, `USER`, `TMPDIR`, `FACTORY_PRS_DIR`,
     `FACTORY_PR_HEADLESS=1`, `FACTORY_PR_AUTOMERGE=1` (only while the root's auto-merge is on at the run's start
     and the PR is no release, neither in the pick nor in the stored status; else left out, never `0`, never taken
