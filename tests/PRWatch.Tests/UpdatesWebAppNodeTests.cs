@@ -91,15 +91,31 @@ public sealed partial class UpdatesWebAppTests
             using Process process = Process.Start(start)!;
             Task<string> output = process.StandardOutput.ReadToEndAsync();
             Task<string> error = process.StandardError.ReadToEndAsync();
-            await process.StandardInput.WriteAsync(script);
-            process.StandardInput.Close();
-            if (!process.WaitForExit(NodeTimeout))
+            // One bound for feeding the script and for the exit: a node that stops reading cannot hang the test.
+            using CancellationTokenSource timeout = new(NodeTimeout);
+            try
+            {
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        process.StandardInput.Write(script);
+                        process.StandardInput.Close();
+                    }).WaitAsync(timeout.Token);
+                }
+                catch (IOException)
+                {
+                    // node ended before it read the script: its exit code and stderr, checked below, say why.
+                }
+
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
                 throw new InvalidOperationException("node did not exit within " + NodeTimeout);
             }
 
-            process.WaitForExit();
             string text = await output;
             string errorText = await error;
             Assert.True(process.ExitCode == 0, "node exited " + process.ExitCode + ":\n" + errorText);
