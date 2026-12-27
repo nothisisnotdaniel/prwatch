@@ -366,30 +366,37 @@ internal static class PrivateFolder
     }
 
     /// <summary>The file's bytes, or <c>null</c> when it holds more than <paramref name="max"/> or a read
-    /// fails.</summary>
+    /// fails. The buffer is cleared either way, so the caller has the only copy to clear.</summary>
     private static byte[]? ReadCapped(int file, int max)
     {
         byte[] buffer = new byte[max + 1];
-        int total = 0;
-        while (total < buffer.Length)
+        try
         {
-            nint count = ReadBytes(file, ref buffer[total], buffer.Length - total);
-            if (count == 0)
+            int total = 0;
+            while (total < buffer.Length)
             {
-                break;
+                nint count = ReadBytes(file, ref buffer[total], buffer.Length - total);
+                if (count == 0)
+                {
+                    break;
+                }
+
+                if (count > 0)
+                {
+                    total += (int)count;
+                }
+                else if (Marshal.GetLastPInvokeError() != Eintr)
+                {
+                    return null;
+                }
             }
 
-            if (count > 0)
-            {
-                total += (int)count;
-            }
-            else if (Marshal.GetLastPInvokeError() != Eintr)
-            {
-                return null;
-            }
+            return total > max ? null : buffer[..total];
         }
-
-        return total > max ? null : buffer[..total];
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
     }
 
     private static bool WriteAll(int file, byte[] bytes)

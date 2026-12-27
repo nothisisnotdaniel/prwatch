@@ -252,6 +252,8 @@ internal static class FolderHandleWriter
         return folder;
     }
 
+    /// <summary>Reads <paramref name="fileName"/> in <paramref name="folder"/> as <see cref="ReadIn"/> does, then closes
+    /// the folder.</summary>
     private static byte[]? ReadAndClose(int folder, string basePath, string[] folders, string fileName, int max)
     {
         try

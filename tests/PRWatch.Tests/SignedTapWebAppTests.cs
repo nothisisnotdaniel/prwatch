@@ -21,9 +21,32 @@ public sealed partial class UpdatesWebAppTests
             [texts[RequestErrors.RemoteTap], texts[RequestErrors.KeyNotPrivate], texts[RequestErrors.KeyInvalid]];
         Assert.Equal(texts.Count, texts.Values.Distinct().Count());
         Assert.All(signed, text => Assert.StartsWith("Not sent: ", text, StringComparison.Ordinal));
-        Assert.All(signed, text => Assert.DoesNotContain("/", text, StringComparison.Ordinal));
+        // The only path is the one of the command that makes a new key, never the key's own.
+        const string NewKey = "run `python3 factory/tools/job.py pr key` in the Game Factory";
+        Assert.All(signed, text => Assert.DoesNotContain(
+            "/", text.Replace(NewKey, "", StringComparison.Ordinal), StringComparison.Ordinal));
         Assert.Contains("another machine", signed[0], StringComparison.Ordinal);
+        Assert.Contains("`PRWatch.Worker disconnect`", signed[0], StringComparison.Ordinal);
         Assert.Contains("mode 600 for the key file and 700 for its folder", signed[1], StringComparison.Ordinal);
+        Assert.Contains(NewKey, signed[2], StringComparison.Ordinal);
+    }
+
+    /// <summary>AC-16: a failed review says what happens next once the tap has expired, as without a request.</summary>
+    [Fact]
+    public async Task FailedRun_WithAnExpiredTap_SaysWhatHappensNext()
+    {
+        string app = await Fetch("/app.js");
+        string script = Declarations(app, "function failedNext(pr)")
+            + "const Texts = { retries: 'retries', waitsForTap: 'waits' };\n"
+            + "process.stdout.write(JSON.stringify([\n"
+            + "failedNext({ request: 'merge', requestExpired: 'merge', run: {} }),\n"
+            + "failedNext({ request: 'merge', requestExpired: 'merge', run: { willRetry: true } }),\n"
+            + "failedNext({ request: 'merge', requestExpired: null, run: {} }),\n"
+            + "failedNext({ request: null, requestExpired: null, run: {} })]));\n";
+
+        string[] seen = JsonSerializer.Deserialize<string[]>(await RunNode(script))!;
+
+        Assert.Equal(["waits", "retries", "", "waits"], seen);
     }
 
     /// <summary>AC-16: the expired line stands in place of the waiting, the brake and the request line, also once the poll

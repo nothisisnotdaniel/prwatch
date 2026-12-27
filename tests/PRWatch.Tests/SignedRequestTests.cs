@@ -217,8 +217,9 @@ public sealed partial class RequestTests
         Assert.Null(RequestSigner.KeyFolder("/"));
     }
 
-    /// <summary>AC-5: after a signed tap, a poll and the run it starts, neither the key nor the file's mac and nonce are
-    /// in the log, PRWatch's own files, an answer of the page or a child's arguments, environment or input.</summary>
+    /// <summary>AC-5: after a refused and a signed tap, a poll and the run it starts, neither the key nor the file's mac
+    /// and nonce are in the log, PRWatch's own files, an answer of the page or a child's arguments, environment or
+    /// input.</summary>
     [Fact]
     public async Task KeyMacAndNonce_AreInNoLogFileAnswerOrProcess()
     {
@@ -264,7 +265,6 @@ public sealed partial class RequestTests
                 },
             ],
         });
-        TestKey.Make(game, "good");
         using (StringContent roots = new(new JsonObject
         {
             ["roots"] = new JsonObject { ["game"] = new JsonObject { ["path"] = game } },
@@ -274,6 +274,17 @@ public sealed partial class RequestTests
             Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         }
 
+        StringBuilder seen = new();
+        foreach (string bad in new[] { "key 0644", "extra line" })
+        {
+            TestKey.Make(game, bad);
+            using HttpResponseMessage refused = await client.PostAsync("/api/prs/merge",
+                new StringContent(GameBody("merge", false), Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            seen.Append(await refused.Content.ReadAsStringAsync());
+        }
+
+        TestKey.Make(game, "good");
         using HttpResponseMessage tapped = await client.PostAsync("/api/prs/merge",
             new StringContent(GameBody("merge", false), Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.OK, tapped.StatusCode);
@@ -286,7 +297,6 @@ public sealed partial class RequestTests
 
         await WatcherRig.WaitFor(() => Task.FromResult(
             status.Current.Runs.TryGetValue(GamePr, out RunStatus? run) && run.EndedAt is not null), "the run's end");
-        StringBuilder seen = new();
         seen.Append(await tapped.Content.ReadAsStringAsync());
         foreach (string route in new[] { "/api/status", "/api/prs", "/api/settings", "/api/limits" })
         {

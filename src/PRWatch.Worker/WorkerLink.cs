@@ -20,6 +20,10 @@ internal sealed class WorkerLink : ITapLink
 
     private readonly TimeProvider time;
 
+    /// <summary>Test-only: called right before a tap asks for <see cref="Watcher.RequestGate"/>. Null in
+    /// production.</summary>
+    internal Action? BeforeStore { get; set; }
+
     public WorkerLink(SettingsStore settings, StatusStore status, UsageLedger ledger, UpdateLock updateLock,
         Watcher watcher, TimeProvider time)
     {
@@ -158,6 +162,7 @@ internal sealed class WorkerLink : ITapLink
     /// file meanwhile (<see cref="Watcher.RequestGate"/>).</summary>
     private bool Store(string root, PrRequest request, byte[]? key)
     {
+        BeforeStore?.Invoke();
         lock (watcher.RequestGate)
         {
             DateTimeOffset tappedAt = time.GetUtcNow();

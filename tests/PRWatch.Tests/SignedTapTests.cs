@@ -520,7 +520,9 @@ public sealed class SignedTapTests : IDisposable
         }
     }
 
-    /// <summary>AC-17: a tap sent between the check and the removal waits for it, so its new file stays.</summary>
+    /// <summary>AC-17: a tap sent between the check and the removal waits for it, so its new file stays. The removal is
+    /// held until the tap is blocked or done, and what it saw is judged after the poll: an exception in the hook would
+    /// only fail the removal.</summary>
     [Fact]
     public async Task ATapDuringTheRemoval_KeepsItsNewFile()
     {
@@ -529,21 +531,32 @@ public sealed class SignedTapTests : IDisposable
         byte[] old = File.ReadAllBytes(RequestFile);
         rig.Clock.Advance(Day + Second);
         rig.Runner.IsBusy = true;
-        using ManualResetEventSlim atTheGate = new();
-        RequestSigner.BeforeKeyRead = _ => atTheGate.Set();
+        Thread? atTheGate = null;
+        WorkerLink link = Link();
+        link.BeforeStore = () => Volatile.Write(ref atTheGate, Thread.CurrentThread);
         Task<RequestAnswer>? tap = null;
+        bool? settled = null;
+        bool? tapDone = null;
+        byte[]? heldFile = null;
         rig.Watcher.BeforeRemove = () =>
         {
-            WorkerLink link = Link();
-            tap = Task.Run(() => link.SubmitRequestAsync(Command("merge"), TapOrigin.Local));
-            Assert.True(atTheGate.Wait(WatcherRig.Bound));
-            Assert.Equal(old, File.ReadAllBytes(RequestFile));
+            Task<RequestAnswer> sent = Task.Run(() => link.SubmitRequestAsync(Command("merge"), TapOrigin.Local));
+            tap = sent;
+            settled = SpinWait.SpinUntil(
+                () => sent.IsCompleted
+                    || (Volatile.Read(ref atTheGate)?.ThreadState.HasFlag(ThreadState.WaitSleepJoin) ?? false),
+                WatcherRig.Bound);
+            tapDone = sent.IsCompleted;
+            heldFile = File.ReadAllBytes(RequestFile);
         };
 
         await PollWith("merge");
 
         Assert.NotNull(tap);
         Assert.NotNull((await tap.WaitAsync(WatcherRig.Bound)).Accepted);
+        Assert.True(settled);
+        Assert.False(tapDone, "the tap was stored during the removal");
+        Assert.Equal(old, heldFile);
         Assert.NotEqual(old, File.ReadAllBytes(RequestFile));
         Assert.Null(await Expired());
     }
