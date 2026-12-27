@@ -1,16 +1,17 @@
 # Repository check
 
-Before every `claude` start, `RepositoryCheck` (`src/PRWatch/RepositoryCheck.cs`) checks only the PR that would
-start next. It runs two programs, one after the other, within one limit of 15 s (`RepositoryCheck.Timeout`):
+Before every `claude` start, `RepositoryCheck` (`src/PRWatch.Worker/RepositoryCheck.cs`) checks only the PR
+that would start next. It runs two programs, one after the other, within one limit of 15 s (`RepositoryCheck.Timeout`):
 
 1. Program 3: `git ls-remote --exit-code origin refs/pull/<n>/head`, cwd the project's repo (the root for
    `factory`), stdin closed.
 2. Program 4, only after program 3 exited 0: `gh api --hostname github.com --method GET --silent user`, cwd the
    root, stdin closed. It makes `gh` read its login, since `ls-remote` needs no login for a public repo.
 
-Both are the first `git` and `gh` on `FIXED_PATH`, get only the environment of `GitAccess.SetEnvironment` and have
-their output read up to 64 KiB per stream (`RepositoryCheck.MaxOutputBytes`) and thrown away, never stored, shown
-or logged. Only the exit code picks the waiting code.
+Both are the first `git` and `gh` on `FIXED_PATH` (a `dev` build given `--ToolPath` looks in that folder first), get
+only the environment of `GitAccess.SetEnvironment` and have their output read up to 64 KiB per stream
+(`RepositoryCheck.MaxOutputBytes`) and thrown away, never stored, shown or logged. Only the exit code picks the
+waiting code.
 
 ## Waiting codes
 

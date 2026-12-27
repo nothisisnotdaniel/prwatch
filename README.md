@@ -4,6 +4,10 @@ A small app on the Mac that watches the open pull requests of the factory and it
 the factory (`/factory pr --headless`) and shows them in a web app on the Mac and the iPhone. The conventions and
 safety rules are in `CLAUDE.md`.
 
+It is two programs in one folder. `PRWatch` serves the web app and starts `PRWatch.Worker`, which polls, checks and runs
+the reviews and listens on no port. They stop together, and a worker that ends on its own is started again; until then
+the page says that the review worker isn't running. See `docs/worker-link.md`.
+
 Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
 for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the
 next poll tries again. The check and the review's git reach GitHub over HTTPS with the login of the GitHub CLI, not
@@ -62,9 +66,10 @@ CI does not need a token of yours: it uses `GITHUB_TOKEN` only on the `Restore` 
 against `roomkit.sha256` and its build-provenance attestation from roomkit's `release.yml` on `main` before anything
 is built.
 
-The version is pinned exactly in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`). A version bump changes the
-csproj and `roomkit.sha256` in the same commit, and refreshes `scripts/launch-agent.sh` and `scripts/updater.sh`
-from the new package (only the block between `# roomkit:app-begin` and `# roomkit:app-end` is PRWatch's).
+The version is pinned exactly in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), and the same in
+`src/PRWatch.Worker/PRWatch.Worker.csproj`. A version bump changes both and `roomkit.sha256` in the same commit, and
+refreshes `scripts/launch-agent.sh` and `scripts/updater.sh` from the new package (only the block between
+`# roomkit:app-begin` and `# roomkit:app-end` is PRWatch's).
 
 ## Releases and prereleases
 

@@ -2,8 +2,10 @@ using System.Net.Http.Headers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using PRWatch.Link;
 
 namespace PRWatch.Tests;
 
@@ -13,6 +15,8 @@ namespace PRWatch.Tests;
 /// Clients send <c>Host: 127.0.0.1:8101</c>. No host runs git: the repository check
 /// is a <see cref="FakeRepositoryCheck"/>. The clock is <see cref="Clock"/> (a fixed fake) and
 /// <see cref="FactoryRoot"/>, when set, is passed as <c>--FactoryRoot</c>.
+/// The worker's services run in the page server's host, and no worker is ever started: the starter is taken out. With
+/// <see cref="WithoutWorker"/> they are left out too, and the page has only its own end of the connection.
 /// Every host gets <c>hostBuilder:reloadConfigOnChange=false</c>: no configuration file watcher, so no FSEvents
 /// stream per host, which stalled host builds under load (docs/test-host.md). The host build and start is bounded by
 /// <see cref="HostBuildTimeout"/> and fails with <see cref="HostBuildTimedOutText"/>.</summary>
@@ -91,6 +95,10 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     /// <summary>The factory root passed as <c>--FactoryRoot</c> (set before the host starts); none when
     /// <c>null</c>.</summary>
     public string? FactoryRoot { get; set; }
+
+    /// <summary>Leaves the worker's services out, so the page asks whoever connects to <c>/api/worker</c>; set before
+    /// the host starts.</summary>
+    public bool WithoutWorker { get; set; }
 
     /// <summary>Extra test services, added after the app's own (so they win), set before the host starts.</summary>
     public Action<IServiceCollection>? TestServices { get; set; }
@@ -171,7 +179,12 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<TimeProvider>(Clock);
-            services.AddSingleton<IRepositoryCheck>(new FakeRepositoryCheck());
+            services.Remove(services.Single(service => service.ImplementationType == typeof(WorkerStarter)));
+            if (!WithoutWorker)
+            {
+                AddWorker(services);
+            }
+
             TestServices?.Invoke(services);
             if (StallHostBuild)
             {
@@ -179,6 +192,20 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
                 Stall();
             }
         });
+    }
+
+    /// <summary>The worker's services in this host instead of the connection to a worker program, with the config
+    /// values that the page server would hand to it.</summary>
+    private void AddWorker(IServiceCollection services)
+    {
+        services.Remove(services.Single(service => service.ServiceType == typeof(IWorkerLink)));
+        Dictionary<string, string?> values = Settings.ToDictionary(
+            setting => setting.Key, string? (setting) => setting.Value, StringComparer.OrdinalIgnoreCase);
+        values["TokenFile"] = TokenFile;
+        values["FactoryRoot"] = FactoryRoot;
+        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        WorkerServices.Add(services, configuration, DataFolder, toolPath: null);
+        services.AddSingleton<IRepositoryCheck>(new FakeRepositoryCheck());
     }
 
     /// <summary>The forced stall on the build thread: waits until Dispose or the grace after the timeout releases

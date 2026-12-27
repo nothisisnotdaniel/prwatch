@@ -31,6 +31,18 @@ internal sealed class FakeClock : TimeProvider
     /// gap.</summary>
     public Action<TimeSpan>? TimerCreating { get; set; }
 
+    /// <summary>True while a timer is armed, so an <see cref="Advance"/> can fire it.</summary>
+    public bool HasTimer
+    {
+        get
+        {
+            lock (gate)
+            {
+                return timers.Any(timer => timer.Due is not null);
+            }
+        }
+    }
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         ArgumentNullException.ThrowIfNull(callback);

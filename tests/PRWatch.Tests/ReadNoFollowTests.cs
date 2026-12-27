@@ -88,7 +88,7 @@ public sealed class ReadNoFollowTests
             Directory.CreateDirectory(prFolder);
             string file = Path.Combine(prFolder, "state.json");
             File.WriteAllText(file, Waiting);
-            Assert.True(RunJudge.IsStoppedOnPurpose(root, Folder, Run()));
+            Assert.True(RunVerdicts.IsStoppedOnPurpose(root, Folder, Run()));
 
             int calls = 0;
             FolderHandleWriter.BeforeOpen = path =>
@@ -101,13 +101,13 @@ public sealed class ReadNoFollowTests
             };
 
             Assert.Null(FolderHandleWriter.ReadNoFollow(root, ["factory", "prs", Folder], "state.json",
-                RunJudge.MaxStateBytes));
+                RunVerdicts.MaxStateBytes));
             Assert.Equal(1, calls);
 
             RemoveSwapped(file, swap);
             File.WriteAllText(file, Waiting);
 
-            Assert.False(RunJudge.IsStoppedOnPurpose(root, Folder, Run()));
+            Assert.False(RunVerdicts.IsStoppedOnPurpose(root, Folder, Run()));
             Assert.Equal(2, calls);
             AssertSwappedThere(file, swap);
         }
@@ -142,9 +142,9 @@ public sealed class ReadNoFollowTests
                 }
             };
 
-            Assert.Null(FolderHandleWriter.ReadNoFollow(folder, "state.json", RunJudge.MaxStateBytes));
+            Assert.Null(FolderHandleWriter.ReadNoFollow(folder, "state.json", RunVerdicts.MaxStateBytes));
             Assert.Null(FolderHandleWriter.ReadNoFollow(Path.GetDirectoryName(folder)!, [Path.GetFileName(folder)],
-                "state.json", RunJudge.MaxStateBytes));
+                "state.json", RunVerdicts.MaxStateBytes));
             Assert.Equal(0, calls);
         }
         finally

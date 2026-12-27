@@ -163,7 +163,7 @@ public sealed class PageOnlyTests
     }
 
     /// <summary>True for a service of the worker side: its type, its implementation or what its factory returns is a
-    /// type of PRWatch's own assembly (the page side registers none).</summary>
+    /// type of the worker's assembly.</summary>
     private static bool IsWorkerService(ServiceDescriptor service)
     {
         Type?[] types =
@@ -173,7 +173,7 @@ public sealed class PageOnlyTests
             service.ImplementationInstance?.GetType(),
             service.ImplementationFactory?.Method.ReturnType,
         ];
-        return types.Any(type => type?.Assembly == typeof(PrWatchApp).Assembly);
+        return types.Any(type => type?.Assembly == typeof(WorkerServices).Assembly);
     }
 
     /// <summary>The host without a factory root, its worker services taken out and the stand-in put in.</summary>

@@ -141,7 +141,7 @@ internal sealed class Watcher : BackgroundService
         }
 
         DateTimeOffset now = time.GetUtcNow();
-        FactoryInfo info = FactoryInfo.Read(root);
+        FactoryInfo info = FactoryInfoReader.Read(root);
         HashSet<string> known = new(info.Projects, StringComparer.Ordinal);
         HashSet<string> allowed = AllowedProjects(info.Projects, current.Root(kind).Projects);
         JsonElement top = outcome.Output.RootElement;
@@ -160,7 +160,7 @@ internal sealed class Watcher : BackgroundService
             Reason = SkipStatus.JobActive,
         }));
         IReadOnlyList<LedgerEntry> entries = ledger.Entries;
-        IReadOnlyDictionary<string, bool> verdicts = RunJudge.Judge(
+        IReadOnlyDictionary<string, bool> verdicts = RunVerdicts.Judge(
             root,
             ReadPrs(top.GetProperty("prs"), allowed, [], now, kind).Where(pr => !polledSkips.Contains(pr.Project)),
             before);
@@ -185,7 +185,7 @@ internal sealed class Watcher : BackgroundService
                 Skipped = [.. previous.Skipped.Where(skip => skip.Root != kind).Concat(skipped)
                     .OrderBy(skip => RootKinds.Order(skip.Root))],
                 Brake = TokenBrake.Evaluate(previous.PlanUsage, entries, current, now),
-                Runs = RunJudge.Apply(
+                Runs = RunVerdicts.Apply(
                     previous.Runs.RemoveRange(
                         previous.Runs.Keys.Where(key => PrRules.RunKeyRoot(key) == kind
                             && !known.Contains(PrRules.RunKeyProject(key))).ToList()),
@@ -358,7 +358,7 @@ internal sealed class Watcher : BackgroundService
                 continue;
             }
 
-            HashSet<string> projects = AllowedProjects(FactoryInfo.Read(root).Projects, rootSettings.Projects);
+            HashSet<string> projects = AllowedProjects(FactoryInfoReader.Read(root).Projects, rootSettings.Projects);
             allowed.UnionWith(projects.Select(name => ActiveKey(kind, name)));
             HashSet<string> prMerge = PrMergeProjects(root);
             foreach (string name in ActiveProjects(root, projects))

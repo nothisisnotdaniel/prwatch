@@ -2,17 +2,6 @@ using System.Text.Json;
 
 namespace PRWatch;
 
-/// <summary>One started run in the ledger: when it started, and when it ended with the cost of its last
-/// <c>result</c> (numbers and times only).</summary>
-internal sealed record LedgerEntry
-{
-    public required DateTimeOffset StartedAt { get; init; }
-
-    public DateTimeOffset? EndedAt { get; init; }
-
-    public double? CostUsd { get; init; }
-}
-
 /// <summary>The usage ledger (<c>usage-ledger.json</c> in the data folder): one entry per started run, at most
 /// <see cref="MaxEntries"/>. Every write first drops the entries that started more than <see cref="Keep"/> ago and
 /// goes atomically through <see cref="PrivateFileWriter"/> as <c>0600</c> (never through a symlink). A failed

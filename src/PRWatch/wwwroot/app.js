@@ -47,6 +47,7 @@ const Texts = {
   sent: "Sent",
   loading: "Loading…",
   unreachable: "Can't reach PRWatch.",
+  workerNotRunning: "The review worker isn't running. PRWatch is starting it again.",
   noPrs: "No open pull requests.",
   brakeOff: "Brake: off, reviews can start.",
   brakeHolding: "Brake holding: ",
@@ -155,6 +156,9 @@ const UpdateIntervals = [30, 60, 120, 360, 720];
 const UpdateVersion = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
 const UpdateTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
+// A tap or settings change while no review worker is connected: PRWatch drops it and never sends it later.
+const WorkerNotRunning = "Not sent: the review worker isn't running. Try again in a moment.";
+
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
 const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory roots in the settings.",
@@ -163,12 +167,16 @@ const RequestErrors = {
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
   base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
   write_failed: "PRWatch could not save the request. Try again.",
+  worker_not_running: WorkerNotRunning,
+  worker_no_answer: "The review worker didn't answer. Check the pull request before you tap again.",
 };
 
 // The fixed texts of the settings route's error codes.
 const SettingsErrors = {
   invalid_settings: "Some settings are not valid. See the marked fields.",
   save_failed: "PRWatch could not save the settings. Try again.",
+  worker_not_running: WorkerNotRunning,
+  worker_no_answer: "The review worker didn't answer. Check the settings before you save again.",
 };
 
 // The fixed text for each shared field invalid_settings can name; "roots" is a root section of the wrong shape.
@@ -680,6 +688,16 @@ function renderLimits(limits) {
   renderLimitsBlockers(limits && limits.blockers);
 }
 
+// True when a load of the running refresh was refused because no review worker is connected.
+let workerMissing = false;
+
+async function noteRefusal(response) {
+  const error = await readJson(response);
+  if (error && error.error === "worker_not_running") {
+    workerMissing = true;
+  }
+}
+
 async function loadLimits() {
   let response;
   try {
@@ -689,6 +707,7 @@ async function loadLimits() {
     return false;
   }
   if (!response.ok) {
+    await noteRefusal(response);
     renderLimitsFailed();
     return false;
   }
@@ -704,6 +723,7 @@ async function loadStatus() {
     return false;
   }
   if (!response.ok) {
+    await noteRefusal(response);
     return false;
   }
   renderStatus(await readJson(response));
@@ -1140,6 +1160,7 @@ async function loadPrs() {
     return false;
   }
   if (!response.ok) {
+    await noteRefusal(response);
     return false;
   }
   renderPrs(await readJson(response));
@@ -1324,7 +1345,7 @@ async function saveSettings(event) {
   clearFieldErrors();
   showMessage("settings-status", "");
   if (loadedSettings === null) {
-    showMessage("settings-error", NetworkError);
+    showMessage("settings-error", settingsFailure || NetworkError);
     return;
   }
   const values = formValues();
@@ -1401,18 +1422,23 @@ async function toggleEnabled() {
   await loadStatus();
 }
 
+// Why the settings are not loaded yet ("" otherwise): the next good refresh then loads them.
+let settingsFailure = "";
+
 async function loadSettings() {
   let response;
   try {
     response = await authFetch(SettingsRoute, { cache: "no-store" });
   } catch {
+    settingsFailure = NetworkError;
     return;
   }
-  if (response.ok) {
-    const view = await readJson(response);
-    if (view) {
-      fillSettings(view);
-    }
+  const view = await readJson(response);
+  if (response.ok && view) {
+    settingsFailure = "";
+    fillSettings(view);
+  } else {
+    settingsFailure = textFor(SettingsErrors, view && view.error, NetworkError);
   }
 }
 
@@ -1697,14 +1723,19 @@ async function refresh() {
   if (!hasToken() || tokenViewShown()) {
     return;
   }
+  workerMissing = false;
   const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);
-  if (results.every(ok => ok)) {
+  const allLoaded = results.every(ok => ok);
+  if (allLoaded) {
     showMessage("home-status", "");
   } else if (!tokenViewShown()) {
-    showMessage("home-status", Texts.unreachable);
+    showMessage("home-status", workerMissing ? Texts.workerNotRunning : Texts.unreachable);
   }
   if (!hasToken() || tokenViewShown()) {
     return;
+  }
+  if (allLoaded && settingsFailure !== "") {
+    await loadSettings();
   }
   await loadUpdateResult();
 }

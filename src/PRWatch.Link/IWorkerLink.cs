@@ -3,7 +3,8 @@ namespace PRWatch.Link;
 /// <summary>The one way from the page side (<c>PRWatch.Page</c>) to the worker side, which keeps all that needs the
 /// Mac: the factory roots, the processes, the settings, the status, the usage ledger and the update lock. Everything
 /// that crosses it is one of the records in this namespace and has one JSON form (<see cref="LinkJson"/>). The worker
-/// checks every command itself; the page's own checks count for nothing here.</summary>
+/// checks every command itself; the page's own checks count for nothing here. Between the two programs a call without an
+/// answer throws <see cref="WorkerLinkException"/>.</summary>
 internal interface IWorkerLink
 {
     /// <summary>The worker's state, read at the call.</summary>

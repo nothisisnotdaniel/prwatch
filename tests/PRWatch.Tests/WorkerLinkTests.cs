@@ -111,6 +111,51 @@ public sealed class WorkerLinkTests
     }
 
     [Fact]
+    public void Messages_ThroughJson_LoseNothing()
+    {
+        AssertRoundTrip(new LinkCall { Id = long.MaxValue });
+        AssertRoundTrip(new LinkCall
+        {
+            Id = 1,
+            Request = new RequestCommand { Action = PrActions.Cancel, Body = LinkSamples.RawBody },
+        });
+        AssertRoundTrip(new LinkCall { Id = 2, Settings = new SettingsCommand { Body = LinkSamples.RawBody } });
+        AssertRoundTrip(new LinkAnswer { Id = 3, State = LinkSamples.State() });
+        AssertRoundTrip(new LinkAnswer { Id = 4, Request = new RequestAnswer { Accepted = LinkSamples.Request() } });
+        AssertRoundTrip(new LinkAnswer
+        {
+            Id = 5,
+            Settings = new SettingsAnswer { Saved = LinkSamples.Settings(), Roots = LinkSamples.Roots() },
+        });
+    }
+
+    [Fact]
+    public void Answer_FitsOnlyItsOwnKindOfCall()
+    {
+        LinkCall[] calls =
+        [
+            new() { Id = 1 },
+            new() { Id = 1, Request = new RequestCommand { Action = PrActions.Merge, Body = [] } },
+            new() { Id = 1, Settings = new SettingsCommand { Body = [] } },
+        ];
+        LinkAnswer[] answers =
+        [
+            new() { Id = 1, State = LinkSamples.State() },
+            new() { Id = 1, Request = new RequestAnswer { Error = RequestErrors.Stale } },
+            new() { Id = 1, Settings = new SettingsAnswer { Error = SettingsErrors.SaveFailed } },
+        ];
+        for (int call = 0; call < calls.Length; call++)
+        {
+            for (int answer = 0; answer < answers.Length; answer++)
+            {
+                Assert.Equal(call == answer, answers[answer].Fits(calls[call]));
+            }
+
+            Assert.False(new LinkAnswer { Id = 1 }.Fits(calls[call]));
+        }
+    }
+
+    [Fact]
     public void EveryTypeOfTheLink_IsRoundTrippedAbove()
     {
         HashSet<Type> crossing = [];

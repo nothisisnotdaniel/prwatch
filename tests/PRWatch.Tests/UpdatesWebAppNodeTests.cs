@@ -4,8 +4,9 @@ using System.Text.Json;
 
 namespace PRWatch.Tests;
 
-/// <summary>The folder-not-private text as the page renders it (job 1048, AC-1 to AC-4): the declarations are cut from
-/// <c>app.js</c> as served and run in a <c>node</c> subprocess. <c>node</c> must be on <c>PATH</c>.</summary>
+/// <summary>The folder-not-private text (job 1048, AC-1 to AC-4) and the texts about the review worker (job 1055,
+/// AC-10) as the page renders them: the declarations are cut from <c>app.js</c> as served and run in a <c>node</c>
+/// subprocess. <c>node</c> must be on <c>PATH</c>.</summary>
 public sealed partial class UpdatesWebAppTests
 {
     private static readonly TimeSpan NodeTimeout = TimeSpan.FromSeconds(60);
@@ -44,6 +45,100 @@ public sealed partial class UpdatesWebAppTests
 
         Assert.Equal(texts.GetProperty("resultFolderNotPrivate").GetString() + "'/Users/me/PRWatch'", results[2]);
         Assert.Contains("chmod 700 '/Users/me/PRWatch'", results[2], StringComparison.Ordinal);
+    }
+
+    // --- the review worker isn't running or doesn't answer (job 1055, AC-10) ------------------------
+
+    [Fact]
+    public async Task WorkerTexts_AreTheFixedOnes_ForATapAndForASettingsChange()
+    {
+        string app = await Fetch("/app.js");
+        string script = Declarations(app, "const RequestErrors =", "const SettingsErrors =")
+            + "process.stdout.write(JSON.stringify([RequestErrors, SettingsErrors].map("
+            + "(texts) => [texts.worker_not_running, texts.worker_no_answer])));\n";
+
+        string[][] texts = JsonSerializer.Deserialize<string[][]>(await RunNode(script))!;
+
+        Assert.Equal(
+            [
+                "Not sent: the review worker isn't running. Try again in a moment.",
+                "The review worker didn't answer. Check the pull request before you tap again.",
+            ],
+            texts[0]);
+        Assert.Equal(
+            [
+                "Not sent: the review worker isn't running. Try again in a moment.",
+                "The review worker didn't answer. Check the settings before you save again.",
+            ],
+            texts[1]);
+    }
+
+    /// <summary>Refreshes with the worker, without it, without the server and with the worker again: the main page says
+    /// what is wrong, the rows stay as they were, and the good refresh clears the text.</summary>
+    [Fact]
+    public async Task Refresh_WithoutTheWorker_SaysSo_KeepsTheRows_AndTheNextGoodOneClearsIt()
+    {
+        string app = await Fetch("/app.js");
+        string script = """
+            const LimitsRoute = "/api/limits", StatusRoute = "/api/status", PrsRoute = "/api/prs";
+            const hasToken = () => true, tokenViewShown = () => false;
+            const seen = [], shown = {};
+            let rows = [], answer = null, settingsLoads = 0;
+            const showMessage = (id, text) => { shown[id] = text; };
+            const renderLimits = () => {}, renderLimitsFailed = () => {}, renderStatus = () => {};
+            const renderPrs = (data) => { rows = data.prs; };
+            const loadUpdateResult = async () => {};
+            const readJson = async (response) => response.body;
+            const authFetch = async (route) => answer(route);
+            let workerMissing = false, settingsFailure = "";
+            const loadSettings = async () => { settingsLoads++; settingsFailure = ""; };
+
+            """.ReplaceLineEndings("\n")
+            + Declarations(app, "const Texts =", "async function noteRefusal(response)",
+                "async function loadLimits()", "async function loadStatus()", "async function loadPrs()", "async function refresh()")
+            + """
+            const good = () => ({ ok: true, body: { prs: ["one", "two"] } });
+            const missing = () => ({ ok: false, body: { error: "worker_not_running" } });
+            const offline = () => { throw new Error("offline"); };
+            (async () => {
+              for (const next of [good, missing, offline, missing, good]) {
+                answer = next;
+                if (next === missing) {
+                  settingsFailure = "failed";
+                }
+                await refresh();
+                seen.push({ text: shown["home-status"], rows: rows.length, settingsLoads });
+              }
+              process.stdout.write(JSON.stringify({ seen, unreachable: Texts.unreachable }));
+            })();
+
+            """.ReplaceLineEndings("\n");
+
+        using JsonDocument output = JsonDocument.Parse(await RunNode(script));
+
+        const string Missing = "The review worker isn't running. PRWatch is starting it again.";
+        string unreachable = output.RootElement.GetProperty("unreachable").GetString()!;
+        JsonElement[] seen = [.. output.RootElement.GetProperty("seen").EnumerateArray()];
+        Assert.Equal(["", Missing, unreachable, Missing, ""],
+            seen.Select(refresh => refresh.GetProperty("text").GetString()));
+        Assert.All(seen, refresh => Assert.Equal(2, refresh.GetProperty("rows").GetInt32()));
+        // Settings that failed to load are loaded by the next good refresh, not before.
+        Assert.Equal([0, 0, 0, 0, 1], seen.Select(refresh => refresh.GetProperty("settingsLoads").GetInt32()));
+    }
+
+    /// <summary>The declarations of <paramref name="app"/> with these signatures, after the one-line text they
+    /// share.</summary>
+    private static string Declarations(string app, params string[] signatures)
+    {
+        StringBuilder script = new();
+        const string Shared = "const WorkerNotRunning = ";
+        script.Append(app.Split('\n').Single(line => line.StartsWith(Shared, StringComparison.Ordinal))).Append('\n');
+        foreach (string signature in signatures)
+        {
+            script.Append(signature).Append(" {").Append(WebAppTests.Body(app, signature)).Append("\n}\n");
+        }
+
+        return script.ToString();
     }
 
     [Fact]

@@ -31,7 +31,7 @@ public sealed class PageBoundaryTests
     [Fact]
     public void PageAndLink_ReachNoWorkerType_Process_File_OrNativeCode()
     {
-        CodeWalk walk = Walk(typeof(PrWatchApp).Assembly.GetTypes().Where(type =>
+        CodeWalk walk = Walk(PageAssemblies.SelectMany(assembly => assembly.GetTypes()).Where(type =>
             type.Namespace is "PRWatch.Page" or "PRWatch.Link"));
 
         Assert.Empty(walk.Findings);
@@ -74,6 +74,61 @@ public sealed class PageBoundaryTests
         Assert.Contains(walk.Findings, finding => finding.Contains(" uses " + use, StringComparison.Ordinal));
     }
 
+    /// <summary>The page server's program and the code it shares with the worker's.</summary>
+    private static readonly Assembly[] PageAssemblies = [typeof(PrWatchApp).Assembly, typeof(IWorkerLink).Assembly];
+
+    /// <summary>What the page server's program may use beyond the page itself.</summary>
+    private static readonly Type[] PageServerOnly = [typeof(WorkerProcess), typeof(PrivateFileReader)];
+
+    [Fact]
+    public void PageServersProgram_UsesNothingOfTheWorkersAssembly()
+    {
+        string worker = typeof(WorkerServices).Assembly.GetName().Name!;
+        Assert.Equal("PRWatch.Worker", worker);
+        foreach (Assembly assembly in PageAssemblies)
+        {
+            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), name => name.Name == worker);
+        }
+    }
+
+    /// <summary>Every type of both assemblies, <c>PrWatchApp</c> and the starter included.</summary>
+    [Fact]
+    public void PageServersProgram_StartsAProcessOnlyInWorkerProcess()
+    {
+        CodeWalk walk = new(
+            PageAssemblies,
+            (used, _) => PageServerOnly.Contains(Outer(used)),
+            member => Forbidden(member) is { } use && IsProcessUse(use) ? use : null);
+        walk.Run(PageAssemblies.SelectMany(assembly => assembly.GetTypes())
+            .Where(type => !PageServerOnly.Contains(Outer(type))));
+
+        Assert.Empty(walk.Findings);
+        Assert.Contains("PRWatch.WorkerStarter.StartAsync", walk.Reached);
+    }
+
+    [Fact]
+    public void FactoryRoot_IsReadOnlyByWorkerProcess()
+    {
+        List<string> readers = [];
+        foreach (string folder in new[] { "src/PRWatch", "src/PRWatch.Link" })
+        {
+            string full = RepoFiles.PathOf(folder);
+            readers.AddRange(Directory.EnumerateFiles(full, "*.cs", SearchOption.AllDirectories)
+                .Where(file => !Path.GetRelativePath(full, file).StartsWith("obj", StringComparison.Ordinal)
+                    && File.ReadAllText(file).Contains("FactoryRoot\"", StringComparison.Ordinal))
+                .Select(file => Path.GetFileName(file)));
+        }
+
+        Assert.Equal(["WorkerProcess.cs"], readers);
+    }
+
+    private static bool IsProcessUse(string use)
+    {
+        return use.StartsWith("process ", StringComparison.Ordinal)
+            || use.StartsWith("native code ", StringComparison.Ordinal)
+            || use.StartsWith("worker type ", StringComparison.Ordinal);
+    }
+
     [Fact]
     public void EachWorkerType_IsReported()
     {
@@ -85,7 +140,8 @@ public sealed class PageBoundaryTests
 
     private static CodeWalk Walk(IEnumerable<Type> roots)
     {
-        CodeWalk walk = new([typeof(PrWatchApp).Assembly, typeof(PageBoundaryTests).Assembly], Stop, Forbidden);
+        CodeWalk walk = new(
+            [.. PageAssemblies, typeof(WorkerServices).Assembly, typeof(PageBoundaryTests).Assembly], Stop, Forbidden);
         walk.Run(roots);
         return walk;
     }
@@ -105,12 +161,7 @@ public sealed class PageBoundaryTests
             type = type.GetGenericTypeDefinition();
         }
 
-        Type outer = type;
-        while (outer.DeclaringType is { } declaring)
-        {
-            outer = declaring;
-        }
-
+        Type outer = Outer(type);
         if (WorkerTypes.Contains(outer))
         {
             return "worker type " + outer.FullName;
@@ -146,6 +197,16 @@ public sealed class PageBoundaryTests
         return outer.Assembly == typeof(RoomRoutes).Assembly && outer != typeof(RoomRoutes)
             ? "RoomKit " + type.FullName
             : null;
+    }
+
+    private static Type Outer(Type type)
+    {
+        while (type.DeclaringType is { } declaring)
+        {
+            type = declaring;
+        }
+
+        return type;
     }
 
     private static bool IsIn(string space, string parent)
@@ -310,7 +371,7 @@ public sealed class PageBoundaryTests
     {
         public static object Route()
         {
-            return FactoryInfo.Read("/");
+            return FactoryInfoReader.Read("/");
         }
     }
 

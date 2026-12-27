@@ -4,49 +4,15 @@ using System.Text.Json;
 
 namespace PRWatch;
 
-/// <summary>Whether a review run produced a finished review. A round is finished for a head when it is the head's
-/// and the poll says <c>commented</c>. Only data decides (the poll's round and the PR's <c>state.json</c>), never
-/// the text of a run.</summary>
-internal static class RunJudge
+/// <summary>Whether a review run produced a finished review (<see cref="RunJudge.IsFinished"/>). Only data decides
+/// (the poll's round and the PR's <c>state.json</c>), never the text of a run.</summary>
+internal static class RunVerdicts
 {
     public const int MaxStateBytes = 1024 * 1024;
 
     public const string StateFile = "state.json";
 
     private const string StampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
-
-    /// <summary>True for a run that was handed no request or <c>review</c>; <c>merge</c> and <c>cancel</c> runs are
-    /// never judged.</summary>
-    public static bool IsReview(RunStatus run)
-    {
-        ArgumentNullException.ThrowIfNull(run);
-        return run.Request is null or RequestWriter.Review;
-    }
-
-    /// <summary>True when the PR's round is finished for its head.</summary>
-    public static bool IsFinished(PrStatus pr)
-    {
-        ArgumentNullException.ThrowIfNull(pr);
-        return pr.Round is { Commented: true } round && round.HeadSha == pr.HeadSha;
-    }
-
-    /// <summary>True while <paramref name="run"/> is judged failed, names the PR's head and the round is
-    /// unfinished.</summary>
-    public static bool IsFailed(PrStatus pr, RunStatus? run)
-    {
-        ArgumentNullException.ThrowIfNull(pr);
-        return run is { Failed: true } && run.HeadSha == pr.HeadSha && !IsFinished(pr);
-    }
-
-    /// <summary>True when <paramref name="run"/> is a failed run that PRWatch starts once more on its own: of a
-    /// trusted PR with auto-review on in its root, whose base is reviewed and whose head was not retried yet.</summary>
-    public static bool IsRetry(PrStatus pr, RunStatus? run, Settings settings)
-    {
-        ArgumentNullException.ThrowIfNull(pr);
-        ArgumentNullException.ThrowIfNull(settings);
-        return IsFailed(pr, run) && !run!.Retried && pr.Trusted && settings.Root(pr.Root).AutoReviewTrusted
-            && !pr.BaseRefused;
-    }
 
     /// <summary>The verdicts of one poll: <c>true</c> (failed) or <c>false</c> per run key, for the review runs of
     /// <paramref name="before"/> (the runs as the poll started) that had ended, were not judged <c>false</c> yet and
@@ -65,12 +31,12 @@ internal static class RunJudge
                 || run.EndedAt is null
                 || run.HeadSha != pr.HeadSha
                 || run.Failed is false
-                || !IsReview(run))
+                || !RunJudge.IsReview(run))
             {
                 continue;
             }
 
-            if (IsFinished(pr))
+            if (RunJudge.IsFinished(pr))
             {
                 verdicts[key] = false;
             }

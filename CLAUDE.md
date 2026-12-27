@@ -11,19 +11,25 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   pull request reviews: `/factory pr` in the Claude workspace and `/game pr` in GameFactory, as the list under
   "Roots" says (the user's rule of 22 Nov 2026, extended to GameFactory on 1 Dec 2026). Never add any other kind of
   run, schedule, job or root.
+- **Two programs:** the page server `PRWatch` (page, routes, port) starts the worker `PRWatch.Worker` (polls, checks,
+  runs, settings, status; no port). "PRWatch" below means both unless a line names one; the rules on roots, requests,
+  runs, the check, the brake and the data files bind the worker, those on access and shown text the page server, and
+  the secrets rule both. See `docs/worker-link.md`.
 - **Stack:** .NET 10 ASP.NET Core minimal API on the **RoomKit core only** (the `RoomKit` NuGet package from the
   `nothisisnotdaniel/roomkit` repo, restored from GitHub Packages, source `github` =
   `https://nuget.pkg.github.com/nothisisnotdaniel/index.json` in `nuget.config`, which maps only `RoomKit` there and
   everything else to nuget.org; docs: `https://github.com/nothisisnotdaniel/roomkit/blob/main/docs/roomkit.md`).
-  No `FactoryModule`, no `IJobFormat`: `Program.cs` is
+  The worker is a generic host without Kestrel. No `FactoryModule`, no `IJobFormat`: the page server's `Program.cs` is
   `return RoomKitApp.Run(args, PrWatchApp.Options, PrWatchApp.Map, addServices: PrWatchApp.AddServices);`.
   Plain HTML/CSS/JS in `wwwroot` (no CDN, no build step, strict CSP), xUnit tests with `Microsoft.AspNetCore.Mvc.Testing`. No other package without a reason
   in the spec.
 - **Names:** `AppName` "PRWatch", `ShortName` "PRWatch", `DataFolderName` "PRWatch", `SolutionFileName`
-  `PRWatch.slnx`, `DefaultPort` **8101** (ControlRoom is 8100), `ReleaseRepository` `nothisisnotdaniel/prwatch`
-  (the GitHub repo is still to be created, see the backlog).
+  `PRWatch.slnx`, `DefaultPort` **8101** (ControlRoom is 8100; only a `dev` build takes another
+  one, with `--Port`), `ReleaseRepository` `nothisisnotdaniel/prwatch` (the GitHub repo is still to be created, see
+  the backlog).
 - **Test command:** `dotnet test` (from `PRWatch/`; `dotnet build` must stay at 0 warnings). Tests never read the
-  real factory root, never start a real `claude`, `gh` or `git` against the network and never open a real port:
+  real factory root, never start a real `claude`, `gh` or `git` against the network and never open a real port (the one
+  exception is `TwoProgramsTests`, which starts both real programs on a free port of `127.0.0.1` with stand-in tools):
   they build a temporary factory root with a fake `factory/tools/job.py` and a fake `claude` script on a test
   `PATH`, and host the app in memory. The in-memory harness is `tests/PRWatch.Tests/PrWatchFactory.cs` (own temp
   folder, `--TokenFile=<temp>/PRWatch/access-token`, `--environment=Production`, `Host: 127.0.0.1:8101`).
@@ -37,11 +43,12 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   `GITHUB_TOKEN` only on the `Restore` steps (jobs with just `contents: read` and `packages: read`); the next step,
   "Check the RoomKit package", reads the version pinned in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), checks the restored
   `roomkit.<v>.nupkg` against `roomkit.sha256` and its build-provenance attestation from roomkit's `release.yml` on
-  `refs/heads/main` (a merged pull request, GitHub-hosted runner) before any build. A RoomKit version bump changes the
-  csproj and `roomkit.sha256` in the same commit.
-- **Access:** as RoomKit gives it: loopback only (`127.0.0.1:8101`), `HostCheck`, the bearer token on every
-  `/api/` path (token in `~/Library/Application Support/PRWatch/access-token`), reached from the iPhone through
-  `tailscale serve` (`--TailnetHost`). Never listen on `0.0.0.0` or a LAN address.
+  `refs/heads/main` (a merged pull request, GitHub-hosted runner) before any build. A RoomKit version bump changes both
+  csprojs that pin it (page server and worker) and `roomkit.sha256` in the same commit.
+- **Access:** as RoomKit gives it: loopback only (`127.0.0.1:8101`, another port only with `--Port` in a `dev` build),
+  `HostCheck`, the bearer token on every `/api/` path (token in `~/Library/Application Support/PRWatch/access-token`),
+  reached from the iPhone through `tailscale serve` (`--TailnetHost`). `/api/worker` is the worker's alone: it refuses
+  every `Origin` and every `Host` but `127.0.0.1:<port>`. Never listen on `0.0.0.0` or a LAN address.
 - **Safety rules** (reviewers enforce these; a change to any of them is high risk):
   - **Roots:** this fixed list in the code is complete; only the user adds a row. Below, "the root" is the root of the PR.
 
@@ -73,7 +80,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     `factory/prs/<repo>-<n>/request.json` of the root (atomic write: temp file in the same folder, then rename; never through a
     symlink; written relative to no-follow folder handles). It never writes job records, backlogs, reviews, comments
     or any file in a project repo or a root, the request files aside.
-  - **Processes:** PRWatch runs exactly four programs, each with a fixed `ProcessStartInfo.ArgumentList`, never
+  - **Processes:** PRWatch runs exactly five programs: the page server only the worker (program 5), the worker only
+    programs 1 to 4. Each has a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
     project name (matched against the discovered project list):
     1. `python3 factory/tools/job.py pr poll` (cwd the root), once per root, to read its PRs. Every other git and gh
@@ -100,13 +108,18 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        the lists are kept byte-equal to it. Neither kind ever falls back to the other's lists. Never
        `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or `--bare`.
     3. `git ls-remote --exit-code origin refs/pull/<n>/head` (`RepositoryCheck`; the first `git` on `FIXED_PATH`,
-       cwd the project's repo, the root for `factory`, stdin closed) before every `claude` start. A project
-       folder without a `.git` of its own (a file, or a folder git accepts as a repo) fails the check unrun, because
-       git would search on upwards to the factory root.
+       in a `dev` build given `--ToolPath` first in that folder; cwd the project's repo, the root for `factory`, stdin
+       closed) before every `claude` start. A project folder without a `.git` of its own (a file, or a folder git
+       accepts as a repo) fails the check unrun, because git would search on upwards to the factory root.
     4. `gh api --hostname github.com --method GET --silent user` (`RepositoryCheck`; the first `gh` on `FIXED_PATH`,
-       cwd the root, stdin closed), after program 3 passed: an authenticated request that makes `gh` read its
-       login from where it keeps it, since `ls-remote` needs no login for a public repo. Never a `gh` command that
-       prints the token.
+       with the same `--ToolPath` exception; cwd the root, stdin closed), after program 3 passed: an authenticated
+       request that makes `gh` read its login from where it keeps it, since `ls-remote` needs no login for a public
+       repo. Never a `gh` command that prints the token.
+    5. `PRWatch.Worker` beside the page server (`WorkerProcess`; `dotnet PRWatch.Worker.dll` when that runs under
+       `dotnet`), with only `--TokenFile`, `--FactoryRoot`, `--PollTimeoutSeconds`, `--RunTimeoutSeconds`, `--Port` and
+       `--ToolPath`, each only when given, and only `HOME`, `USER`, `TMPDIR` and `PATH` = `FIXED_PATH` as environment.
+       The token is never an argument: the worker reads its file. One worker at a time; what is left of its process
+       group is killed before the next one starts.
     Only when 3 and 4 both exit 0 does the run start. Both together get 15 s; then, at 64 KiB of output on a stream,
     or when the app stops, the running one is killed with its process tree. Their output is thrown away, never stored,
     shown or logged, and no token is in an argument, a file, a log or the UI.
@@ -123,8 +136,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     `url.https://github.com/.insteadOf` = `git@github.com:` and = `ssh://git@github.com/`, an empty
     `credential.helper` (drops every configured helper) and `credential.https://github.com.helper` =
     `!'<gh>' auth git-credential`, so a fetch needs no SSH agent. `<gh>` is the first executable `gh` in
-    `FIXED_PATH`; without one, or with a `'` in its path, nothing starts. `SSH_AUTH_SOCK`, `GH_TOKEN`,
-    `GITHUB_TOKEN` and `GIT_SSH_COMMAND` are never passed. The poll gets none of these variables.
+    `FIXED_PATH` (in a `dev` build given `--ToolPath` first in that folder); without one, or with a `'` in its path,
+    nothing starts. `SSH_AUTH_SOCK`, `GH_TOKEN`, `GITHUB_TOKEN` and `GIT_SSH_COMMAND` are never passed. The poll gets
+    none of these variables.
   - **Consent and merges:** PRWatch never decides them in code. An untrusted author's tests run only after the
     user taps Consent (a `review` request with `consent: true` for the current `headSha`); an untrusted clean
     round merges only after a Merge tap (a `merge` request for that head). Every request names the `headSha` the
@@ -201,17 +215,19 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - **Layout:**
   - `PRWatch.slnx`, `Directory.Build.props` (nullable, implicit usings, code style in build), `.editorconfig`,
     `nuget.config` (RoomKit from GitHub Packages), `roomkit.sha256` (the pinned package's SHA-256), `README.md`.
-  - `src/PRWatch/`: `Program.cs`, `PrWatchApp` (options, route names, wiring), `Page/` (the page side: routes and
-    views), `Link/` (`IWorkerLink`, the only way from the page to the worker, and its JSON form); the worker side
-    (`WorkerServices`, `WorkerLink`): the watcher, the `claude` runner, the check
-    before a start (`RepositoryCheck`) and the git variables (`GitAccess`), the brake
-    (`TokenBrake`, `UsageLedger`), the request writer, the taps of a PR (`PrActions`, served by `GET /api/prs`),
-    settings (shared fields plus `roots.<kind>` with `path`, `projects`, `reviewerMode`, `autoReviewTrusted`,
-    `autoMergeTrusted`; a file of the old one-root shape is migrated to `roots.claude` and saved back) and status
-    (keys `<kind>/<project>-<n>`, `rootErrors` per kind), the root kinds table (`RootKinds`), the verdict on a run
-    (`RunJudge`) and its reason (`RunReason`), the update lock (`UpdateLock`, shown as `updateLock` in
-    `/api/status`); `wwwroot/`
+  - `src/PRWatch/` (the page server): `Program.cs`, `PrWatchApp` (options, route names, wiring), `Page/` (routes, views
+    and its end of the connection), the worker's starter (`WorkerStarter`, `WorkerProcess`) and `wwwroot/`
     (`index.html`, `room.js`, `app.js`, `prwatch.css`, icons, manifest).
+  - `src/PRWatch.Link/`: `IWorkerLink`, the only way from the page to the worker, its messages and JSON form, and the
+    pure code both programs use (list in `docs/worker-link.md`), among it the taps of a PR (`PrActions`, served by
+    `GET /api/prs`), the root kinds table (`RootKinds`), the brake's rules (`TokenBrake`), a run's reason (`RunReason`)
+    and the verdict on a run (`RunJudge`).
+  - `src/PRWatch.Worker/`: `WorkerApp` (the program), `PageConnection`, `WorkerServices`, `WorkerLink`: the watcher,
+    the `claude` runner, the check before a start (`RepositoryCheck`) and the git variables (`GitAccess`), the usage
+    ledger (`UsageLedger`), the request writer, settings (shared fields plus `roots.<kind>` with `path`, `projects`,
+    `reviewerMode`, `autoReviewTrusted`, `autoMergeTrusted`; a file of the old one-root shape is migrated to
+    `roots.claude` and saved back) and status (keys `<kind>/<project>-<n>`, `rootErrors` per kind), the judge's part
+    that reads files (`RunVerdicts`) and the update lock (`UpdateLock`, shown as `updateLock` in `/api/status`).
   - `tests/PRWatch.Tests/`: xUnit tests with a temporary factory root and fake `job.py` / `claude` scripts.
     `FakeJobPy` writes a `job.py` that prints `poll-output.json` (exit `poll-exit`, pause `poll-sleep`; while `poll-wait` exists it writes
     `poll-started` and blocks until `poll-release`, for at most 60 s (`poll-hold-seconds`), then exits 75 with no output) and logs its
@@ -273,7 +289,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   which outcome gives which code and row text.
 - [Brake hint](docs/brake-hint.md): the PR row line while the token brake holds a Review, Merge or Cancel tap,
   the `brakeWait` field of `/api/prs` and its texts.
-- [Worker link](docs/worker-link.md): the page side and the worker side, the link between them, its JSON form and
-  the test that keeps the page off files, processes and the worker's types.
+- [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and
+  restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the
   load replay command.
