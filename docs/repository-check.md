@@ -21,7 +21,7 @@ PR's `waiting` (`PrWaiting.All`); a later poll tries again. The web app shows th
 
 | Outcome | Code | Row text |
 |---|---|---|
-| Both exit 0 | none, the run starts | |
+| Both exit 0 | none, the claim follows (a cancel starts at once) | |
 | `git` or `gh` missing, no usable `gh` path, unknown project, bad number, a project folder without its own `.git` | `unreachable` | Waiting: the repository can't be reached. PRWatch tries again at a later poll. |
 | `git ls-remote` exits non-zero (no `gh` runs) | `unreachable` | as above |
 | `git` or `gh` fails to start, prints more than 64 KiB on a stream, or a pipe fails | `unreachable` | as above |
@@ -31,6 +31,9 @@ PR's `waiting` (`PrWaiting.All`); a later poll tries again. The web app shows th
 The `login_check_failed` text names a check that failed, never a wrong login: a GitHub API outage fails the same
 way. Every non-zero `gh` exit gives it, also a `gh` killed by a signal from outside PRWatch. Cancelling the check
 (the app stops) kills the running program and throws instead of returning a code.
+
+After a passed check the PR is claimed with this machine's label. Without a claim it waits with `tagged`,
+`reviewed_elsewhere` or `tag_failed`; [Review tag](review-tag.md) tells when, with their row texts.
 
 `/api/prs` shows `root_not_ready` (never stored) for a PR of a root whose argv is not pinned; it is not a check
 outcome.
