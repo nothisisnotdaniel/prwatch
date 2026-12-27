@@ -65,7 +65,7 @@ internal sealed class RepositoryCheck : IRepositoryCheck
             || variables is null
             || !PrRules.IsNumber(number)
             || !PrRules.IsProjectName(project)
-            || !FactoryInfo.Read(root).Projects.Contains(project, StringComparer.Ordinal))
+            || !FactoryInfoReader.Read(root).Projects.Contains(project, StringComparer.Ordinal))
         {
             return PrWaiting.Unreachable;
         }

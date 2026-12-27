@@ -23,6 +23,13 @@ answer with another value puts the control back to its saved value and shows tha
 writes `settings.json` itself; only RoomKit's route does, in the form `scripts/updater.sh` reads
 (`{"autoUpdate":B,"channel":"C","updateInterval":N}` and a line break, 0600).
 
+## What an update brings
+
+A release holds both programs, `PRWatch` and `PRWatch.Worker`, in one folder. The updater checks for `PRWatch`, swaps
+the whole folder and starts the page server, which starts the worker (`docs/worker-link.md`). So an install that has
+only `PRWatch` gets the worker with its next update, with the same login item and no step by the user. When the new
+version doesn't answer `/health`, the old folder comes back whole (`ReleaseWorkflowUpdaterTests`).
+
 ## Last check and next check
 
 "Last checked <time>" (or "Not checked yet") comes from `lastCheck` of `GET /api/update-result`. The next check is

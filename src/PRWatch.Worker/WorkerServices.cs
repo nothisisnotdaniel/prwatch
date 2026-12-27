@@ -13,36 +13,50 @@ internal static class WorkerServices
     /// file shows in the status at once, removes an update lock that PRWatch left behind, and adds the watcher with
     /// its poll runner, the repository check and the review runner (<see cref="ClaudeReviewRunner"/> with the config
     /// value <c>RunTimeoutSeconds</c>, unless one is already registered), which is stopped with the app, and the
-    /// worker's end of the link (<see cref="WorkerLink"/>).</summary>
-    public static void Add(RoomServices services, string folder)
+    /// real <see cref="IWorkerLink"/> (<see cref="WorkerLink"/>). <paramref name="toolPath"/> is the checked
+    /// <c>--ToolPath</c> of a <c>dev</c> build (<see cref="DevOptions"/>): the folder where <c>git</c> and <c>gh</c>
+    /// are looked up first; <c>null</c> in every release.</summary>
+    public static void Add(IServiceCollection services, IConfiguration configuration, string folder, string? toolPath)
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(folder);
-        string? factoryRoot = services.Configuration["FactoryRoot"];
-        services.Services.AddSingleton(provider => new StatusStore(
+        string? factoryRoot = configuration["FactoryRoot"];
+        string searchPath = SearchPath(toolPath);
+        services.AddSingleton(provider => new StatusStore(
             folder, provider.GetRequiredService<TimeProvider>()));
-        services.Services.AddSingleton(provider => new SettingsStore(
+        services.AddSingleton(provider => new SettingsStore(
             folder, factoryRoot, provider.GetRequiredService<StatusStore>()));
-        services.Services.AddHostedService<SettingsLoader>();
-        services.Services.AddSingleton(_ => new UpdateLock(folder));
-        services.Services.AddHostedService<UpdateLockCleaner>();
-        services.Services.AddSingleton(provider => new UsageLedger(
+        services.AddHostedService<SettingsLoader>();
+        services.AddSingleton(_ => new UpdateLock(folder));
+        services.AddHostedService<UpdateLockCleaner>();
+        services.AddSingleton(provider => new UsageLedger(
             folder, provider.GetRequiredService<StatusStore>(), provider.GetRequiredService<TimeProvider>()));
-        services.Services.AddSingleton(_ => PollRunner.FromConfiguration(services.Configuration));
-        services.Services.TryAddSingleton<IRepositoryCheck>(provider =>
-            new RepositoryCheck(provider.GetRequiredService<TimeProvider>()));
-        services.Services.TryAddSingleton<IReviewRunner>(provider => new ClaudeReviewRunner(
+        services.AddSingleton(_ => PollRunner.FromConfiguration(configuration));
+        services.TryAddSingleton<IRepositoryCheck>(provider =>
+            new RepositoryCheck(provider.GetRequiredService<TimeProvider>(), searchPath));
+        services.TryAddSingleton<IReviewRunner>(provider => new ClaudeReviewRunner(
             provider.GetRequiredService<SettingsStore>(),
             provider.GetRequiredService<StatusStore>(),
             provider.GetRequiredService<UsageLedger>(),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<UpdateLock>(),
-            ClaudeReviewRunner.TimeoutFrom(services.Configuration)));
+            ClaudeReviewRunner.TimeoutFrom(configuration))
+        {
+            SearchPath = searchPath,
+        });
         // Hosted services stop in reverse order: the watcher first, then the running claude run.
-        services.Services.AddHostedService<RunnerStopper>();
-        services.Services.AddSingleton<Watcher>();
-        services.Services.AddHostedService(provider => provider.GetRequiredService<Watcher>());
-        services.Services.AddSingleton<IWorkerLink, WorkerLink>();
+        services.AddHostedService<RunnerStopper>();
+        services.AddSingleton<Watcher>();
+        services.AddHostedService(provider => provider.GetRequiredService<Watcher>());
+        services.AddSingleton<IWorkerLink, WorkerLink>();
+    }
+
+    /// <summary>Where <c>git</c> and <c>gh</c> are looked up: <see cref="PollRunner.FixedPath"/>, after
+    /// <paramref name="toolPath"/> when there is one. Children never get it as their <c>PATH</c>.</summary>
+    internal static string SearchPath(string? toolPath)
+    {
+        return toolPath is null ? PollRunner.FixedPath : toolPath + ":" + PollRunner.FixedPath;
     }
 
     /// <summary>Builds the settings store when the host starts.</summary>

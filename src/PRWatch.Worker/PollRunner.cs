@@ -43,7 +43,7 @@ internal sealed class PollOutcome : IDisposable
 internal sealed class PollRunner
 {
     /// <summary>ControlRoom's <c>FIXED_PATH</c>.</summary>
-    public const string FixedPath = "/usr/local/share/dotnet:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+    public const string FixedPath = ChildEnvironment.FixedPath;
 
     public const int MaxOutputBytes = 4 * 1024 * 1024;
 
@@ -53,7 +53,7 @@ internal sealed class PollRunner
 
     /// <summary>The variables passed on from PRWatch's own environment (<c>PATH</c> is always
     /// <see cref="FixedPath"/>).</summary>
-    public static readonly string[] PassedVariables = ["HOME", "USER", "TMPDIR"];
+    public static readonly string[] PassedVariables = ChildEnvironment.PassedVariables;
 
     private readonly string searchPath;
 

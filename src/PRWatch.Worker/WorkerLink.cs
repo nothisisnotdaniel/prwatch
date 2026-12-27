@@ -72,7 +72,7 @@ internal sealed class WorkerLink : IWorkerLink
         Settings current = settings.Current;
         PrRequest? request = RequestWriter.Parse(command.Action, command.Body, kind =>
             current.Root(kind).Path is { } path && SettingsRules.IsFactoryRoot(path)
-                ? FactoryInfo.Read(path).Projects
+                ? FactoryInfoReader.Read(path).Projects
                 : null);
         if (request is null || current.Root(request.Root).Path is not { } root)
         {
@@ -181,8 +181,8 @@ internal sealed class WorkerLink : IWorkerLink
     {
         return new RootInfos
         {
-            Claude = FactoryInfo.Read(settings.Root(RootKinds.Claude).Path),
-            Game = FactoryInfo.Read(settings.Root(RootKinds.Game).Path),
+            Claude = FactoryInfoReader.Read(settings.Root(RootKinds.Claude).Path),
+            Game = FactoryInfoReader.Read(settings.Root(RootKinds.Game).Path),
         };
     }
 }

@@ -99,8 +99,9 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     /// Only the tests set it (through <c>InternalsVisibleTo</c>), so they never write the process environment.</summary>
     internal Func<string, string?> ReadVariable { get; init; } = Environment.GetEnvironmentVariable;
 
-    /// <summary>Test-only: where <c>gh</c> is looked up (<see cref="GitAccess.Variables"/>). Always
-    /// <see cref="PollRunner.FixedPath"/> in production; never set from config or a request.</summary>
+    /// <summary>Where <c>gh</c> is looked up (<see cref="GitAccess.Variables"/>): <see cref="PollRunner.FixedPath"/>,
+    /// after the <c>--ToolPath</c> of a <c>dev</c> build (<see cref="WorkerServices.SearchPath"/>); never set from
+    /// config or a request.</summary>
     internal string SearchPath { get; init; } = PollRunner.FixedPath;
 
     public bool IsBusy
@@ -171,7 +172,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            FactoryInfo info = FactoryInfo.Read(root);
+            FactoryInfo info = FactoryInfoReader.Read(root);
             if (!info.Projects.Contains(pick.Project, StringComparer.Ordinal))
             {
                 return false;

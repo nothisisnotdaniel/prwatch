@@ -1,24 +1,64 @@
 # Worker link
 
-PRWatch is one program with two sides. The page side serves the routes; the worker side keeps everything that needs
-the Mac. They meet only at `IWorkerLink`, so that they can become two programs (item 117) without another change
-to either side.
+PRWatch is two programs. The page server (`PRWatch`) serves the page and its routes; the worker (`PRWatch.Worker`)
+keeps everything that needs the Mac. They meet only at `IWorkerLink`, over one connection that the worker opens.
 
-## The two sides
+## The two programs
 
-- **Page** (`src/PRWatch/Page/`): `PageRoutes` (routes, body caps, HTTP codes, headers), `PrsView` (`GET /api/prs`),
-  `SettingsView` (`GET /api/settings` and a saved change). Its only services are `IWorkerLink` and `TimeProvider`.
-  `GET /api/limits` is built here, at the page's clock. `GET /api/update-result` stays here too: `UpdateInfo` only
-  reads the updater's two files.
-- **Worker** (registered by `WorkerServices`): the stores, the ledger, the update lock, the watcher, the runners, the
-  repository check, the request writer and `WorkerLink`, the real `IWorkerLink`.
-- **Shared, pure code** either side may use: the records of `Status.cs` and `Settings.cs`, `PrWatchJson`, `PrRules`
-  (with `IsRequestUsed`), `PrActions`, `RootKinds`, `TokenBrake`, `Limits`, `LockHolder` and the pure part of
-  `RunJudge`.
+- **Page server** (`src/PRWatch/`): RoomKit's wiring and `Page/`: `PageRoutes` (routes, body caps, HTTP codes,
+  headers), `PrsView` (`GET /api/prs`), `SettingsView` (`GET /api/settings` and a saved change), `WorkerRoute`
+  (`GET /api/worker`) and `WorkerConnection`, its end of the connection and its `IWorkerLink`. `GET /api/limits` is
+  built here, at the page's clock. `GET /api/update-result` stays here too: `UpdateInfo` only reads the updater's two
+  files. `WorkerStarter` and `WorkerProcess` keep one worker running.
+- **Worker** (`src/PRWatch.Worker/`, `WorkerApp`): a generic host without Kestrel that listens on nothing.
+  `WorkerServices` registers the stores, the ledger, the update lock, the watcher, the runners, the repository check,
+  the request writer and `WorkerLink`, the real `IWorkerLink`. `PageConnection` is its end of the connection.
+- **Shared, pure code** (`src/PRWatch.Link/`): the link itself, the records of `Status.cs` and `Settings.cs`,
+  `PrWatchJson`, `PrRules` (with `IsRequestUsed`), `PrActions`, `RootKinds`, `TokenBrake`, `LedgerEntry`, `Limits`,
+  `LockHolder`, `RunReason`, `PrRequest`, `RunJudge` (its part that reads files is the worker's `RunVerdicts`), and what
+  both programs need to start: `DataPaths`, `ChildEnvironment` and `DevOptions`.
 
-`PrWatchApp` holds the options, the data folder, the route names and the wiring of both sides.
+`dotnet publish src/PRWatch` puts both programs into one folder through a plain `ProjectReference`, so the install
+script, the updater and the release package carry both. The updater swaps that folder as a whole, so the two programs
+always have the same version.
 
-## The link (`src/PRWatch/Link/`)
+## Start and stop
+
+- The page server starts the worker beside it once it listens: `PRWatch.Worker`, or `dotnet PRWatch.Worker.dll` when it
+  runs under `dotnet` itself. Its arguments are only `--TokenFile`, `--FactoryRoot`, `--PollTimeoutSeconds`,
+  `--RunTimeoutSeconds`, `--Port` and `--ToolPath`, each only when the page server has it. Its environment is only
+  `HOME`, `USER`, `TMPDIR` and `PATH` (= `FIXED_PATH`). `--FactoryRoot` stays on the page server's command line, because
+  the install script puts it there; only `WorkerProcess` reads it, to hand it on.
+- The worker first becomes the leader of its own process group, then connects, and only then polls. A worker that the
+  page server refuses does nothing.
+- After the worker exits, for whatever reason, the page server kills what is left of its process group (a running
+  `claude` too) and only then starts a new one, so two review runs never overlap. It waits 1 s, then 2, 4 ... up to
+  60 s, and 1 s again after a worker that was connected for 60 s. The new worker shows the old run as `stopped` and
+  releases its update lock.
+- The page server holds the worker's stdin open. When the page server stops, it ends that stdin and kills the group
+  after 8 s, so the worker is gone within 10 s, below launchd's 20 s. When the page server is killed, stdin ends by
+  itself: the worker stops the run and exits.
+
+## The connection
+
+One WebSocket from the worker to `GET /api/worker` on `127.0.0.1:<port>`. The worker reads the access token from its
+file at each connect and sends it only in the `Authorization` header, with its version in `PRWatch-Version`. It tries
+again 1 s after the connection ended or was refused.
+
+| Answer | When |
+|---|---|
+| 401 | no token or a wrong one (RoomKit) |
+| 421 `bad_host` | a `Host` that RoomKit doesn't know |
+| 403 `forbidden` | any `Origin` (a browser), or a `Host` other than `127.0.0.1:<port>`, so also through `tailscale serve` |
+| 400 `no_websocket` | a plain request |
+| 409 `other_version` | a worker of another version |
+| 409 `worker_connected` | a second worker |
+
+Each message is one `LinkJson` text of at most 8 MiB: a `LinkCall` with its number from the page server, a `LinkAnswer`
+with the same number from the worker. A larger or unreadable message, or an answer that doesn't fit its call, closes the
+connection.
+
+## The calls
 
 | Call | In | Out |
 |------|----|-----|
@@ -33,9 +73,30 @@ to either side.
 - The HTTP code of an error code is the page's: `invalid_request` 400, `root_not_ready`, `stale_request` and
   `base_refused` 409, `unknown_pr` 404, `write_failed` 500; `invalid_settings` 400, `save_failed` 500.
 
+## Without a worker or an answer
+
+- `503 {"error":"worker_not_running"}`: no worker is connected, or a question for the state got no answer. It is the
+  answer of `GET /api/status`, `/api/prs`, `/api/limits` and `/api/settings`, of the three taps and of a settings
+  change. Nothing was sent, and nothing is kept for later.
+- `504 {"error":"worker_no_answer"}`: a tap or a settings change was sent, and the connection ended or 10 s passed
+  without an answer. The worker may have carried it out, so the page server never sends it again.
+- The page, `/health`, the update routes and the push routes need no worker.
+
+The web app shows a fixed text for each code. Rows that are already shown stay, and the next good refresh clears the
+text on the main page.
+
+## Development values
+
+`--Port <1-65535>` (both programs) and `--ToolPath <absolute folder>` (where the worker looks for `git` and `gh` first)
+let `TwoProgramsTests` run the real programs. `DevOptions` accepts them only in a build of the version `dev`; a release
+prints a fixed text and exits 2 before it listens, connects or starts anything, and so does a `dev` build given a bad
+value. They are read from the program's own command line only, never from the environment, a config file or a request.
+The install script passes neither, so an install from source keeps port 8101 and `FIXED_PATH`. `python3` and the `PATH`
+of every child stay on `FIXED_PATH` in any case.
+
 ## The JSON form
 
-`LinkJson` is the one JSON form of all of it. Nothing sends it yet: the link is a plain call today.
+`LinkJson` is the one JSON form of all of it.
 
 - Times keep every tick. `PrWatchJson`, the form of the API and of the files, cuts them to milliseconds.
 - Every map keeps its keys in their order and compares them ordinally. A sorted map needs its own line in
@@ -45,12 +106,16 @@ to either side.
 `WorkerLinkTests` round-trips every type with no property left at its default. A new property fails that test until
 `LinkSamples` fills it.
 
-## The boundary test
+## The tests
 
-`PageBoundaryTests` follows the compiled code (`CodeWalk`) from every type in `PRWatch.Page` and `PRWatch.Link`
-through calls, lambdas, async bodies, static constructors and interface calls. It fails on a worker type, a process, a
-file or folder, native code and any RoomKit type but `RoomRoutes`. It stops at `IWorkerLink`. The one exception is
-`UpdateInfo` with `PrivateFileReader`. It does not see code that is reached only by reflection.
-
-A new worker class goes into its `WorkerTypes` list. `PageOnlyTests` hosts the page with a stand-in worker, no factory
-folder and none of the worker's services.
+- `PageBoundaryTests` follows the compiled code (`CodeWalk`) from every type in `PRWatch.Page` and `PRWatch.Link`
+  through calls, lambdas, async bodies, static constructors and interface calls. It fails on a worker type, a process, a
+  file or folder, native code and any RoomKit type but `RoomRoutes`. It stops at `IWorkerLink`. The one exception is
+  `UpdateInfo` with `PrivateFileReader`. It does not see code that is reached only by reflection. A new worker class
+  goes into its `WorkerTypes` list.
+- `PageOnlyTests` hosts the page with a stand-in worker, no factory folder and none of the worker's services.
+  `PrWatchFactory` runs the worker's services in the page's host, and never starts a worker.
+- `WorkerConnectionTests` (both ends of the connection, in memory), `WorkerStarterTests` (waits and stop, with a fake
+  worker and clock), `WorkerProcessTests` (arguments and environment) and `DevOptionsTests`.
+- `TwoProgramsTests` starts both real programs with stand-in tools. It is the only test that opens a port: a free one on
+  `127.0.0.1`.

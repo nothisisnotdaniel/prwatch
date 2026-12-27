@@ -5,8 +5,9 @@
 #   -warnaserror and runs every test on the release commit (the normal build, version "dev").
 # - macos needs version and macos-tests: it publishes the self-contained osx-arm64 build with the release
 #   version (-p:ContinuousIntegrationBuild=true, so the output does not depend on the build folder), smoke-checks
-#   its version, packs the tarball, reports its SHA-256 as the job output tarball_sha256 and uploads only the
-#   tarball as an artifact.
+#   both programs in it, PRWatch and PRWatch.Worker (their version, and that each refuses the development values
+#   --Port and --ToolPath with exit code 2), packs the tarball, reports its SHA-256 as the job output
+#   tarball_sha256 and uploads only the tarball as an artifact.
 # - verify needs version and macos and has only read permissions. On its own runner it checks out the same
 #   release commit and repeats macos's Restore, RoomKit check, Publish, Smoke check and Pack steps byte for byte.
 #   It downloads macos's artifact, checks that downloaded/ holds exactly the tarball, reports its own SHA-256 of
@@ -35,8 +36,8 @@
 #   on the merge commit (.github/scripts/release-version.sh). Closed-unmerged PRs, PRs from other branches and
 #   fork PRs are skipped by the version job's if:, and its first step checks the same again.
 # - The release holds prwatch-<version>-osx-arm64.tar.gz (one top folder prwatch-<version>-osx-arm64/ with the
-#   self-contained publish output, wwwroot/ included, plus updater.sh once scripts/updater.sh exists) and
-#   SHA256SUMS, plus a build-provenance attestation for the tarball (check it with:
+#   self-contained publish output, both programs and wwwroot/ included, plus updater.sh once scripts/updater.sh
+#   exists) and SHA256SUMS, plus a build-provenance attestation for the tarball (check it with:
 #   gh attestation verify <tarball> --repo nothisisnotdaniel/prwatch --source-ref refs/heads/main; a prerelease's
 #   source ref is refs/heads/develop, so without --source-ref the check accepts a prerelease too).
 # - The builds are only ad-hoc signed (no signing certificate yet).
@@ -321,6 +322,25 @@ jobs:
             echo "PRWatch version printed '$ACTUAL', expected 'PRWatch $RELEASE_VERSION'" >&2
             exit 1
           fi
+          ACTUAL="$("$RUNNER_TEMP/publish/PRWatch.Worker" version)"
+          if [ "$ACTUAL" != "PRWatch.Worker $RELEASE_VERSION" ]; then
+            echo "PRWatch.Worker version printed '$ACTUAL', expected 'PRWatch.Worker $RELEASE_VERSION'" >&2
+            exit 1
+          fi
+          # A release must refuse the development values with exit code 2 before it does anything else. One that takes
+          # them would run on, so the alarm ends it after 30 s with another code.
+          REFUSED="$RUNNER_TEMP/refused"
+          mkdir -p "$REFUSED"
+          for PROGRAM in PRWatch PRWatch.Worker; do
+            for VALUE in "--Port=8199" "--ToolPath=$REFUSED"; do
+              CODE=0
+              perl -e 'alarm 30; exec @ARGV or exit 127' "$RUNNER_TEMP/publish/$PROGRAM" "$VALUE" "--TokenFile=$REFUSED/PRWatch/access-token" < /dev/null || CODE=$?
+              if [ "$CODE" -ne 2 ]; then
+                echo "$PROGRAM ended with $CODE for ${VALUE%%=*}, expected 2" >&2
+                exit 1
+              fi
+            done
+          done
 
       - name: Pack
         env:
@@ -334,6 +354,12 @@ jobs:
             echo "The publish output has no wwwroot/index.html" >&2
             exit 1
           fi
+          for PROGRAM in PRWatch PRWatch.Worker; do
+            if [ ! -x "$RUNNER_TEMP/pack/$NAME/$PROGRAM" ]; then
+              echo "The publish output has no program $PROGRAM" >&2
+              exit 1
+            fi
+          done
           # The updater installs this copy of itself with the release it swaps in (#9 adds the script).
           if [ -L scripts/updater.sh ]; then
             echo "scripts/updater.sh is a symlink" >&2
@@ -441,6 +467,25 @@ jobs:
             echo "PRWatch version printed '$ACTUAL', expected 'PRWatch $RELEASE_VERSION'" >&2
             exit 1
           fi
+          ACTUAL="$("$RUNNER_TEMP/publish/PRWatch.Worker" version)"
+          if [ "$ACTUAL" != "PRWatch.Worker $RELEASE_VERSION" ]; then
+            echo "PRWatch.Worker version printed '$ACTUAL', expected 'PRWatch.Worker $RELEASE_VERSION'" >&2
+            exit 1
+          fi
+          # A release must refuse the development values with exit code 2 before it does anything else. One that takes
+          # them would run on, so the alarm ends it after 30 s with another code.
+          REFUSED="$RUNNER_TEMP/refused"
+          mkdir -p "$REFUSED"
+          for PROGRAM in PRWatch PRWatch.Worker; do
+            for VALUE in "--Port=8199" "--ToolPath=$REFUSED"; do
+              CODE=0
+              perl -e 'alarm 30; exec @ARGV or exit 127' "$RUNNER_TEMP/publish/$PROGRAM" "$VALUE" "--TokenFile=$REFUSED/PRWatch/access-token" < /dev/null || CODE=$?
+              if [ "$CODE" -ne 2 ]; then
+                echo "$PROGRAM ended with $CODE for ${VALUE%%=*}, expected 2" >&2
+                exit 1
+              fi
+            done
+          done
 
       - name: Pack
         env:
@@ -454,6 +499,12 @@ jobs:
             echo "The publish output has no wwwroot/index.html" >&2
             exit 1
           fi
+          for PROGRAM in PRWatch PRWatch.Worker; do
+            if [ ! -x "$RUNNER_TEMP/pack/$NAME/$PROGRAM" ]; then
+              echo "The publish output has no program $PROGRAM" >&2
+              exit 1
+            fi
+          done
           # The updater installs this copy of itself with the release it swaps in (#9 adds the script).
           if [ -L scripts/updater.sh ]; then
             echo "scripts/updater.sh is a symlink" >&2

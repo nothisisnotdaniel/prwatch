@@ -20,41 +20,60 @@ internal static class PageRoutes
     {
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(dataFolder);
-        routes.App.MapGet(PrWatchApp.SettingsRoute, async (HttpContext context, IWorkerLink worker) =>
+        routes.App.MapGet(PrWatchApp.SettingsRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
         {
             WorkerState state = await worker.GetStateAsync();
             return Json(context, SettingsView.Build(state.Settings, state.Roots).ToJsonString(),
                 StatusCodes.Status200OK);
-        });
-        routes.MapPost(PrWatchApp.SettingsRoute, ChangeSettings);
-        routes.App.MapGet(PrWatchApp.StatusRoute, async (HttpContext context, IWorkerLink worker) =>
+        }));
+        routes.MapPost(PrWatchApp.SettingsRoute, (HttpContext context, IWorkerLink worker) =>
+            Answer(context, () => ChangeSettings(context, worker)));
+        routes.App.MapGet(PrWatchApp.StatusRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
         {
             WorkerState state = await worker.GetStateAsync();
             return Json(context, JsonSerializer.Serialize(state.Status, PrWatchJson.Options),
                 StatusCodes.Status200OK);
-        });
-        routes.App.MapGet(PrWatchApp.PrsRoute, async (HttpContext context, IWorkerLink worker) =>
+        }));
+        routes.App.MapGet(PrWatchApp.PrsRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
         {
             WorkerState state = await worker.GetStateAsync();
             return Json(context, PrsView.Build(state.Status, state.Settings).ToJsonString(),
                 StatusCodes.Status200OK);
-        });
-        routes.App.MapGet(PrWatchApp.LimitsRoute, async (HttpContext context, IWorkerLink worker,
-            TimeProvider time) =>
+        }));
+        routes.App.MapGet(PrWatchApp.LimitsRoute, (HttpContext context, IWorkerLink worker,
+            TimeProvider time) => Answer(context, async () =>
         {
             WorkerState state = await worker.GetStateAsync();
             LimitsView limits = Limits.Build(
                 state.Status, state.Ledger, state.Settings, state.Status.UpdateLock, time.GetUtcNow());
             return Json(context, JsonSerializer.Serialize(limits, PrWatchJson.Options), StatusCodes.Status200OK);
-        });
+        }));
         routes.App.MapGet(PrWatchApp.UpdateResultRoute, (HttpContext context, TimeProvider time) =>
             Json(context, UpdateInfo.Read(dataFolder, time.GetUtcNow()).ToJsonString(), StatusCodes.Status200OK));
         routes.MapPost(PrWatchApp.ReviewRoute, (HttpContext context, IWorkerLink worker) =>
-            SubmitRequest(context, PrActions.Review, worker));
+            Answer(context, () => SubmitRequest(context, PrActions.Review, worker)));
         routes.MapPost(PrWatchApp.MergeRoute, (HttpContext context, IWorkerLink worker) =>
-            SubmitRequest(context, PrActions.Merge, worker));
+            Answer(context, () => SubmitRequest(context, PrActions.Merge, worker)));
         routes.MapPost(PrWatchApp.CancelRoute, (HttpContext context, IWorkerLink worker) =>
-            SubmitRequest(context, PrActions.Cancel, worker));
+            Answer(context, () => SubmitRequest(context, PrActions.Cancel, worker)));
+    }
+
+    /// <summary>The route's own answer, or the fixed code of a call that got none from the worker: <c>503
+    /// worker_not_running</c> when nothing was sent, <c>504 worker_no_answer</c> when a tap or settings change
+    /// was.</summary>
+    private static async Task<IResult> Answer(HttpContext context, Func<Task<IResult>> route)
+    {
+        try
+        {
+            return await route();
+        }
+        catch (WorkerLinkException exception)
+        {
+            return Json(context, new JsonObject { ["error"] = exception.Code }.ToJsonString(),
+                exception.Code == LinkErrors.NoAnswer
+                    ? StatusCodes.Status504GatewayTimeout
+                    : StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     /// <summary>Sends the tap to the worker and answers the accepted request, or the worker's fixed error code with its

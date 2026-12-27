@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PRWatch\PRWatch.csproj" />
+    <ProjectReference Include="..\..\src\PRWatch.Link\PRWatch.Link.csproj" />
+    <ProjectReference Include="..\..\src\PRWatch.Worker\PRWatch.Worker.csproj" />
   </ItemGroup>
 
 </Project>
