@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using PRWatch.Link;
@@ -40,6 +41,12 @@ internal sealed class RemoteCommands
     public const string BadMessageText = "The page server sent something unexpected. The command stops here.";
 
     public const string OtherVersionText = "The page server has another version of PRWatch. Update both first.";
+
+    public const string NoRouteText =
+        "The page server takes no worker from another machine. Check that it was started with --RemoteWorkers true.";
+
+    public const string WrongHostText =
+        "The page server refused this address. It must be the host given with --TailnetHost, with its port.";
 
     public const string AskText = "Is it the same name and code? [y/N] ";
 
@@ -89,6 +96,24 @@ internal sealed class RemoteCommands
         [RemoteErrors.NotSaved] = "The page server couldn't save this worker. Nothing was changed.",
         [RemoteErrors.TooMany] = "The page server is busy. Try again in a moment.",
     };
+
+    /// <summary>The fixed text for the status of a refused connect, or <c>null</c> for any other status.</summary>
+    public static string? StatusText(HttpStatusCode status)
+    {
+        return status switch
+        {
+            HttpStatusCode.NotFound => NoRouteText,
+            HttpStatusCode.Forbidden or HttpStatusCode.MisdirectedRequest => WrongHostText,
+            HttpStatusCode.ServiceUnavailable => Refusals[RemoteErrors.TooMany],
+            _ => null,
+        };
+    }
+
+    /// <summary>The fixed text for a refusal's code, or <c>null</c> for a code that isn't known.</summary>
+    public static string? RefusalText(string? error)
+    {
+        return error is not null && Refusals.TryGetValue(error, out string? text) ? text : null;
+    }
 
     private readonly TextReader input;
 
@@ -287,6 +312,10 @@ internal sealed class RemoteCommands
         {
             return Say(OtherVersionText, 1);
         }
+        catch (PageRefusedException exception)
+        {
+            return Say(exception.Text, 1);
+        }
         catch (Exception exception) when (LinkSocket.IsConnectionEnd(exception))
         {
             return Say(opened ? EndedText : NoAnswerText, 1);
@@ -328,7 +357,7 @@ internal sealed class RemoteCommands
         {
             null => EndedText,
             _ when ReferenceEquals(news, Declined) => DeclinedText,
-            { State: RemoteStates.Refused, Error: { } error } when Refusals.TryGetValue(error, out string? text) => text,
+            { State: RemoteStates.Refused } when RefusalText(news.Error) is { } text => text,
             _ => BadMessageText,
         }, 1);
     }

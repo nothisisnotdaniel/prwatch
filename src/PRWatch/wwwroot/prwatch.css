@@ -24,7 +24,7 @@
   }
 }
 
-/* The Limits panel: always visible above the PR list; every line wraps, nothing has a fixed width. */
+/* A worker on another machine: its connection line and a waiting pairing. */
 .connection {
   margin: 0 0 12px;
   padding: 10px 12px;
@@ -72,6 +72,7 @@
   font-size: 0.95rem;
 }
 
+/* The Limits panel: always visible above the PR list; every line wraps, nothing has a fixed width. */
 .limits {
   margin: 0 0 12px;
   padding: 10px 12px;

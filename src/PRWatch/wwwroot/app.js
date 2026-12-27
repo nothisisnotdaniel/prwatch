@@ -167,6 +167,16 @@ const UpdateTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 // A tap or settings change while no review worker is connected: PRWatch drops it and never sends it later.
 const WorkerNotRunning = "Not sent: the review worker isn't running. Try again in a moment.";
 
+// The same for a worker on another machine: PRWatch starts none, and it may run and only be cut off.
+const WorkerAway = "Not sent: the review worker isn't connected.";
+
+// True once the page server has said that its worker is on another machine.
+let remoteWorker = false;
+
+function refusalText(text) {
+  return remoteWorker && text === WorkerNotRunning ? WorkerAway : text;
+}
+
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
 const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory roots in the settings.",
@@ -565,7 +575,7 @@ const ConnectionTexts = {
   pairing: " wants to pair",
   code: "Code: ",
   compare: "Compare the name and the code with the terminal on that machine. Answer y there only if both are the same.",
-  confirm: "Then run the command confirm on a machine that is paired already.",
+  confirm: "Then run the command 'confirm' on a machine that is paired already.",
   notYours: "You didn't start this? Then do nothing. The code ends by itself after 10 minutes.",
 };
 
@@ -588,8 +598,15 @@ function renderPairing(pairing) {
       || typeof pairing.code !== "string" || !PairingCode.test(pairing.code)) {
     block.replaceChildren();
     block.hidden = true;
+    block.shown = "";
     return;
   }
+  // Written only on a change: a screen reader reads this region again each time.
+  const shown = [pairing.name, pairing.code, pairing.needsConfirm === true].join("\n");
+  if (block.shown === shown) {
+    return;
+  }
+  block.shown = shown;
   const lines = [
     element("h2", "pairing-title", pairing.name + ConnectionTexts.pairing),
     element("p", "pairing-code", ConnectionTexts.code + pairing.code),
@@ -618,9 +635,13 @@ async function loadConnection() {
     return false;
   }
   const remote = data.remote === true;
+  remoteWorker = remote;
   const line = document.getElementById("connection-line");
   document.getElementById("connection").hidden = !remote;
-  line.textContent = remote ? connectionLine(data) : "";
+  const text = remote ? connectionLine(data) : "";
+  if (line.textContent !== text) {
+    line.textContent = text;
+  }
   line.classList.toggle("warn", remote && data.connected !== true);
   renderPairing(remote ? data.pairing : null);
   return remote;
@@ -930,7 +951,7 @@ async function tap(action, pr) {
   }
   if (!response.ok) {
     const error = await readJson(response);
-    showMessage("request-error", textFor(RequestErrors, error && error.error, ErrorFallback));
+    showMessage("request-error", refusalText(textFor(RequestErrors, error && error.error, ErrorFallback)));
   } else {
     sent = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };
   }
@@ -1389,7 +1410,7 @@ async function showSettingsError(response, changed, messageId) {
   const error = await readJson(response);
   const code = error && error.error;
   const fields = error && Array.isArray(error.fields) ? error.fields : [];
-  showMessage(messageId, textFor(SettingsErrors, code, ErrorFallback));
+  showMessage(messageId, refusalText(textFor(SettingsErrors, code, ErrorFallback)));
   if (code !== "invalid_settings") {
     return;
   }
@@ -1520,7 +1541,7 @@ async function loadSettings() {
     fillSettings(view);
     // A Save or switch tap refused for the missing worker no longer applies.
     for (const id of ["settings-error", "switch-error"]) {
-      if (document.getElementById(id).textContent === WorkerNotRunning) {
+      if ([WorkerNotRunning, WorkerAway].includes(document.getElementById(id).textContent)) {
         showMessage(id, "");
       }
     }

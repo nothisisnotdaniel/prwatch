@@ -19,6 +19,9 @@ checks.
 3. If a worker is paired already, also run `PRWatch.Worker confirm` on a machine that is. It shows the waiting name and
    code and asks for a `y` too.
 
+`PRWatch.Worker` is not on the `PATH`: it is in PRWatch's app folder, beside the page server (after an install on a Mac,
+`~/Library/Application Support/PRWatch/server`). Run it there as `dotnet PRWatch.Worker.dll <command>`.
+
 `PRWatch.Worker disconnect` removes the address: the worker goes back to the page server on its own machine. The key
 stays, and the page server still knows it. Each command takes `--TokenFile`, as the worker does; its folder is the data
 folder. A running worker follows a set, changed or removed address within 10 s.
@@ -67,6 +70,10 @@ machine must not have it. The route exists only with the switch; `/api/worker` i
 
 Messages up to there have at most 4 KiB. Both ends ping every 15 s and give up 15 s later. The worker prints a name or a
 code only in its exact form; anything else ends the command.
+
+A connect that is refused by its status gets a fixed text too: 404 (no `--RemoteWorkers true`), 403 and 421 (not the
+tailnet name), 409 (another version) and 503 (busy). A running worker logs that text, or the refusal's, once for each
+reason.
 
 One pairing runs at a time (`pairing_busy`). Its code works once and ends after 10 minutes, with an `n`, or with its
 connection. An answer names the code it was given for, so a late one can't count for the next pairing. A machine that is

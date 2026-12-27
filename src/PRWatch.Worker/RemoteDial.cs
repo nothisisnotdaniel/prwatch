@@ -10,6 +10,19 @@ internal sealed class OtherVersionException : IOException
 {
 }
 
+/// <summary>The page server answered the request with a status that says why, so the connection wasn't
+/// opened.</summary>
+internal sealed class PageRefusedException : IOException
+{
+    public PageRefusedException(string text)
+    {
+        Text = text;
+    }
+
+    /// <summary>The fixed text for the status; nothing the page server sent.</summary>
+    public string Text { get; }
+}
+
 /// <summary>Opens the worker's connection to a page server on another machine and proves this worker's key. The
 /// connection is TLS with .NET's own check of the certificate and its name, straight to the address: no proxy, no
 /// redirect, no cookie, and never the page's access token.</summary>
@@ -39,11 +52,19 @@ internal static class RemoteDial
         }
         catch (Exception exception)
         {
-            bool otherVersion = next.HttpStatusCode == HttpStatusCode.Conflict;
+            HttpStatusCode status = next.HttpStatusCode;
             next.Dispose();
-            if (otherVersion && exception is WebSocketException)
+            if (exception is WebSocketException)
             {
-                throw new OtherVersionException();
+                if (status == HttpStatusCode.Conflict)
+                {
+                    throw new OtherVersionException();
+                }
+
+                if (RemoteCommands.StatusText(status) is { } text)
+                {
+                    throw new PageRefusedException(text);
+                }
             }
 
             throw;

@@ -132,7 +132,9 @@ internal sealed class TlsFront : IDisposable
             {
                 client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
             }
-            catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+            // InvalidOperationException: the listener was stopped between two turns of the loop.
+            catch (Exception exception)
+                when (exception is SocketException or ObjectDisposedException or InvalidOperationException)
             {
                 return;
             }

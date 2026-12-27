@@ -440,6 +440,21 @@ public sealed class RemoteWorkerTests : IDisposable
         await answering.WaitAsync(WatcherRig.Bound);
     }
 
+    /// <summary>A key that is paired already pairs again without a confirmation: only its name changes.</summary>
+    [Fact]
+    public async Task APairedKey_PairsAgainUnderANewName_WithoutAConfirmation()
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"),
+            RemoteSamples.Known(otherKey, "laptop"));
+        using WebSocket again = await PairAsync(otherKey, "travel", FirstCode);
+        Assert.False((bool)(await View())["pairing"]!["needsConfirm"]!);
+
+        Assert.Equal(RemoteStates.Paired, (await ReplyAsync(again, FirstCode, yes: true))!.State);
+
+        Assert.Equal(["studio", "travel"],
+            new KnownWorkersFile(factory.DataFolder).Read()!.Value.Select(worker => worker.Name));
+    }
+
     /// <summary>AC-3: whatever the order, a no or a yes for another code pairs nobody.</summary>
     [Theory]
     [InlineData(FirstCode, false)]

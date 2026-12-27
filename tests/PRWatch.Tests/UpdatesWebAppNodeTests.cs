@@ -176,6 +176,7 @@ public sealed partial class UpdatesWebAppTests
         string app = await Fetch("/app.js");
         string script = """
             const ConnectionRoute = "/api/connection";
+            let remoteWorker = false;
             const nodes = {};
             const node = () => ({ textContent: "", hidden: true, children: [], warn: false,
               classList: { toggle(name, on) { this.owner.warn = on; } },
@@ -269,13 +270,36 @@ public sealed partial class UpdatesWebAppTests
         Assert.Equal("\"No data until a worker connects.\"", await RunNode(script));
     }
 
-    /// <summary>The declarations of <paramref name="app"/> with these signatures, after the one-line text they
+    /// <summary>A tap refused for a worker on another machine doesn't say that the worker isn't running.</summary>
+    [Fact]
+    public async Task ARefusalForAWorkerOnAnotherMachine_SaysThatItIsNotConnected()
+    {
+        string app = await Fetch("/app.js");
+        string script = "let remoteWorker = false;\n" + Declarations(app, "function refusalText(text)")
+            + "const seen = [refusalText(WorkerNotRunning)];\nremoteWorker = true;\n"
+            + "seen.push(refusalText(WorkerNotRunning), refusalText(\"other\"));\n"
+            + "process.stdout.write(JSON.stringify(seen));\n";
+
+        Assert.Equal(
+            [
+                "Not sent: the review worker isn't running. Try again in a moment.",
+                "Not sent: the review worker isn't connected.",
+                "other",
+            ],
+            JsonSerializer.Deserialize<string[]>(await RunNode(script))!);
+    }
+
+    /// <summary>The declarations of <paramref name="app"/> with these signatures, after the one-line texts they
     /// share.</summary>
     private static string Declarations(string app, params string[] signatures)
     {
         StringBuilder script = new();
-        const string Shared = "const WorkerNotRunning = ";
-        script.Append(app.Split('\n').Single(line => line.StartsWith(Shared, StringComparison.Ordinal))).Append('\n');
+        foreach (string shared in new[] { "const WorkerNotRunning = ", "const WorkerAway = " })
+        {
+            script.Append(app.Split('\n').Single(line => line.StartsWith(shared, StringComparison.Ordinal)))
+                .Append('\n');
+        }
+
         foreach (string signature in signatures)
         {
             script.Append(signature).Append(" {").Append(WebAppTests.Body(app, signature)).Append("\n}\n");

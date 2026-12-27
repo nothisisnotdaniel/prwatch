@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
@@ -426,6 +427,23 @@ public sealed class RemoteWorkerEndTests : IDisposable
         RemoteCommands commands = new(new StringReader(""), output, "dev")
         {
             Open = (_, _, _) => throw (otherVersion ? new OtherVersionException() : new WebSocketException("MARK")),
+        };
+
+        Assert.Equal(1, await commands.RunAsync(["connect", Address, "--TokenFile=" + TokenFile], "", stop.Token));
+
+        Assert.Equal(text + Environment.NewLine, output.ToString());
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, RemoteCommands.NoRouteText)]
+    [InlineData(HttpStatusCode.Forbidden, RemoteCommands.WrongHostText)]
+    [InlineData(HttpStatusCode.MisdirectedRequest, RemoteCommands.WrongHostText)]
+    public async Task ARefusedConnect_SaysWhy_ByItsStatus(HttpStatusCode status, string text)
+    {
+        StringWriter output = new();
+        RemoteCommands commands = new(new StringReader(""), output, "dev")
+        {
+            Open = (_, _, _) => throw new PageRefusedException(RemoteCommands.StatusText(status)!),
         };
 
         Assert.Equal(1, await commands.RunAsync(["connect", Address, "--TokenFile=" + TokenFile], "", stop.Token));

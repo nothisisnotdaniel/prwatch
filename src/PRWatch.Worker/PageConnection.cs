@@ -48,6 +48,9 @@ internal sealed class PageConnection : IDisposable
 
     private TimeSpan delay = RetryDelay;
 
+    /// <summary>The fixed text for why the last try at a set address was refused, when that is known.</summary>
+    private string? refusal;
+
     /// <summary><paramref name="worker"/> is asked for at the first call, after the worker's services have
     /// started.</summary>
     public PageConnection(Func<IWorkerLink> worker, string tokenFile, int port, string version, TimeProvider time,
@@ -81,7 +84,7 @@ internal sealed class PageConnection : IDisposable
     /// <summary>Returns once the page server has accepted this worker.</summary>
     public async Task ConnectAsync(CancellationToken cancellationToken)
     {
-        bool logged = false;
+        string? logged = null;
         while (true)
         {
             socket?.Dispose();
@@ -91,7 +94,7 @@ internal sealed class PageConnection : IDisposable
             {
                 target = next;
                 delay = RetryDelay;
-                logged = false;
+                logged = null;
             }
 
             socket = await TryConnectAsync(cancellationToken);
@@ -101,10 +104,12 @@ internal sealed class PageConnection : IDisposable
                 return;
             }
 
-            if (!logged)
+            // Once for each reason, not once a try.
+            string failure = FailureText();
+            if (failure != logged)
             {
-                logged = true;
-                log.LogWarning("{Text}", FailureText());
+                logged = failure;
+                log.LogWarning("{Text}", failure);
             }
 
             await WaitAsync(cancellationToken);
@@ -148,8 +153,10 @@ internal sealed class PageConnection : IDisposable
     private string FailureText()
     {
         return !target.IsSet ? "Can't connect to the page server. Trying again every second."
-            : target.Address is null ? "The set page address can't be used, so the worker connects to nothing."
-            : "Can't connect to the page server at the set address. Trying again.";
+            : target.Address is null ? "The set page address can't be used, so the worker connects to nothing. "
+                + "Run the command 'disconnect', then 'connect' again."
+            : "Can't connect to the page server at the set address. Trying again."
+                + (refusal is null ? "" : " " + refusal);
     }
 
     /// <summary>Waits before the next try: always <see cref="RetryDelay"/> without a set address. With one, each wait
@@ -214,6 +221,7 @@ internal sealed class PageConnection : IDisposable
 
     private async Task<WebSocket?> TryConnectAsync(CancellationToken cancellationToken)
     {
+        refusal = null;
         string? token = target.IsSet ? null : ReadToken();
         if (token is null && target.Address is null)
         {
@@ -234,6 +242,12 @@ internal sealed class PageConnection : IDisposable
         catch (Exception exception) when (LinkSocket.IsConnectionEnd(exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            refusal = exception switch
+            {
+                OtherVersionException => RemoteCommands.OtherVersionText,
+                PageRefusedException refused => refused.Text,
+                _ => null,
+            };
             return null;
         }
     }
@@ -244,6 +258,7 @@ internal sealed class PageConnection : IDisposable
         using ECDsa? key = Files?.ReadKey();
         if (key is null || remote.Address is not { } page)
         {
+            refusal = key is null ? RemoteCommands.KeyText : null;
             return null;
         }
 
@@ -254,6 +269,7 @@ internal sealed class PageConnection : IDisposable
             RemoteNews? news = await RemoteDial.ProveAsync(
                 next, page, key, remote.Name, version, RemotePurposes.Work, cancellationToken);
             accepted = news is { State: RemoteStates.Accepted };
+            refusal = news is { State: RemoteStates.Refused } ? RemoteCommands.RefusalText(news.Error) : null;
             return accepted ? next : null;
         }
         finally
