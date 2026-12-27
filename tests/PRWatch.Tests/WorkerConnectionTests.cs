@@ -392,7 +392,9 @@ public sealed class WorkerConnectionTests : IDisposable
         }
     }
 
-    private Task<WebSocket> ConnectAsync(string? token = null, string? version = DevOptions.DevVersion)
+    /// <summary>Connects as the worker does and returns once the page server holds the connection: the handshake ends
+    /// for this side before the page server has registered it, and until then every call answers 503.</summary>
+    private async Task<WebSocket> ConnectAsync(string? token = null, string? version = DevOptions.DevVersion)
     {
         WebSocketClient sockets = factory.Server.CreateWebSocketClient();
         sockets.ConfigureRequest = request =>
@@ -403,7 +405,18 @@ public sealed class WorkerConnectionTests : IDisposable
                 request.Headers[LinkProtocol.VersionHeader] = version;
             }
         };
-        return sockets.ConnectAsync(new Uri("ws://127.0.0.1:8101" + LinkProtocol.Route), CancellationToken.None);
+        WorkerConnection page = factory.Services.GetRequiredService<WorkerConnection>();
+        DateTimeOffset before = factory.Clock.GetUtcNow();
+        WebSocket socket = await sockets.ConnectAsync(new Uri("ws://127.0.0.1:8101" + LinkProtocol.Route),
+            CancellationToken.None);
+        await WatcherRig.WaitFor(() =>
+        {
+            // The clock stands still otherwise: the time connected is above zero only when the clock moved after the
+            // page server took the connection.
+            factory.Clock.Advance(TimeSpan.FromMilliseconds(1));
+            return Task.FromResult(page.ConnectedFor(before) > TimeSpan.Zero);
+        }, "the page server to hold the connection");
+        return socket;
     }
 
     /// <summary>Connects once the page server has seen that the connection before is over.</summary>
