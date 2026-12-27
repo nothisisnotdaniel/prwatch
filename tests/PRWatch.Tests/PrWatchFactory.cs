@@ -211,6 +211,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
         IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         WorkerServices.Add(services, configuration, DataFolder, toolPath: null);
         services.AddSingleton<IRepositoryCheck>(new FakeRepositoryCheck());
+        services.AddSingleton<IReviewTag>(new FakeReviewTag());
     }
 
     /// <summary>The forced stall on the build thread: waits until Dispose or the grace after the timeout releases

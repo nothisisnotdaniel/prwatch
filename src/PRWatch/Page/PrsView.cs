@@ -41,6 +41,7 @@ internal static class PrsView
                 ["request"] = pr.Request,
                 ["requestUnused"] = pr.RequestUnused,
                 ["waiting"] = RootKinds.IsReady(pr.Root) ? pr.Waiting : PrWaiting.RootNotReady,
+                ["waitingOn"] = Link.RemoteForms.IsName(pr.WaitingOn) ? pr.WaitingOn : null,
                 ["baseRefused"] = pr.BaseRefused,
                 ["job"] = PrRules.IsJobId(pr.Job) ? pr.Job : null,
                 ["release"] = pr.Release,

@@ -616,13 +616,29 @@ public sealed partial class WebAppTests
             + "  timeout: \"Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.\",\n"
             + "  login_check_failed: \"Waiting: the GitHub login check failed. Check `gh auth status`. PRWatch tries again"
             + " at a later poll.\",\n"
+            + "  tag_failed: \"Waiting: the tag on GitHub couldn't be read or set. PRWatch tries again at a later"
+            + " poll.\",\n"
             + "  root_not_ready: \"Reviews of this root start once its permission lists are pinned\",\n"
             + "};",
             app, StringComparison.Ordinal);
-        AssertMapHas(app, "Waitings", PrWaiting.All);
+        AssertMapHas(app, "Waitings", PrWaiting.All.Except([PrWaiting.Tagged, PrWaiting.ReviewedElsewhere]));
+        // The two texts with a machine's name; the page server sends no name that RemoteForms.IsName refuses.
+        Assert.Contains("const OtherMachine = \"another machine\";\n", app, StringComparison.Ordinal);
+        Assert.Contains(
+            "function waitingText(pr) {\n"
+            + "  const machine = typeof pr.waitingOn === \"string\" && pr.waitingOn ? pr.waitingOn : OtherMachine;\n"
+            + "  if (pr.waiting === \"tagged\") {\n"
+            + "    return `Waiting: ${machine} is working on this pull request.`;\n"
+            + "  }\n"
+            + "  if (pr.waiting === \"reviewed_elsewhere\") {\n"
+            + "    return `Reviewed by ${machine}. Tap Review to review it here too.`;\n"
+            + "  }\n"
+            + "  return textFor(Waitings, pr.waiting, Fallback);\n"
+            + "}\n",
+            app, StringComparison.Ordinal);
         Assert.Contains(
             "  if (pr.waiting) {\n"
-            + "    row.append(element(\"p\", \"pr-waiting\", textFor(Waitings, pr.waiting, Fallback)));\n"
+            + "    row.append(element(\"p\", \"pr-waiting\", waitingText(pr)));\n"
             + "  }\n",
             app, StringComparison.Ordinal);
         Assert.Contains("node.textContent = text;", app, StringComparison.Ordinal);

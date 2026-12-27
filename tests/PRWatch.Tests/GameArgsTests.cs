@@ -212,6 +212,28 @@ public sealed class GameArgsTests
 
     // --- the runner builds the argv by kind ------------------------------------------------------
 
+    /// <summary>Job 1078: only a review gets the sentence about the earlier rounds, for both kinds.</summary>
+    [Theory]
+    [InlineData("claude", null, true)]
+    [InlineData("claude", "review", true)]
+    [InlineData("claude", "merge", false)]
+    [InlineData("claude", "cancel", false)]
+    [InlineData("game", null, true)]
+    [InlineData("game", "review", true)]
+    [InlineData("game", "merge", false)]
+    public void BuildArgv_WithEarlierRounds_AddsOnlyTheSentence_ToAReview(string root, string? request, bool added)
+    {
+        ReviewPick pick = new(root, "Kessa", 1, WatcherRig.ShaA, true, request);
+        IReadOnlyList<string> plain = ClaudeReviewRunner.BuildArgv(pick, "/x/claude", "sonnet", 2, "D", false, null)!;
+
+        IReadOnlyList<string> argv =
+            ClaudeReviewRunner.BuildArgv(pick, "/x/claude", "sonnet", 2, "D", false, null, earlierRounds: true)!;
+
+        int prompt = plain.ToList().IndexOf("--append-system-prompt") + 1;
+        string expected = plain[prompt] + (added ? " " + EarlierRounds.Sentence : "");
+        Assert.Equal(plain.Select((item, index) => index == prompt ? expected : item), argv);
+    }
+
     [Fact]
     public void BuildArgv_TakesEachKindsOwnArgv_AndNoneForAnyOtherKind()
     {

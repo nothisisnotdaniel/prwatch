@@ -221,7 +221,8 @@ public sealed class FailedRunTests
 
         await rig.Poll();
 
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, request, Retry: true), Assert.Single(rig.Runner.Calls));
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, request, Retry: true, Url: WatcherRig.Url(1)),
+            Assert.Single(rig.Runner.Calls));
         Assert.True(rig.Status.Current.Runs[Key].Retried);
 
         End(rig);
@@ -249,7 +250,8 @@ public sealed class FailedRunTests
         });
         await rig.Poll();
 
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, "review"), Assert.Single(rig.Runner.Calls));
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, "review", Url: WatcherRig.Url(1)),
+            Assert.Single(rig.Runner.Calls));
         Assert.True(rig.Status.Current.Runs[Key].Retried);
 
         End(rig);

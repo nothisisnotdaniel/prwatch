@@ -18,6 +18,9 @@ internal sealed class FakeReviewRunner : IReviewRunner
 
     public TimeProvider Clock { get; set; } = TimeProvider.System;
 
+    /// <summary>The claim of the last call.</summary>
+    public ITagClaim? Claim { get; private set; }
+
     public IReadOnlyList<ReviewPick> Calls
     {
         get
@@ -29,11 +32,12 @@ internal sealed class FakeReviewRunner : IReviewRunner
         }
     }
 
-    public bool TryStart(ReviewPick pick)
+    public bool TryStart(ReviewPick pick, ITagClaim? claim)
     {
         lock (gate)
         {
             calls.Add(pick);
+            Claim = claim;
         }
 
         if (Result && Status is not null)

@@ -29,6 +29,8 @@ internal sealed class Watcher : BackgroundService
 
     private readonly IRepositoryCheck check;
 
+    private readonly IReviewTag tag;
+
     private readonly IReviewRunner runner;
 
     private readonly UsageLedger ledger;
@@ -53,8 +55,8 @@ internal sealed class Watcher : BackgroundService
     private int pollNow;
 
     public Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
-        IReviewRunner runner, UsageLedger ledger, TimeProvider time)
-        : this(settings, status, poll, check, runner, ledger, time, null)
+        IReviewTag tag, IReviewRunner runner, UsageLedger ledger, TimeProvider time)
+        : this(settings, status, poll, check, tag, runner, ledger, time, null)
     {
     }
 
@@ -62,13 +64,14 @@ internal sealed class Watcher : BackgroundService
     /// (<see cref="ActiveProjects"/>); null lists them with <see cref="DirectoryInfo.EnumerateDirectories()"/>,
     /// as the public constructor does.</summary>
     internal Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
-        IReviewRunner runner, UsageLedger ledger, TimeProvider time,
+        IReviewTag tag, IReviewRunner runner, UsageLedger ledger, TimeProvider time,
         Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(poll);
         ArgumentNullException.ThrowIfNull(check);
+        ArgumentNullException.ThrowIfNull(tag);
         ArgumentNullException.ThrowIfNull(runner);
         ArgumentNullException.ThrowIfNull(ledger);
         ArgumentNullException.ThrowIfNull(time);
@@ -76,6 +79,7 @@ internal sealed class Watcher : BackgroundService
         this.status = status;
         this.poll = poll;
         this.check = check;
+        this.tag = tag;
         this.runner = runner;
         this.ledger = ledger;
         this.time = time;
@@ -208,8 +212,10 @@ internal sealed class Watcher : BackgroundService
                 Prs = [.. next.Prs.Select(pr => pr.Root != kind ? pr : pr with
                 {
                     RequestUnused = PrRules.IsRequestUsed(next, pr),
-                    Waiting = IsDue(next, pr, current, activeKeys, activePrKeys, now, out _, out _) ? pr.Waiting : null,
-                })],
+                }).Select(pr => pr.Root != kind
+                    || IsDue(next, pr, current, activeKeys, activePrKeys, now, out _, out _)
+                        ? pr
+                        : pr with { Waiting = null, WaitingOn = null })],
                 Pick = null,
             };
             return next;
@@ -271,33 +277,26 @@ internal sealed class Watcher : BackgroundService
         return kind + "/" + project;
     }
 
-    /// <summary>Checks the next due PR (<see cref="IRepositoryCheck"/> in its own root, outside the status lock)
-    /// and hands it to the runner, which writes the run's start; the pick is stored only for a run that started. A
-    /// failed check is the PR's <c>waiting</c>, and the next PR of a project whose check did not fail in this poll
-    /// follows. After a passed check the PR is judged again on the settings, the jobs and the status of that
-    /// moment, and nothing starts when it is no longer the one to start (the next poll decides then). Only the
-    /// roots in <paramref name="polled"/> (kind to path, the ones polled well in this tick) take part.</summary>
+    /// <summary>Checks the next due PR (<see cref="IRepositoryCheck"/> in its own root, outside the status lock), tags it on
+    /// GitHub (<see cref="IReviewTag"/>; a cancel needs no tag) and hands it to the runner, which writes the run's start; the
+    /// pick is stored only for a run that started. A failed check is the PR's <c>waiting</c>, and the next PR of a project
+    /// whose check did not fail in this poll follows. A claim that was not given is the PR's <c>waiting</c> too, and the next
+    /// due PR follows, of the same project as well. After a passed check, and again after the claim, the PR is judged
+    /// again on the settings, the jobs and the status of that moment, and nothing starts when it is no longer the one to
+    /// start (the next poll decides then). Only the roots in <paramref name="polled"/> (kind to path, the ones polled well
+    /// in this tick) take part.</summary>
     private async Task StartNextAsync(IReadOnlyDictionary<string, string> polled,
         CancellationToken cancellationToken)
     {
         HashSet<string> failed = new(StringComparer.Ordinal);
-        while (FreshChoice(polled, failed)(status.Current) is { } candidate)
+        HashSet<string> untagged = new(StringComparer.Ordinal);
+        while (FreshChoice(polled, failed, untagged)(status.Current) is { } candidate)
         {
             string candidateRoot = polled[candidate.Root];
             string? waiting = await check.CheckAsync(
                 candidateRoot, candidate.Project, candidate.Number, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            Func<Status, ReviewPick?> choose = FreshChoice(polled, failed);
-            ReviewPick? pick = null;
-            status.Update(previous =>
-            {
-                Status next = previous with
-                {
-                    Prs = [.. previous.Prs.Select(pr => IsFor(candidate, pr) ? pr with { Waiting = waiting } : pr)],
-                };
-                pick = waiting is null ? choose(next) : null;
-                return next;
-            });
+            ReviewPick? pick = Judge(candidate, waiting, null, FreshChoice(polled, failed, untagged));
             if (waiting is not null)
             {
                 failed.Add(ActiveKey(candidate.Root, candidate.Project));
@@ -305,31 +304,108 @@ internal sealed class Watcher : BackgroundService
             }
 
             // The fresh pick, not the candidate: a tap during the check counts for the same head.
-            if (pick is not null
-                && pick.Root == candidate.Root
-                && pick.Project == candidate.Project
-                && pick.Number == candidate.Number
-                && pick.HeadSha == candidate.HeadSha)
+            if (pick is null || !IsSameHead(pick, candidate))
             {
-                DateTimeOffset at = time.GetUtcNow();
-                if (runner.TryStart(pick))
+                return;
+            }
+
+            DateTimeOffset at = time.GetUtcNow();
+            if (pick.Request == RequestWriter.Cancel)
+            {
+                if (runner.TryStart(pick, null))
                 {
-                    status.Update(previous => previous with
-                    {
-                        Pick = new PickStatus
-                        {
-                            Root = pick.Root,
-                            Project = pick.Project,
-                            Number = pick.Number,
-                            HeadSha = pick.HeadSha,
-                            At = at,
-                        },
-                    });
+                    StorePick(pick, at);
+                }
+
+                return;
+            }
+
+            TagAnswer answer = await tag.ClaimAsync(pick, candidateRoot, cancellationToken);
+            if (answer.Claim is not { } claim)
+            {
+                Judge(pick, answer.Waiting ?? PrWaiting.TagFailed, answer.Machine, _ => null);
+                untagged.Add(PrRules.RunKey(pick.Root, pick.Project, pick.Number));
+                continue;
+            }
+
+            bool started = false;
+            ReviewPick? judged = null;
+            try
+            {
+                judged = cancellationToken.IsCancellationRequested
+                    ? null
+                    : FreshChoice(polled, failed, untagged)(status.Current);
+                at = time.GetUtcNow();
+                started = judged is not null
+                    && IsSameHead(judged, pick)
+                    && judged.Url == pick.Url
+                    && judged.Request == pick.Request
+                    && runner.TryStart(judged, claim);
+            }
+            finally
+            {
+                if (!started)
+                {
+                    await claim.TakeOffAsync();
                 }
             }
 
-            return;
+            if (started)
+            {
+                StorePick(pick, at);
+                return;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Another tap for the same head came during the claim: it needs a claim of its own.
+            if (judged is null || !IsSameHead(judged, pick) || judged.Request == pick.Request)
+            {
+                return;
+            }
         }
+    }
+
+    /// <summary>Stores why the PR of <paramref name="candidate"/> waits (<c>null</c>: no reason) with the other machine's
+    /// name, and gives what <paramref name="choose"/> picks from that status; nothing while the PR waits.</summary>
+    private ReviewPick? Judge(ReviewPick candidate, string? waiting, string? machine, Func<Status, ReviewPick?> choose)
+    {
+        ReviewPick? pick = null;
+        status.Update(previous =>
+        {
+            Status next = previous with
+            {
+                Prs = [.. previous.Prs.Select(pr => IsFor(candidate, pr)
+                    ? pr with { Waiting = waiting, WaitingOn = machine }
+                    : pr)],
+            };
+            pick = waiting is null ? choose(next) : null;
+            return next;
+        });
+        return pick;
+    }
+
+    private void StorePick(ReviewPick pick, DateTimeOffset at)
+    {
+        status.Update(previous => previous with
+        {
+            Pick = new PickStatus
+            {
+                Root = pick.Root,
+                Project = pick.Project,
+                Number = pick.Number,
+                HeadSha = pick.HeadSha,
+                At = at,
+            },
+        });
+    }
+
+    private static bool IsSameHead(ReviewPick pick, ReviewPick other)
+    {
+        return pick.Root == other.Root
+            && pick.Project == other.Project
+            && pick.Number == other.Number
+            && pick.HeadSha == other.HeadSha;
     }
 
     /// <summary><see cref="Choose"/> on the settings, projects, active jobs (split by each root's
@@ -337,9 +413,10 @@ internal sealed class Watcher : BackgroundService
     /// moment (all read here, so the function reads no file): it picks nothing while <c>enabled</c> is off or the
     /// runner is busy, and no PR of a root outside <paramref name="polled"/>, of a root whose path changed since,
     /// of a kind whose argv is not pinned (<see cref="RootKinds.IsReady"/>), of a project in
-    /// <paramref name="failed"/> (<c>&lt;kind&gt;/&lt;project&gt;</c>) or outside the root's allowed
-    /// projects.</summary>
-    private Func<Status, ReviewPick?> FreshChoice(IReadOnlyDictionary<string, string> polled, HashSet<string> failed)
+    /// <paramref name="failed"/> (<c>&lt;kind&gt;/&lt;project&gt;</c>) or outside the root's allowed projects, and none in
+    /// <paramref name="untagged"/> (<see cref="PrRules.RunKey"/>).</summary>
+    private Func<Status, ReviewPick?> FreshChoice(IReadOnlyDictionary<string, string> polled, HashSet<string> failed,
+        HashSet<string> untagged)
     {
         Settings current = settings.Current;
         if (!current.Enabled || runner.IsBusy)
@@ -373,7 +450,8 @@ internal sealed class Watcher : BackgroundService
             judged with
             {
                 Prs = [.. judged.Prs.Where(pr => allowed.Contains(ActiveKey(pr.Root, pr.Project))
-                    && !failed.Contains(ActiveKey(pr.Root, pr.Project)))],
+                    && !failed.Contains(ActiveKey(pr.Root, pr.Project))
+                    && !untagged.Contains(Key(pr)))],
                 Brake = TokenBrake.Evaluate(judged.PlanUsage, entries, current, now),
             },
             current, active, now, activePr);
@@ -428,7 +506,7 @@ internal sealed class Watcher : BackgroundService
             {
                 string? request = requested ? pr.Request : failed?.Request;
                 return new ReviewPick(pr.Root, pr.Project, pr.Number, pr.HeadSha, pr.Trusted, request,
-                    failed is not null, pr.Job, pr.Release, pr.Ci);
+                    failed is not null, pr.Job, pr.Release, pr.Ci, pr.Url);
             }
         }
 
@@ -960,7 +1038,8 @@ internal sealed class Watcher : BackgroundService
             string key = Key(pr);
             if (seen.TryGetValue(key, out PrStatus? before) && before.HeadSha == pr.HeadSha)
             {
-                pr = pr with { HeadSeenAt = before.HeadSeenAt, Waiting = before.Waiting };
+                pr = pr with { HeadSeenAt = before.HeadSeenAt, Waiting = before.Waiting,
+                    WaitingOn = before.WaitingOn };
             }
 
             kept.TryAdd(key, pr);

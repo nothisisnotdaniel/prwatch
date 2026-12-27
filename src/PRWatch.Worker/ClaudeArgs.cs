@@ -89,9 +89,10 @@ internal static partial class ClaudeArgs
     /// <paramref name="project"/>, with the Read rule of <paramref name="job"/> when it is not <c>null</c>
     /// (<see cref="AllowedTools"/>); the budget is written with the invariant culture. Throws for a model
     /// <see cref="IsModel"/> refuses, for a job that is not a job id, and if an element were a
-    /// <see cref="ForbiddenFlags"/> flag.</summary>
+    /// <see cref="ForbiddenFlags"/> flag. <paramref name="earlierRounds"/> adds only
+    /// <see cref="EarlierRounds.Sentence"/> to the system prompt.</summary>
     public static IReadOnlyList<string> Argv(string claude, string project, int number, string model, double budget,
-        string prsDir, string? job = null)
+        string prsDir, string? job = null, bool earlierRounds = false)
     {
         ArgumentNullException.ThrowIfNull(claude);
         ArgumentNullException.ThrowIfNull(prsDir);
@@ -105,7 +106,8 @@ internal static partial class ClaudeArgs
         [
             claude, "-p", Prompt(project, number), "--model", model, "--output-format", "stream-json", "--verbose",
             "--no-session-persistence", "--permission-mode", "dontAsk", "--permission-prompts", "none",
-            "--max-budget-usd", budget.ToString(CultureInfo.InvariantCulture), "--append-system-prompt", Headless,
+            "--max-budget-usd", budget.ToString(CultureInfo.InvariantCulture), "--append-system-prompt",
+            SystemPrompt(Headless, earlierRounds),
             "--add-dir", prsDir, "--allowedTools", .. allowed, "--disallowedTools", .. DisallowedTools,
         ];
         if (argv.Any(item => ForbiddenFlags.Contains(item, StringComparer.Ordinal)))
@@ -114,6 +116,12 @@ internal static partial class ClaudeArgs
         }
 
         return argv;
+    }
+
+    /// <summary>The <c>--append-system-prompt</c> text of a run.</summary>
+    internal static string SystemPrompt(string headless, bool earlierRounds)
+    {
+        return earlierRounds ? headless + " " + EarlierRounds.Sentence : headless;
     }
 
     [GeneratedRegex(@"\A[A-Za-z0-9._-]+\z", RegexOptions.CultureInvariant)]

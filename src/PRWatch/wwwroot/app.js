@@ -308,13 +308,18 @@ const BrakeWaitsNoTime = " waits for the brake.";
 // Shown for a request the last run already used (requestUnused): only a new tap sends it again.
 const RequestUnused = "The last run did not use this request. Tap again to send it once more.";
 
-// Why a PR waits for its review (waiting): the check before the run failed, or its root starts no runs yet.
+// Why a PR waits for its review (waiting): the check before the run failed, it could not be tagged on GitHub, or its root
+// starts no runs yet.
 const Waitings = {
   unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
   timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
   login_check_failed: "Waiting: the GitHub login check failed. Check `gh auth status`. PRWatch tries again at a later poll.",
+  tag_failed: "Waiting: the tag on GitHub couldn't be read or set. PRWatch tries again at a later poll.",
   root_not_ready: "Reviews of this root start once its permission lists are pinned",
 };
+
+// Shown instead of a machine name that PRWatch does not pass on.
+const OtherMachine = "another machine";
 
 // Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.
 const BaseRefusedProject = "PRWatch reviews only pull requests into develop here. Change the base branch on GitHub.";
@@ -410,6 +415,18 @@ function rootLabel(kind) {
 // A fixed text from map for code, else fallback; never the code itself.
 function textFor(map, code, fallback) {
   return typeof code === "string" && Object.prototype.hasOwnProperty.call(map, code) ? map[code] : fallback;
+}
+
+// Why pr waits. Two of the codes name the other machine (waitingOn).
+function waitingText(pr) {
+  const machine = typeof pr.waitingOn === "string" && pr.waitingOn ? pr.waitingOn : OtherMachine;
+  if (pr.waiting === "tagged") {
+    return `Waiting: ${machine} is working on this pull request.`;
+  }
+  if (pr.waiting === "reviewed_elsewhere") {
+    return `Reviewed by ${machine}. Tap Review to review it here too.`;
+  }
+  return textFor(Waitings, pr.waiting, Fallback);
 }
 
 function element(tag, className, text) {
@@ -1198,7 +1215,7 @@ function prRow(pr) {
     row.append(element("p", "pr-base", baseRefusedText(pr)));
   }
   if (pr.waiting) {
-    row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
+    row.append(element("p", "pr-waiting", waitingText(pr)));
   }
   const brakeWait = brakeWaitText(pr.brakeWait);
   if (pr.request && pr.baseRefused === true && pr.request !== "cancel") {

@@ -60,18 +60,8 @@ internal sealed class RepositoryCheck : IRepositoryCheck
         string? git = ProgramPath.Find("git", searchPath);
         string? gh = ProgramPath.Find("gh", searchPath);
         IReadOnlyDictionary<string, string>? variables = GitAccess.Variables(searchPath);
-        if (git is null
-            || gh is null
-            || variables is null
-            || !PrRules.IsNumber(number)
-            || !PrRules.IsProjectName(project)
-            || !FactoryInfoReader.Read(root).Projects.Contains(project, StringComparer.Ordinal))
-        {
-            return PrWaiting.Unreachable;
-        }
-
-        string repository = project == FactoryProject ? root : Path.Combine(root, project);
-        if (project != FactoryProject && !IsRepository(repository))
+        if (git is null || gh is null || variables is null || !PrRules.IsNumber(number)
+            || RepositoryFolder(root, project) is not { } repository)
         {
             return PrWaiting.Unreachable;
         }
@@ -86,6 +76,28 @@ internal sealed class RepositoryCheck : IRepositoryCheck
             gh,
             ["api", "--hostname", "github.com", "--method", "GET", "--silent", "user"],
             root, variables, PrWaiting.LoginCheckFailed, timeout.Token, cancellationToken);
+    }
+
+    /// <summary>The folder of <paramref name="project"/>'s own repo (the root for <c>factory</c>), or <c>null</c> for a
+    /// project the root doesn't list or a folder that is no repo itself: git and <c>gh</c> would then ask another repo's
+    /// <c>origin</c>.</summary>
+    internal static string? RepositoryFolder(string root, string project)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(project);
+        if (!PrRules.IsProjectName(project)
+            || !FactoryInfoReader.Read(root).Projects.Contains(project, StringComparer.Ordinal))
+        {
+            return null;
+        }
+
+        if (project == FactoryProject)
+        {
+            return root;
+        }
+
+        string repository = Path.Combine(root, project);
+        return IsRepository(repository) ? repository : null;
     }
 
     /// <summary>True when git would take <paramref name="folder"/> itself as the repo: a <c>.git</c> file (git stops
