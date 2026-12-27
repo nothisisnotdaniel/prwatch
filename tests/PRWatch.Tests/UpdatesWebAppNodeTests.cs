@@ -95,7 +95,8 @@ public sealed partial class UpdatesWebAppTests
 
             """.ReplaceLineEndings("\n")
             + Declarations(app, "const Texts =", "async function noteRefusal(response)",
-                "async function loadLimits()", "async function loadStatus()", "async function loadPrs()", "async function refresh()")
+                "async function loadLimits()", "async function loadStatus()", "async function loadPrs()",
+                "async function refresh()")
             + """
             const good = () => ({ ok: true, body: { prs: ["one", "two"] } });
             const missing = () => ({ ok: false, body: { error: "worker_not_running" } });
@@ -124,6 +125,44 @@ public sealed partial class UpdatesWebAppTests
         Assert.All(seen, refresh => Assert.Equal(2, refresh.GetProperty("rows").GetInt32()));
         // Settings that failed to load are loaded by the next good refresh, not before.
         Assert.Equal([0, 0, 0, 0, 1], seen.Select(refresh => refresh.GetProperty("settingsLoads").GetInt32()));
+    }
+
+    /// <summary>Settings that load clear the line a tap without the worker left behind, and no other error line; a load
+    /// that fails clears none.</summary>
+    [Fact]
+    public async Task LoadedSettings_ClearTheMissingWorkerLine_AndNoOtherError()
+    {
+        string app = await Fetch("/app.js");
+        string script = """
+            const SettingsRoute = "/api/settings", NetworkError = "offline", SettingsErrors = {};
+            const shown = {}, seen = [];
+            const document = { getElementById: (id) => ({ textContent: shown[id] || "" }) };
+            const showMessage = (id, text) => { shown[id] = text; };
+            const fillSettings = () => {}, textFor = () => "failed";
+            let settingsFailure = "", answer = null;
+            const readJson = async (response) => response.body;
+            const authFetch = async () => answer;
+
+            """.ReplaceLineEndings("\n")
+            + Declarations(app, "async function loadSettings()")
+            + """
+            (async () => {
+              for (const [ok, other] of [[false, WorkerNotRunning], [true, WorkerNotRunning], [true, "other"]]) {
+                answer = { ok, body: {} };
+                shown["settings-error"] = WorkerNotRunning;
+                shown["switch-error"] = other;
+                await loadSettings();
+                seen.push([shown["settings-error"], shown["switch-error"]]);
+              }
+              process.stdout.write(JSON.stringify(seen));
+            })();
+
+            """.ReplaceLineEndings("\n");
+
+        string[][] seen = JsonSerializer.Deserialize<string[][]>(await RunNode(script))!;
+
+        const string Missing = "Not sent: the review worker isn't running. Try again in a moment.";
+        Assert.Equal([[Missing, Missing], ["", ""], ["", "other"]], seen);
     }
 
     /// <summary>The declarations of <paramref name="app"/> with these signatures, after the one-line text they

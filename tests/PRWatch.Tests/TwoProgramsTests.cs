@@ -135,6 +135,9 @@ public sealed class TwoProgramsTests : IAsyncLifetime
 
         Signal("KILL", worker);
         await WaitFor(async () => await Code(PrWatchApp.PrsRoute) == HttpStatusCode.ServiceUnavailable, "the 503");
+        // This tap has to arrive before the new worker connects, at least the starter's first delay (1 s) from the kill.
+        // A 200 here after the test process stalled that long is the test's timing; WorkerConnectionTests covers the
+        // refusal without a clock.
         await TapReview(HttpStatusCode.ServiceUnavailable);
         Assert.False(File.Exists(RequestFile));
 
@@ -176,7 +179,8 @@ public sealed class TwoProgramsTests : IAsyncLifetime
         root = TestFactoryRoot.Create(folder);
         string tools = FakeJobPy.Write(root, Path.Combine(folder, "poll-calls.jsonl"));
         // Not trusted, so only a tap starts a run.
-        FakeJobPy.SetOutput(root, "{\"prs\":[" + WatcherRig.Pr("Alpha", 1, trusted: false).ToJsonString() + "],\"skipped\":[]}");
+        string pr = WatcherRig.Pr("Alpha", 1, trusted: false).ToJsonString();
+        FakeJobPy.SetOutput(root, "{\"prs\":[" + pr + "],\"skipped\":[]}");
         // As the real job.py: a request file that no run has taken up yet shows in the poll.
         string script = Path.Combine(tools, "job.py");
         File.WriteAllText(script, $$"""
@@ -350,8 +354,9 @@ public sealed class TwoProgramsTests : IAsyncLifetime
     /// <summary>The command line and environment of a running process.</summary>
     private static string Environment(int pid)
     {
+        string process = "/proc/" + Text(pid);
         return OperatingSystem.IsLinux()
-            ? (File.ReadAllText("/proc/" + Text(pid) + "/cmdline") + File.ReadAllText("/proc/" + Text(pid) + "/environ"))
+            ? (File.ReadAllText(process + "/cmdline") + File.ReadAllText(process + "/environ"))
                 .Replace('\0', ' ')
             : Capture("ps", "-E", "-ww", "-o", "command=", "-p", Text(pid));
     }

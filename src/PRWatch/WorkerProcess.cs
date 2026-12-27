@@ -114,7 +114,10 @@ internal sealed class WorkerProcess : IWorkerRun
     }
 
     /// <summary>The worker leads its own group, so the group's id is its pid. A group that is already empty is no
-    /// error. The worker itself is killed too, in case it died before it led a group.</summary>
+    /// error. The worker itself is killed too, in case it died before it led a group.
+    /// After an exit the worker may be reaped already, so an empty group's number is free; another group of this user
+    /// could only be hit if the system handed out that very pid again in the moment before this call. Accepted:
+    /// <see cref="Process"/> can't see an exit without reaping it.</summary>
     public void KillGroup()
     {
         _ = Kill(-pid, SigKill);

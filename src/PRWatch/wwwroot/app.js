@@ -1437,6 +1437,12 @@ async function loadSettings() {
   if (response.ok && view) {
     settingsFailure = "";
     fillSettings(view);
+    // A Save or switch tap refused for the missing worker no longer applies.
+    for (const id of ["settings-error", "switch-error"]) {
+      if (document.getElementById(id).textContent === WorkerNotRunning) {
+        showMessage(id, "");
+      }
+    }
   } else {
     settingsFailure = textFor(SettingsErrors, view && view.error, NetworkError);
   }

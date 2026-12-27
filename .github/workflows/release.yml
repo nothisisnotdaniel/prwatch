@@ -36,8 +36,8 @@
 #   on the merge commit (.github/scripts/release-version.sh). Closed-unmerged PRs, PRs from other branches and
 #   fork PRs are skipped by the version job's if:, and its first step checks the same again.
 # - The release holds prwatch-<version>-osx-arm64.tar.gz (one top folder prwatch-<version>-osx-arm64/ with the
-#   self-contained publish output, both programs and wwwroot/ included, plus updater.sh once scripts/updater.sh exists) and
-#   SHA256SUMS, plus a build-provenance attestation for the tarball (check it with:
+#   self-contained publish output, both programs and wwwroot/ included, plus updater.sh once scripts/updater.sh
+#   exists) and SHA256SUMS, plus a build-provenance attestation for the tarball (check it with:
 #   gh attestation verify <tarball> --repo nothisisnotdaniel/prwatch --source-ref refs/heads/main; a prerelease's
 #   source ref is refs/heads/develop, so without --source-ref the check accepts a prerelease too).
 # - The builds are only ad-hoc signed (no signing certificate yet).
