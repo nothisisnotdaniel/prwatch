@@ -6,14 +6,15 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PRWatch.Link;
 
 namespace PRWatch.Tests;
 
 /// <summary>Both real programs, started as they are built (<c>docs/worker-link.md</c>): the page server as <c>dotnet
-/// PRWatch.dll</c>, which starts the worker itself. The one test class that opens a port: a free one on
-/// <c>127.0.0.1</c>. Everything around them is a stand-in in the test's own temp folder: the factory root with a fake
-/// <c>job.py</c>, <c>claude</c>, <c>git</c>, <c>gh</c>, the data folder and the home folder. Every process whose
-/// command line names that folder is killed at the end.</summary>
+/// PRWatch.dll</c>, which starts the worker itself. With <see cref="RemoteWorkerHttpsTests"/> the only test
+/// class that opens a port: a free one on <c>127.0.0.1</c>. Everything around them is a stand-in in the test's own temp
+/// folder: the factory root with a fake <c>job.py</c>, <c>claude</c>, <c>git</c>, <c>gh</c>, the data folder and the home
+/// folder. Every process whose command line names that folder is killed at the end.</summary>
 public sealed class TwoProgramsTests : IAsyncLifetime
 {
     private const string Result =
@@ -169,6 +170,39 @@ public sealed class TwoProgramsTests : IAsyncLifetime
 
         Assert.True(signal != "TERM" || watch.Elapsed < StopBound, "stopped after " + watch.Elapsed);
         Assert.False(Path.Exists(Path.Combine(DataFolder, ".update.lock")));
+    }
+
+    /// <summary>Job 1059, AC-2, AC-7, AC-15: with a set address the real worker dials it and nothing else, refuses a
+    /// certificate it doesn't trust, still listens nowhere and shows its key nowhere.</summary>
+    [Fact]
+    public async Task WorkerWithASetAddress_LeavesThisPage_AndRefusesAnUntrustedCertificate()
+    {
+        int worker = WorkerPid();
+        using TlsFront front = new(target: null, "localhost");
+        RemoteFiles files = new(DataFolder);
+        files.ReadOrMakeKey()!.Dispose();
+        Assert.True(files.SaveTarget(PageAddress.Read("https://localhost:" + Text(front.Port))!, "studio"));
+
+        await WaitFor(() => Task.FromResult(front.Ended > 1), "two tries at the set address");
+        await WaitFor(async () => await Code(PrWatchApp.PrsRoute) == HttpStatusCode.ServiceUnavailable, "the 503");
+
+        Assert.Equal(0, front.Received);
+        Assert.Equal(worker, WorkerPid());
+        Assert.Equal("", Capture("lsof", "-nP", "-a", "-p", Text(worker), "-iTCP", "-sTCP:LISTEN", "-t"));
+        string started = Environment(worker);
+        Assert.Contains("--TokenFile=" + TokenFile, started, StringComparison.Ordinal);
+        foreach (string line in File.ReadAllLines(Path.Combine(DataFolder, RemoteFiles.KeyFileName)))
+        {
+            Assert.DoesNotContain(line, started, StringComparison.Ordinal);
+            Assert.DoesNotContain(line, Output(), StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(ReadToken(), Output(), StringComparison.Ordinal);
+
+        // Without the address it comes back to this machine's page.
+        Assert.True(files.RemoveTarget());
+        await WaitFor(async () => await Code(PrWatchApp.PrsRoute) == HttpStatusCode.OK, "the worker on this page");
+        Assert.Equal(worker, WorkerPid());
     }
 
     // --- the stand-ins ---------------------------------------------------------------------------

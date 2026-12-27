@@ -8,6 +8,11 @@ It is two programs in one folder. `PRWatch` serves the web app and starts `PRWat
 the reviews and listens on no port. They stop together, and a worker that ends on its own is started again; until then
 the page says that the review worker isn't running. See `docs/worker-link.md`.
 
+The page and the worker can also run on two machines, paired once by a matching code (`PRWatch.Worker connect
+https://<host>`). Don't set an address for real use before #114: until then whoever controls the page server can send
+the worker taps and settings changes, the path of the `claude` program included. Also, while no worker is known, any
+machine that reaches the page server can pair first. See `docs/remote-worker.md`.
+
 Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
 for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the
 next poll tries again. The check and the review's git reach GitHub over HTTPS with the login of the GitHub CLI, not

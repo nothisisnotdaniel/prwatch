@@ -69,7 +69,8 @@ internal static class WorkerRoute
         }
     }
 
-    private static async Task Refuse(HttpContext context, int status, string code)
+    /// <summary>Answers with <paramref name="status"/> and the fixed <paramref name="code"/>.</summary>
+    public static async Task Refuse(HttpContext context, int status, string code)
     {
         context.Response.StatusCode = status;
         context.Response.ContentType = "application/json; charset=utf-8";

@@ -120,6 +120,8 @@ internal sealed class FakeSocket : WebSocket
     public override void Abort()
     {
         state = WebSocketState.Aborted;
+        // As a real one: a read that waits ends.
+        incoming.Writer.TryComplete(new WebSocketException(WebSocketError.InvalidState));
     }
 
     public override void Dispose()

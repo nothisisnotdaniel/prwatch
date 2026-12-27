@@ -25,6 +25,53 @@
 }
 
 /* The Limits panel: always visible above the PR list; every line wraps, nothing has a fixed width. */
+.connection {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.connection[hidden],
+.pairing[hidden] {
+  display: none;
+}
+
+.connection-line {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.connection-line.warn {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--pr-warn-bg);
+  color: var(--pr-warn-fg);
+}
+
+.pairing {
+  margin-top: 10px;
+}
+
+.pairing-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.pairing-code {
+  margin: 4px 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pairing-help {
+  margin: 4px 0;
+  font-size: 0.95rem;
+}
+
 .limits {
   margin: 0 0 12px;
   padding: 10px 12px;

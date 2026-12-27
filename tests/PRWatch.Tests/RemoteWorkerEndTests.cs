@@ -1,0 +1,661 @@
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
+using PRWatch.Link;
+
+namespace PRWatch.Tests;
+
+/// <summary>The worker's end of a connection to a page server on another machine, with a fake one: where
+/// <see cref="PageConnection"/> connects, how long it waits and what a changed address does; and the commands
+/// (<see cref="RemoteCommands"/>) with given input and output. The clock is a fake, but not for a command's own
+/// connect limit.</summary>
+public sealed class RemoteWorkerEndTests : IDisposable
+{
+    private const string Address = "https://page.tailnet.ts.net";
+
+    private const string Code = "12345678";
+
+    private readonly string folder = RemoteSamples.NewFolder();
+
+    private readonly RemoteFiles files;
+
+    private readonly FakeClock clock = new(FakeClock.DefaultNow);
+
+    private readonly CancellationTokenSource stop = new();
+
+    private readonly Lines log = new();
+
+    /// <summary>Every connect: <c>loopback</c> or the address.</summary>
+    private readonly List<string> dialled = [];
+
+    private readonly List<FakeSocket> sockets = [];
+
+    /// <summary>The due times of the timers the worker made since the last connect.</summary>
+    private readonly List<TimeSpan> timers = [];
+
+    public RemoteWorkerEndTests()
+    {
+        files = new RemoteFiles(folder);
+        clock.TimerCreating = due =>
+        {
+            lock (dialled)
+            {
+                timers.Add(due);
+            }
+        };
+    }
+
+    private string TokenFile => Path.Combine(folder, DataPaths.TokenFileName);
+
+    public void Dispose()
+    {
+        stop.Dispose();
+        RemoteSamples.Delete(folder);
+    }
+
+    // --- the running worker ------------------------------------------------------------------------
+
+    /// <summary>AC-13: 1 s doubled up to 30 s, and 1 s again after an accepted connection.</summary>
+    [Fact]
+    public async Task WithAnAddress_TheWaitDoublesUpTo30Seconds_AndStartsAgainOnceAccepted()
+    {
+        SetAddress(Address);
+        bool accept = false;
+        using PageConnection connection = Connection(socket =>
+        {
+            if (!accept)
+            {
+                throw new WebSocketException("refused");
+            }
+
+            Accept(socket);
+        });
+        Task connecting = connection.ConnectAsync(stop.Token);
+        foreach (int seconds in new[] { 1, 2, 4, 8, 16, 30, 30 })
+        {
+            await AssertNextDialAfter(seconds);
+        }
+
+        accept = true;
+        await AssertNextDialAfter(30);
+        await connecting.WaitAsync(WatcherRig.Bound);
+        accept = false;
+        Task serving = connection.ServeAsync(stop.Token);
+        // The first timer looks for a changed address while connected; the wait begins with the second.
+        await WaitForTimer(0);
+        sockets[^1].Break();
+        await AssertNextDialAfter(1, first: 1);
+        await AssertNextDialAfter(2);
+
+        Assert.All(dialled, address => Assert.Equal(Address, address));
+        await StopAsync(serving);
+    }
+
+    /// <summary>AC-13.</summary>
+    [Fact]
+    public async Task WithoutAnAddress_TheWaitIsAlwaysOneSecond()
+    {
+        WriteToken();
+        using PageConnection connection = Connection(_ => throw new WebSocketException("refused"));
+        Task connecting = connection.ConnectAsync(stop.Token);
+
+        for (int count = 0; count < 8; count++)
+        {
+            await AssertNextDialAfter(1);
+        }
+
+        Assert.All(dialled, address => Assert.Equal("loopback", address));
+        await StopAsync(connecting);
+    }
+
+    /// <summary>AC-13: set, changed and removed under a running worker, each within 10 s.</summary>
+    [Fact]
+    public async Task AChangedAddress_TakesEffectInARunningWorker()
+    {
+        WriteToken();
+        using PageConnection connection = Connection(Accept);
+        await connection.ConnectAsync(stop.Token);
+        Task serving = connection.ServeAsync(stop.Token);
+
+        await AssertDialWithin10Seconds(() => SetAddress(Address));
+        await AssertDialWithin10Seconds(() => SetAddress(Address + ":8443"));
+        await AssertDialWithin10Seconds(() => Assert.True(files.RemoveTarget()));
+
+        Assert.Equal(["loopback", Address, Address + ":8443", "loopback"], dialled);
+        await StopAsync(serving);
+    }
+
+    /// <summary>AC-13: also while the worker waits for its next try, however long that is.</summary>
+    [Fact]
+    public async Task AChangedAddress_EndsALongWait()
+    {
+        SetAddress(Address);
+        using PageConnection connection = Connection(_ => throw new WebSocketException("refused"));
+        Task connecting = connection.ConnectAsync(stop.Token);
+        foreach (int seconds in new[] { 1, 2, 4, 8, 16 })
+        {
+            await AssertNextDialAfter(seconds);
+        }
+
+        await AssertDialWithin10Seconds(() => SetAddress(Address + ":8443"));
+
+        Assert.Equal(Address + ":8443", dialled[^1]);
+        await StopAsync(connecting);
+    }
+
+    /// <summary>AC-7: an address entry that can't be used, or no key, means no connection at all.</summary>
+    [Theory]
+    [InlineData("dangling link")]
+    [InlineData("broken")]
+    [InlineData("group-readable data folder")]
+    [InlineData("no key")]
+    public async Task AnUnusableAddressOrKey_ConnectsToNothing(string how)
+    {
+        WriteToken();
+        SetAddress(Address);
+        if (how == "no key")
+        {
+            File.Delete(Path.Combine(folder, RemoteFiles.KeyFileName));
+        }
+        else
+        {
+            RemoteSamples.Spoil(folder, RemoteFiles.AddressFileName, how);
+        }
+
+        using PageConnection connection = Connection(Accept);
+        Task connecting = connection.ConnectAsync(stop.Token);
+        for (int count = 0; count < 5; count++)
+        {
+            await WatcherRig.WaitFor(() => Task.FromResult(clock.HasTimer), "the wait");
+            clock.Advance(PageConnection.AddressEvery);
+        }
+
+        Assert.Empty(dialled);
+        Assert.Single(log.Written);
+        await StopAsync(connecting);
+    }
+
+    /// <summary>AC-14: the page server's word counts only when it says accepted.</summary>
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("paired")]
+    [InlineData("bad challenge")]
+    [InlineData("bad message")]
+    public async Task WithoutAnAcceptedProof_NoCallIsAnswered(string answer)
+    {
+        SetAddress(Address);
+        using PageConnection connection = Connection(socket =>
+        {
+            socket.Say(new RemoteChallenge
+            {
+                Challenge = answer == "bad challenge" ? "AAAA" : Convert.ToBase64String(new byte[32]),
+            });
+            if (answer == "bad message")
+            {
+                socket.SayRaw("{\"state\":1}"u8.ToArray());
+            }
+            else
+            {
+                socket.Say(new RemoteNews { State = answer });
+            }
+
+            socket.Say(new LinkCall { Id = 1 });
+        });
+        Task connecting = connection.ConnectAsync(stop.Token);
+        await AssertNextDialAfter(1);
+
+        Assert.False(connecting.IsCompleted);
+        Assert.Equal(answer == "bad challenge" ? 0 : 1, sockets[0].Untaken);
+        await StopAsync(connecting);
+    }
+
+    /// <summary>AC-8, AC-15: the proof names the address and holds the public key only, and the log says nothing of
+    /// either.</summary>
+    [Fact]
+    public async Task TheProof_IsForThisAddress_AndNoSecretIsSentOrLogged()
+    {
+        WriteToken();
+        SetAddress(Address);
+        using PageConnection connection = Connection(Accept);
+        await connection.ConnectAsync(stop.Token);
+
+        RemoteProof proof = await sockets[0].NextSentAsync<RemoteProof>();
+
+        using ECDsa key = files.ReadKey()!;
+        Assert.Equal((RemotePurposes.Work, "studio", RemoteKeys.PublicText(key)), (proof.Purpose, proof.Name, proof.Key));
+        Assert.True(RemoteKeys.IsSigned(proof.Key, proof.Signature, RemoteKeys.Text(RemotePurposes.Work,
+            "page.tailnet.ts.net:443", Convert.ToBase64String(new byte[32]), proof.Key, "studio", "dev")));
+        Assert.Empty(log.Written);
+    }
+
+    // --- the commands ------------------------------------------------------------------------------
+
+    /// <summary>AC-1, AC-15: the address counts only after the pairing.</summary>
+    [Fact]
+    public async Task Connect_ShowsTheNameAndCode_AndSavesTheAddressOnceItIsPaired()
+    {
+        FakeSocket socket = Challenge();
+        socket.Say(new RemoteNews { State = RemoteStates.Code, Code = Code });
+        StringWriter output = new();
+        Task<int> running = Command("y\n", output, socket, "connect", Address, "--name", "studio");
+        RemoteProof proof = await socket.NextSentAsync<RemoteProof>();
+        RemoteReply reply = await socket.NextSentAsync<RemoteReply>();
+        Assert.Same(PageTarget.Loopback, files.ReadTarget());
+        socket.Say(new RemoteNews { State = RemoteStates.Waiting });
+        socket.Say(new RemoteNews { State = RemoteStates.Paired });
+
+        Assert.Equal(0, await running.WaitAsync(WatcherRig.Bound));
+
+        Assert.Equal((RemotePurposes.Pair, "studio"), (proof.Purpose, proof.Name));
+        Assert.Equal((Code, true), (reply.Code, reply.Yes));
+        Assert.Equal(PageTarget.To(PageAddress.Read(Address)!, "studio"), files.ReadTarget());
+        AssertLines(output, "Name: studio", "Code: " + Code, RemoteCommands.ShowsOnPageText,
+            RemoteCommands.AskText + RemoteCommands.WaitingText, RemoteCommands.PairedText);
+        Assert.Contains("30 seconds", RemoteCommands.ShowsOnPageText, StringComparison.Ordinal);
+    }
+
+    /// <summary>Everything but a yes is a no.</summary>
+    [Theory]
+    [InlineData("n\n")]
+    [InlineData("\n")]
+    [InlineData("")]
+    [InlineData("yy\n")]
+    public async Task Connect_WithoutAYes_SavesNothing(string input)
+    {
+        FakeSocket socket = Challenge();
+        socket.Say(new RemoteNews { State = RemoteStates.Code, Code = Code });
+        StringWriter output = new();
+
+        Assert.Equal(1, await Command(input, output, socket, "connect", Address).WaitAsync(WatcherRig.Bound));
+
+        await socket.NextSentAsync<RemoteProof>();
+        Assert.False((await socket.NextSentAsync<RemoteReply>()).Yes);
+        Assert.EndsWith(RemoteCommands.DeclinedText + Environment.NewLine, output.ToString(),
+            StringComparison.Ordinal);
+        Assert.Same(PageTarget.Loopback, files.ReadTarget());
+    }
+
+    /// <summary>AC-14: a name or code in another form ends the command and is not printed.</summary>
+    [Theory]
+    [InlineData("connect", "1234567", null)]
+    [InlineData("connect", "1234567\u001b", null)]
+    [InlineData("connect", null, null)]
+    [InlineData("confirm", "MARK5678", "laptop")]
+    [InlineData("confirm", Code, "MARK\u001b[2J")]
+    [InlineData("confirm", Code, "")]
+    [InlineData("confirm", Code, null)]
+    [InlineData("confirm", Code, "MARKMARKMARKMARKMARKMARKMARKMARKMARKMARKM")]
+    public async Task ANameOrCodeInAnotherForm_EndsTheCommandUnprinted(string command, string? code, string? name)
+    {
+        SetAddress(Address);
+        FakeSocket socket = Challenge();
+        socket.Say(new RemoteNews
+        {
+            State = command == "connect" ? RemoteStates.Code : RemoteStates.Confirm,
+            Code = code,
+            Name = name,
+        });
+        StringWriter output = new();
+        string[] args = command == "connect" ? [command, Address] : [command];
+
+        Assert.Equal(1, await Command("y\n", output, socket, args).WaitAsync(WatcherRig.Bound));
+
+        Assert.Equal(RemoteCommands.BadMessageText + Environment.NewLine, output.ToString());
+        await socket.NextSentAsync<RemoteProof>();
+        Assert.Equal(0, socket.Untaken);
+    }
+
+    /// <summary>AC-14: the page server's reasons are shown as fixed texts, an unknown one not at all.</summary>
+    [Fact]
+    public async Task ARefusal_IsAFixedText()
+    {
+        List<string> texts = [];
+        foreach (string error in RemoteErrors.All.Append("MARK"))
+        {
+            FakeSocket socket = Challenge();
+            socket.Say(new RemoteNews { State = RemoteStates.Refused, Error = error });
+            StringWriter output = new();
+            Assert.Equal(1, await Command("", output, socket, "connect", Address).WaitAsync(WatcherRig.Bound));
+            texts.Add(output.ToString().Trim());
+        }
+
+        Assert.Equal(texts.Count, texts.Distinct().Count());
+        Assert.Equal(RemoteCommands.BadMessageText, texts[^1]);
+        Assert.Same(PageTarget.Loopback, files.ReadTarget());
+    }
+
+    /// <summary>AC-11: a code that ends while the question is open ends the command, with no answer given.</summary>
+    [Fact]
+    public async Task ACodeThatEnds_EndsTheOpenQuestion()
+    {
+        FakeSocket socket = Challenge();
+        socket.Say(new RemoteNews { State = RemoteStates.Code, Code = Code });
+        socket.Say(new RemoteNews { State = RemoteStates.Refused, Error = RemoteErrors.CodeExpired });
+        using BlockedReader input = new();
+        StringWriter output = new();
+
+        int code = await new RemoteCommands(input, output, "dev") { Open = (_, _, _) => Task.FromResult<WebSocket>(socket) }
+            .RunAsync(["connect", Address, "--TokenFile", TokenFile], "studio", stop.Token).WaitAsync(WatcherRig.Bound);
+
+        Assert.Equal(1, code);
+        Assert.Contains("older than 10 minutes", output.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>AC-3: <c>confirm</c> shows the other worker's name and code and sends the answer for it.</summary>
+    [Fact]
+    public async Task Confirm_ShowsTheOtherWorker_AndConfirmsIt()
+    {
+        SetAddress(Address);
+        FakeSocket socket = Challenge();
+        socket.Say(new RemoteNews { State = RemoteStates.Confirm, Code = Code, Name = "laptop" });
+        StringWriter output = new();
+        Task<int> running = Command("y\n", output, socket, "confirm");
+        Assert.Equal(RemotePurposes.Confirm, (await socket.NextSentAsync<RemoteProof>()).Purpose);
+        Assert.Equal((Code, true), (await socket.NextSentAsync<RemoteReply>()) is { } reply ? (reply.Code, reply.Yes)
+            : default);
+        socket.Say(new RemoteNews { State = RemoteStates.Paired });
+
+        Assert.Equal(0, await running.WaitAsync(WatcherRig.Bound));
+
+        AssertLines(output, RemoteCommands.WantsToPairText, "Name: laptop", "Code: " + Code,
+            RemoteCommands.AskText + RemoteCommands.ConfirmedText);
+    }
+
+    [Fact]
+    public async Task Disconnect_RemovesTheAddress_AndKeepsTheKey()
+    {
+        SetAddress(Address);
+        StringWriter output = new();
+
+        Assert.Equal(0, await Command("", output, new FakeSocket(), "disconnect"));
+        Assert.Equal(0, await Command("", output, new FakeSocket(), "disconnect"));
+        Assert.Equal(1, await Command("", output, new FakeSocket(), "confirm"));
+
+        Assert.Same(PageTarget.Loopback, files.ReadTarget());
+        using ECDsa? key = files.ReadKey();
+        Assert.NotNull(key);
+        AssertLines(output, RemoteCommands.DisconnectedText, RemoteCommands.DisconnectedText,
+            RemoteCommands.NoAddressText);
+    }
+
+    /// <summary>AC-7, AC-8: refused before any connection.</summary>
+    [Theory]
+    [InlineData(2, RemoteCommands.Usage, "connect")]
+    [InlineData(2, RemoteCommands.Usage, "connect", Address, "more")]
+    [InlineData(2, RemoteCommands.Usage, "connect", Address, "--other")]
+    [InlineData(2, RemoteCommands.Usage, "connect", Address, "--name")]
+    [InlineData(2, RemoteCommands.Usage, "connect", Address, "--name=a", "--name=b")]
+    [InlineData(2, RemoteCommands.Usage, "confirm", Address)]
+    [InlineData(2, RemoteCommands.Usage, "disconnect", "--name", "a")]
+    [InlineData(2, RemoteCommands.BadAddressText, "connect", "http://page.tailnet.ts.net")]
+    [InlineData(2, RemoteCommands.BadAddressText, "connect", Address + "/path")]
+    [InlineData(2, RemoteCommands.BadNameText, "connect", Address, "--name", "<b>")]
+    public async Task ABadCommandLine_IsRefused(int exitCode, string text, params string[] args)
+    {
+        StringWriter output = new();
+
+        Assert.Equal(exitCode, await Command("", output, socket: null, args));
+
+        Assert.Equal(text + Environment.NewLine, output.ToString());
+        Assert.Empty(Directory.GetFileSystemEntries(folder));
+    }
+
+    /// <summary>AC-8.</summary>
+    [Theory]
+    [InlineData("group-readable data folder", RemoteCommands.FolderText)]
+    [InlineData("linked data folder", RemoteCommands.FolderText)]
+    [InlineData("link", RemoteCommands.KeyText)]
+    [InlineData("wrong mode", RemoteCommands.KeyText)]
+    public async Task Connect_WithABadFolderOrKey_IsRefused(string how, string text)
+    {
+        files.ReadOrMakeKey()!.Dispose();
+        RemoteSamples.Spoil(folder, RemoteFiles.KeyFileName, how);
+        StringWriter output = new();
+
+        Assert.Equal(1, await Command("", output, socket: null, "connect", Address));
+
+        Assert.Equal(text + Environment.NewLine, output.ToString());
+    }
+
+    [Theory]
+    [InlineData(false, RemoteCommands.NoAnswerText)]
+    [InlineData(true, RemoteCommands.OtherVersionText)]
+    public async Task APageServerThatDoesntConnect_IsAFixedText(bool otherVersion, string text)
+    {
+        StringWriter output = new();
+        RemoteCommands commands = new(new StringReader(""), output, "dev")
+        {
+            Open = (_, _, _) => throw (otherVersion ? new OtherVersionException() : new WebSocketException("MARK")),
+        };
+
+        Assert.Equal(1, await commands.RunAsync(["connect", Address, "--TokenFile=" + TokenFile], "", stop.Token));
+
+        Assert.Equal(text + Environment.NewLine, output.ToString());
+    }
+
+    [Fact]
+    public void OnlyTheThreeWords_AreCommands()
+    {
+        Assert.All(new[] { "connect", "confirm", "disconnect" }, word => Assert.True(RemoteCommands.IsCommand([word])));
+        Assert.False(RemoteCommands.IsCommand([]));
+        Assert.False(RemoteCommands.IsCommand(["version"]));
+        Assert.False(RemoteCommands.IsCommand(["--TokenFile=x", "connect"]));
+    }
+
+    // --- helpers -----------------------------------------------------------------------------------
+
+    private PageConnection Connection(Action<FakeSocket> onDial)
+    {
+        return new PageConnection(() => new MarkedWorker(), TokenFile, DevOptions.DefaultPort, "dev", clock, log)
+        {
+            Files = files,
+            Open = (_, _, _, _) => DialAsync("loopback", onDial),
+            OpenRemote = (address, _, _) => DialAsync(address.Text, onDial),
+        };
+    }
+
+    private async Task<WebSocket> DialAsync(string address, Action<FakeSocket> onDial)
+    {
+        await Task.Yield();
+        FakeSocket socket = new();
+        lock (dialled)
+        {
+            sockets.Add(socket);
+            dialled.Add(address);
+            timers.Clear();
+        }
+
+        if (address != "loopback" || onDial != Accept)
+        {
+            onDial(socket);
+        }
+
+        return socket;
+    }
+
+    private static void Accept(FakeSocket socket)
+    {
+        socket.Say(new RemoteChallenge { Challenge = Convert.ToBase64String(new byte[32]) });
+        socket.Say(new RemoteNews { State = RemoteStates.Accepted });
+    }
+
+    private static FakeSocket Challenge()
+    {
+        FakeSocket socket = new();
+        socket.Say(new RemoteChallenge { Challenge = Convert.ToBase64String(new byte[32]) });
+        return socket;
+    }
+
+    private int Dialled()
+    {
+        lock (dialled)
+        {
+            return dialled.Count;
+        }
+    }
+
+    private TimeSpan? Timer(int index)
+    {
+        lock (dialled)
+        {
+            return index < timers.Count ? timers[index] : null;
+        }
+    }
+
+    /// <summary>Waits until the worker has armed its timer number <paramref name="index"/> since the last connect. The
+    /// connect's own timers were made before it and are gone by then, so that timer is the only one.</summary>
+    private Task WaitForTimer(int index)
+    {
+        return WatcherRig.WaitFor(() => Task.FromResult(Timer(index) is not null && clock.HasTimer), "the timer");
+    }
+
+    /// <summary>The next connect comes after exactly these seconds of the fake clock, waited in steps of at most
+    /// <see cref="PageConnection.AddressEvery"/>. <paramref name="first"/> is the first timer of that wait.</summary>
+    private async Task AssertNextDialAfter(int seconds, int first = 0)
+    {
+        await WatcherRig.WaitFor(() => Task.FromResult(Dialled() > 0), "the first connect");
+        int before = Dialled();
+        TimeSpan left = TimeSpan.FromSeconds(seconds);
+        for (int index = first; left > TimeSpan.Zero; index++)
+        {
+            await WaitForTimer(index);
+            TimeSpan step = left < PageConnection.AddressEvery ? left : PageConnection.AddressEvery;
+            Assert.Equal(step, Timer(index));
+            Assert.Equal(before, Dialled());
+            clock.Advance(step);
+            left -= step;
+        }
+
+        await WatcherRig.WaitFor(() => Task.FromResult(Dialled() == before + 1), "the next connect");
+    }
+
+    /// <summary>Changes the address while the worker waits on its timer and moves the clock from timer to timer until it
+    /// connects, which must take no more than 10 s.</summary>
+    private async Task AssertDialWithin10Seconds(Action change)
+    {
+        await WaitForTimer(0);
+        int count = Dialled() + 1;
+        change();
+        TimeSpan waited = TimeSpan.Zero;
+        for (int index = Timers() - 1; Dialled() < count; index++)
+        {
+            await WatcherRig.WaitFor(
+                () => Task.FromResult(Dialled() == count || (Timer(index) is not null && clock.HasTimer)), "a timer");
+            // A connect begins with its time limit: nothing is left to wait for but the connect.
+            if (Dialled() == count || Timer(index) == PageConnection.ConnectTimeout)
+            {
+                break;
+            }
+
+            TimeSpan step = Timer(index)!.Value;
+            waited += step;
+            clock.Advance(step);
+        }
+
+        await WatcherRig.WaitFor(() => Task.FromResult(Dialled() == count), "the connect to the changed address");
+        Assert.InRange(waited, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
+    private int Timers()
+    {
+        lock (dialled)
+        {
+            return timers.Count;
+        }
+    }
+
+    private async Task StopAsync(Task running)
+    {
+        await stop.CancelAsync();
+        try
+        {
+            await running.WaitAsync(WatcherRig.Bound);
+        }
+        catch (OperationCanceledException)
+        {
+            // ConnectAsync ends that way.
+        }
+    }
+
+    private void SetAddress(string address)
+    {
+        files.ReadOrMakeKey()!.Dispose();
+        Assert.True(files.SaveTarget(PageAddress.Read(address)!, "studio"));
+    }
+
+    private void WriteToken()
+    {
+        File.WriteAllText(TokenFile, "abc\n");
+        RemoteSamples.SetMode(TokenFile, 384);
+    }
+
+    /// <summary>Runs a command on this test's data folder. Without a <paramref name="socket"/> a connect fails the
+    /// test.</summary>
+    private Task<int> Command(string input, StringWriter output, FakeSocket? socket, params string[] args)
+    {
+        RemoteCommands commands = new(new StringReader(input), output, "dev")
+        {
+            Open = (_, _, _) => Task.FromResult<WebSocket>(socket ?? throw new InvalidDataException("connected")),
+        };
+        return commands.RunAsync([args[0], "--TokenFile=" + TokenFile, .. args[1..]], "studio", stop.Token);
+    }
+
+    private static void AssertLines(StringWriter output, params string[] lines)
+    {
+        Assert.Equal(string.Join(Environment.NewLine, lines) + Environment.NewLine, output.ToString());
+    }
+
+    /// <summary>A terminal at which nobody types; a read ends with the test.</summary>
+    private sealed class BlockedReader : TextReader
+    {
+        private readonly ManualResetEventSlim ended = new();
+
+        public override string? ReadLine()
+        {
+            ended.Wait();
+            return null;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            ended.Set();
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class Lines : ILogger
+    {
+        private readonly List<string> written = [];
+
+        public IReadOnlyList<string> Written
+        {
+            get
+            {
+                lock (written)
+                {
+                    return [.. written];
+                }
+            }
+        }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+        {
+            return null;
+        }
+
+        public bool IsEnabled(LogLevel logLevel)
+        {
+            return true;
+        }
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            lock (written)
+            {
+                written.Add(formatter(state, exception) + exception);
+            }
+        }
+    }
+}

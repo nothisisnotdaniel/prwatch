@@ -1,7 +1,8 @@
 "use strict";
 
-// PRWatch's page: the Limits panel, the status bar, the on/off switch, the open PRs per root and project with their
-// taps, the settings (the shared ones and a section per root kind) and the Updates block.
+// PRWatch's page: the worker's connection when it runs on another machine, the Limits panel, the status bar, the on/off
+// switch, the open PRs per root and project with their taps, the settings (the shared ones and a section per root kind)
+// and the Updates block.
 // Every message is a fixed text from the maps below: never server, PR or exception text. PR text is set through
 // textContent only.
 
@@ -17,6 +18,8 @@ const LimitsRoute = "/api/limits";
 const UpdateRoute = "/api/update";
 const UpdateSettingsRoute = "/api/update/settings";
 const UpdateResultRoute = "/api/update-result";
+// Whether a worker on another machine is connected, and the pairing that runs.
+const ConnectionRoute = "/api/connection";
 
 // Status and PRs reload this often while the page is visible.
 const RefreshSeconds = 30;
@@ -36,6 +39,10 @@ const JobId = /^[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\.[0-9a-f]{12}4[0-9a-f]
 const MaxReuseReasons = 5;
 const MaxNits = 20;
 
+// The fixed forms of a worker's name and a pairing code (RemoteForms on the server); nothing else is shown.
+const WorkerName = /^[A-Za-z0-9._ -]{1,40}$/;
+const PairingCode = /^[0-9]{8}$/;
+
 // The root kinds of PRWatch's fixed table, in its order, with the label each PR row and settings section shows.
 const RootKinds = ["claude", "game"];
 const RootLabels = {
@@ -48,6 +55,7 @@ const Texts = {
   loading: "Loading…",
   unreachable: "Can't reach PRWatch.",
   workerNotRunning: "The review worker isn't running. PRWatch is starting it again.",
+  noWorkerData: "No data until a worker connects.",
   noPrs: "No open pull requests.",
   brakeOff: "Brake: off, reviews can start.",
   brakeHolding: "Brake holding: ",
@@ -543,6 +551,79 @@ function renderStatus(status) {
     skipped.append(element("li", "", Texts.skipped + (label ? label + " · " : "") + capped(skip.project, 64) + ": " +
       textFor(SkipReasons, skip.reason, Fallback)));
   }
+}
+
+// --- Connection to a worker on another machine ---
+
+const ConnectionTexts = {
+  connected: " is connected.",
+  away: " isn't connected.",
+  lastConnected: " Last connected ",
+  lastState: " This is the last known state.",
+  noState: " There is no data until it connects.",
+  noWorker: "No data yet. The page fills in when a worker connects.",
+  pairing: " wants to pair",
+  code: "Code: ",
+  compare: "Compare the name and the code with the terminal on that machine. Answer y there only if both are the same.",
+  confirm: "Then run the command confirm on a machine that is paired already.",
+  notYours: "You didn't start this? Then do nothing. The code ends by itself after 10 minutes.",
+};
+
+function connectionLine(data) {
+  if (typeof data.name !== "string" || !WorkerName.test(data.name)) {
+    return ConnectionTexts.noWorker;
+  }
+  if (data.connected === true) {
+    return data.name + ConnectionTexts.connected;
+  }
+  const last = formatTime(data.lastConnectedAt);
+  return data.name + ConnectionTexts.away
+    + (last === "" ? "" : ConnectionTexts.lastConnected + last + ".")
+    + (data.hasState === true ? ConnectionTexts.lastState : ConnectionTexts.noState);
+}
+
+function renderPairing(pairing) {
+  const block = document.getElementById("pairing");
+  if (!pairing || typeof pairing.name !== "string" || !WorkerName.test(pairing.name)
+      || typeof pairing.code !== "string" || !PairingCode.test(pairing.code)) {
+    block.replaceChildren();
+    block.hidden = true;
+    return;
+  }
+  const lines = [
+    element("h2", "pairing-title", pairing.name + ConnectionTexts.pairing),
+    element("p", "pairing-code", ConnectionTexts.code + pairing.code),
+    element("p", "pairing-help", ConnectionTexts.compare),
+  ];
+  if (pairing.needsConfirm === true) {
+    lines.push(element("p", "pairing-help", ConnectionTexts.confirm));
+  }
+  lines.push(element("p", "pairing-help", ConnectionTexts.notYours));
+  block.replaceChildren(...lines);
+  block.hidden = false;
+}
+
+// True when this page server serves workers on other machines. A page that can't be loaded keeps its line, but never a
+// code.
+async function loadConnection() {
+  let data = null;
+  try {
+    const response = await authFetch(ConnectionRoute, { cache: "no-store" });
+    data = response.ok ? await readJson(response) : null;
+  } catch {
+    data = null;
+  }
+  if (!data) {
+    renderPairing(null);
+    return false;
+  }
+  const remote = data.remote === true;
+  const line = document.getElementById("connection-line");
+  document.getElementById("connection").hidden = !remote;
+  line.textContent = remote ? connectionLine(data) : "";
+  line.classList.toggle("warn", remote && data.connected !== true);
+  renderPairing(remote ? data.pairing : null);
+  return remote;
 }
 
 // --- Limits panel ---
@@ -1730,12 +1811,15 @@ async function refresh() {
     return;
   }
   workerMissing = false;
+  const connection = loadConnection();
   const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);
+  const remote = await connection;
   const allLoaded = results.every(ok => ok);
   if (allLoaded) {
     showMessage("home-status", "");
   } else if (!tokenViewShown()) {
-    showMessage("home-status", workerMissing ? Texts.workerNotRunning : Texts.unreachable);
+    showMessage("home-status", !workerMissing ? Texts.unreachable
+      : remote ? Texts.noWorkerData : Texts.workerNotRunning);
   }
   if (!hasToken() || tokenViewShown()) {
     return;

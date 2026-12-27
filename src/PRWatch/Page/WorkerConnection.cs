@@ -105,8 +105,12 @@ internal sealed class WorkerConnection : IWorkerLink
         {
             lock (gate)
             {
-                current = null;
-                endedAt = time.GetUtcNow();
+                // A connection that took this one's place meanwhile stays.
+                if (current == line)
+                {
+                    current = null;
+                    endedAt = time.GetUtcNow();
+                }
             }
 
             line.End();

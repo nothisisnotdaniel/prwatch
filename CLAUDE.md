@@ -14,7 +14,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - **Two programs:** the page server `PRWatch` (page, routes, port) starts the worker `PRWatch.Worker` (polls, checks,
   runs, settings, status; no port). "PRWatch" below means both unless a line names one; the rules on roots, requests,
   runs, the check, the brake and the data files bind the worker, those on access and shown text the page server, and
-  the secrets rule both. See `docs/worker-link.md`.
+  the secrets rule both. With `--RemoteWorkers true` the page server starts no worker and serves one on another machine.
+  See `docs/worker-link.md` and `docs/remote-worker.md`.
 - **Stack:** .NET 10 ASP.NET Core minimal API on the **RoomKit core only** (the `RoomKit` NuGet package from the
   `nothisisnotdaniel/roomkit` repo, restored from GitHub Packages, source `github` =
   `https://nuget.pkg.github.com/nothisisnotdaniel/index.json` in `nuget.config`, which maps only `RoomKit` there and
@@ -28,9 +29,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   one, with `--Port`), `ReleaseRepository` `nothisisnotdaniel/prwatch` (the GitHub repo is still to be created, see
   the backlog).
 - **Test command:** `dotnet test` (from `PRWatch/`; `dotnet build` must stay at 0 warnings). Tests never read the
-  real factory root, never start a real `claude`, `gh` or `git` against the network and never open a real port (the one
-  exception is `TwoProgramsTests`, which starts both real programs on a free port of `127.0.0.1` with stand-in tools):
-  they build a temporary factory root with a fake `factory/tools/job.py` and a fake `claude` script on a test
+  real factory root, never start a real `claude`, `gh` or `git` against the network and never open a real port (the two
+  exceptions start real programs on a free port of `127.0.0.1`: `TwoProgramsTests`, with stand-in tools, and
+  `RemoteWorkerHttpsTests`): they build a temporary factory root with a fake `factory/tools/job.py` and a fake `claude` script on a test
   `PATH`, and host the app in memory. The in-memory harness is `tests/PRWatch.Tests/PrWatchFactory.cs` (own temp
   folder, `--TokenFile=<temp>/PRWatch/access-token`, `--environment=Production`, `Host: 127.0.0.1:8101`).
   Before the first `dotnet build` or `dotnet test` on a Mac (and after a RoomKit version bump), run
@@ -48,7 +49,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - **Access:** as RoomKit gives it: loopback only (`127.0.0.1:8101`, another port only with `--Port` in a `dev` build),
   `HostCheck`, the bearer token on every `/api/` path (token in `~/Library/Application Support/PRWatch/access-token`),
   reached from the iPhone through `tailscale serve` (`--TailnetHost`). `/api/worker` is the worker's alone: it refuses
-  every `Origin` and every `Host` but `127.0.0.1:<port>`. Never listen on `0.0.0.0` or a LAN address.
+  every `Origin` and every `Host` but `127.0.0.1:<port>`. Only with `--RemoteWorkers true` (command line only, needs
+  `--TailnetHost`) `/worker` replaces it, the one route that works without the token: it refuses every `Origin` and every
+  `Host` but the tailnet name, and takes a worker only by a signature of its paired key. The worker dials only the page
+  server on its machine or, once set, the HTTPS address (never with the token; an unusable address means no connection)
+  and listens on no port. Never listen on `0.0.0.0` or a LAN address.
 - **Safety rules** (reviewers enforce these; a change to any of them is high risk):
   - **Roots:** this fixed list in the code is complete; only the user adds a row. Below, "the root" is the root of the PR.
 
@@ -79,7 +84,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     lock whose marker names the current process) and the request files
     `factory/prs/<repo>-<n>/request.json` of the root (atomic write: temp file in the same folder, then rename; never through a
     symlink; written relative to no-follow folder handles). It never writes job records, backlogs, reviews, comments
-    or any file in a project repo or a root, the request files aside.
+    or any file in a project repo or a root, the request files aside. For a worker on another machine the worker's own
+    files are also `page-address.json` and `worker-key.pem`, the page server's `workers.json` (all `0600`, in a `0700` folder);
+    the page server never writes a state that a worker reported, and no key or pairing code is logged.
   - **Processes:** PRWatch runs exactly five programs: the page server only the worker (program 5), the worker only
     programs 1 to 4. Each has a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
@@ -291,5 +298,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   the `brakeWait` field of `/api/prs` and its texts.
 - [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and
   restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
+- [A worker on another machine](docs/remote-worker.md): the switch and the commands, pairing, the key and address
+  files, the `/worker` route, `/api/connection`, what stays in memory and the known gap until #114.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the
   load replay command.

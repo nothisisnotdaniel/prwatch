@@ -19,9 +19,10 @@ internal static class LinkSocket
     }
 
     /// <summary>The next message, or <c>null</c> when the connection is over: the other end closed it, or it sent a
-    /// message over <see cref="LinkProtocol.MaxMessageBytes"/> or one that <see cref="LinkJson"/> can't read, which
+    /// message over <paramref name="maxBytes"/> or one that <see cref="LinkJson"/> can't read, which
     /// closes it from here.</summary>
-    public static async Task<T?> ReadAsync<T>(WebSocket socket, CancellationToken cancellationToken)
+    public static async Task<T?> ReadAsync<T>(WebSocket socket, CancellationToken cancellationToken,
+        int maxBytes = LinkProtocol.MaxMessageBytes)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(socket);
@@ -42,7 +43,7 @@ internal static class LinkSocket
                 return null;
             }
 
-            if (message.Length + read.Count > LinkProtocol.MaxMessageBytes)
+            if (message.Length + read.Count > maxBytes)
             {
                 await CloseAsync(socket, WebSocketCloseStatus.MessageTooBig, cancellationToken);
                 return null;

@@ -1,0 +1,22 @@
+using System.Collections.Immutable;
+
+namespace PRWatch.Page;
+
+/// <summary>A paired worker: its public key (<see cref="Link.RemoteKeys.PublicText"/>) and its name.</summary>
+internal sealed record KnownWorker
+{
+    public required string Key { get; init; }
+
+    public required string Name { get; init; }
+}
+
+/// <summary>The paired workers. The page ends here: behind it is a file.</summary>
+internal interface IKnownWorkers
+{
+    /// <summary>The paired workers, none when none was ever paired, or <c>null</c> when that can't be told: then nobody
+    /// may pair or connect.</summary>
+    public ImmutableArray<KnownWorker>? Read();
+
+    /// <summary>Replaces the list; false when that failed.</summary>
+    public bool Save(ImmutableArray<KnownWorker> workers);
+}

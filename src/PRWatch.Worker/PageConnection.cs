@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using PRWatch.Link;
 
@@ -8,12 +9,22 @@ namespace PRWatch;
 /// <summary>The worker's end of the connection: one WebSocket to <c>GET /api/worker</c> of the page server on
 /// <c>127.0.0.1</c>, opened again <see cref="RetryDelay"/> after it ended or was refused. The access token is read from
 /// its file at each connect and goes only into the request's <c>Authorization</c> header: never into an argument or a
-/// log line.</summary>
+/// log line. With a page address in the data folder (<see cref="RemoteFiles"/>) it connects there instead and only there
+/// (<see cref="RemoteDial"/>, without the token), first after <see cref="RetryDelay"/> and then twice as long each time up
+/// to <see cref="MaxRetryDelay"/>. The address is read again every <see cref="AddressEvery"/>: a change ends the
+/// connection and the wait.</summary>
 internal sealed class PageConnection : IDisposable
 {
     public const int MaxTokenBytes = 4096;
 
     public static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
+
+    /// <summary>The longest wait before the next try with a set address.</summary>
+    public static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>With a connect of at most <see cref="ConnectTimeout"/> that a change cancels too, a changed address
+    /// counts within 10 s.</summary>
+    public static readonly TimeSpan AddressEvery = TimeSpan.FromSeconds(5);
 
     /// <summary>The longest wait for the page server's answer to a connect.</summary>
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
@@ -31,6 +42,11 @@ internal sealed class PageConnection : IDisposable
     private readonly ILogger log;
 
     private WebSocket? socket;
+
+    /// <summary>Where <see cref="socket"/> leads, or the last try went.</summary>
+    private PageTarget target = PageTarget.Loopback;
+
+    private TimeSpan delay = RetryDelay;
 
     /// <summary><paramref name="worker"/> is asked for at the first call, after the worker's services have
     /// started.</summary>
@@ -54,6 +70,14 @@ internal sealed class PageConnection : IDisposable
     /// version. Always <see cref="OpenAsync"/> in production.</summary>
     internal Func<Uri, string, string, CancellationToken, Task<WebSocket>> Open { get; init; } = OpenAsync;
 
+    /// <summary>The set address and the key; <c>null</c> only in tests of the connection on one machine.</summary>
+    internal RemoteFiles? Files { get; init; }
+
+    /// <summary>Test-only: opens the connection to a set address; always <see cref="RemoteDial.OpenAsync"/> in
+    /// production.</summary>
+    internal Func<PageAddress, string, CancellationToken, Task<WebSocket>> OpenRemote { get; init; } =
+        (address, version, cancellationToken) => RemoteDial.OpenAsync(address, version, null, cancellationToken);
+
     /// <summary>Returns once the page server has accepted this worker.</summary>
     public async Task ConnectAsync(CancellationToken cancellationToken)
     {
@@ -61,19 +85,29 @@ internal sealed class PageConnection : IDisposable
         while (true)
         {
             socket?.Dispose();
+            socket = null;
+            PageTarget next = ReadTarget();
+            if (next != target)
+            {
+                target = next;
+                delay = RetryDelay;
+                logged = false;
+            }
+
             socket = await TryConnectAsync(cancellationToken);
             if (socket is not null)
             {
+                delay = RetryDelay;
                 return;
             }
 
             if (!logged)
             {
                 logged = true;
-                log.LogWarning("Can't connect to the page server. Trying again every second.");
+                log.LogWarning("{Text}", FailureText());
             }
 
-            await Task.Delay(RetryDelay, time, cancellationToken);
+            await WaitAsync(cancellationToken);
         }
     }
 
@@ -87,8 +121,9 @@ internal sealed class PageConnection : IDisposable
             {
                 if (socket is { } open)
                 {
-                    await AnswerCallsAsync(open, cancellationToken);
-                    await Task.Delay(RetryDelay, time, cancellationToken);
+                    await WithTargetAsync(
+                        () => AnswerCallsAsync(open, cancellationToken), open.Abort, cancellationToken);
+                    await WaitAsync(cancellationToken);
                 }
 
                 await ConnectAsync(cancellationToken);
@@ -105,10 +140,82 @@ internal sealed class PageConnection : IDisposable
         socket?.Dispose();
     }
 
+    private PageTarget ReadTarget()
+    {
+        return Files?.ReadTarget() ?? PageTarget.Loopback;
+    }
+
+    private string FailureText()
+    {
+        return !target.IsSet ? "Can't connect to the page server. Trying again every second."
+            : target.Address is null ? "The set page address can't be used, so the worker connects to nothing."
+            : "Can't connect to the page server at the set address. Trying again.";
+    }
+
+    /// <summary>Waits before the next try: always <see cref="RetryDelay"/> without a set address. With one, each wait
+    /// without a connection in between is twice the last, and a changed address ends it.</summary>
+    private async Task WaitAsync(CancellationToken cancellationToken)
+    {
+        if (!target.IsSet)
+        {
+            await Task.Delay(RetryDelay, time, cancellationToken);
+            return;
+        }
+
+        TimeSpan left = delay;
+        delay = delay * 2 > MaxRetryDelay ? MaxRetryDelay : delay * 2;
+        while (left > TimeSpan.Zero && ReadTarget() == target)
+        {
+            TimeSpan step = left < AddressEvery ? left : AddressEvery;
+            await Task.Delay(step, time, cancellationToken);
+            left -= step;
+        }
+    }
+
+    /// <summary>Runs <paramref name="work"/> and calls <paramref name="changed"/> when the address in the data folder is
+    /// no longer the one in use.</summary>
+    private async Task WithTargetAsync(Func<Task> work, Action changed, CancellationToken cancellationToken)
+    {
+        if (Files is null)
+        {
+            await work();
+            return;
+        }
+
+        using CancellationTokenSource done = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task watching = WatchTargetAsync(changed, done.Token);
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            await done.CancelAsync();
+            await watching;
+        }
+    }
+
+    private async Task WatchTargetAsync(Action changed, CancellationToken done)
+    {
+        try
+        {
+            while (ReadTarget() == target)
+            {
+                await Task.Delay(AddressEvery, time, done);
+            }
+
+            changed();
+        }
+        catch (OperationCanceledException)
+        {
+            // The work is over.
+        }
+    }
+
     private async Task<WebSocket?> TryConnectAsync(CancellationToken cancellationToken)
     {
-        string? token = ReadToken();
-        if (token is null)
+        string? token = target.IsSet ? null : ReadToken();
+        if (token is null && target.Address is null)
         {
             return null;
         }
@@ -118,12 +225,43 @@ internal sealed class PageConnection : IDisposable
             timeout.Token, cancellationToken);
         try
         {
-            return await Open(address, token, version, either.Token);
+            WebSocket? opened = null;
+            await WithTargetAsync(async () => opened = token is not null
+                ? await Open(address, token, version, either.Token)
+                : await ConnectRemoteAsync(target, either.Token), either.Cancel, cancellationToken);
+            return opened;
         }
         catch (Exception exception) when (LinkSocket.IsConnectionEnd(exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
             return null;
+        }
+    }
+
+    /// <summary>An accepted connection to the set address, or <c>null</c>.</summary>
+    private async Task<WebSocket?> ConnectRemoteAsync(PageTarget remote, CancellationToken cancellationToken)
+    {
+        using ECDsa? key = Files?.ReadKey();
+        if (key is null || remote.Address is not { } page)
+        {
+            return null;
+        }
+
+        WebSocket next = await OpenRemote(page, version, cancellationToken);
+        bool accepted = false;
+        try
+        {
+            RemoteNews? news = await RemoteDial.ProveAsync(
+                next, page, key, remote.Name, version, RemotePurposes.Work, cancellationToken);
+            accepted = news is { State: RemoteStates.Accepted };
+            return accepted ? next : null;
+        }
+        finally
+        {
+            if (!accepted)
+            {
+                next.Dispose();
+            }
         }
     }
 
