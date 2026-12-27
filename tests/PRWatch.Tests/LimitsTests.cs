@@ -97,7 +97,7 @@ public sealed class LimitsTests
     [Fact]
     public void ABrake_BeatsTheUpdatersLock()
     {
-        LimitsView view = Limits.Build(Clear, CostLedger, On, UpdateLock.Updater, Now);
+        LimitsView view = Limits.Build(Clear, CostLedger, On, LockHolder.Updater, Now);
 
         Assert.Equal(Limits.Brake, view.Headline.State);
         Assert.Equal(TokenBrake.SevenDayCost, view.Headline.Reason);
@@ -106,7 +106,7 @@ public sealed class LimitsTests
     [Fact]
     public void TheUpdatersLock_WithoutABrake_IsUpdateLock()
     {
-        LimitsView view = Limits.Build(Clear, [], On, UpdateLock.Updater, Now);
+        LimitsView view = Limits.Build(Clear, [], On, LockHolder.Updater, Now);
 
         Assert.Equal(new LimitsHeadline { State = Limits.UpdateLock }, view.Headline);
     }
@@ -114,7 +114,7 @@ public sealed class LimitsTests
     [Fact]
     public void ARunsLock_WithoutABrake_IsRunning()
     {
-        LimitsView view = Limits.Build(Clear, [], On, UpdateLock.Run, Now);
+        LimitsView view = Limits.Build(Clear, [], On, LockHolder.Run, Now);
 
         Assert.Equal(new LimitsHeadline { State = Limits.Running }, view.Headline);
     }
@@ -149,14 +149,14 @@ public sealed class LimitsTests
             ],
         };
 
-        LimitsView view = Limits.Build(status, [], On with { Enabled = false }, UpdateLock.Run, Now);
+        LimitsView view = Limits.Build(status, [], On with { Enabled = false }, LockHolder.Run, Now);
 
         Assert.Equal(
             [
                 new LimitsBlocker { Code = Limits.Off },
                 new LimitsBlocker { Code = Limits.NeedsLogin },
                 new LimitsBlocker { Code = Limits.ClaudeNotFound },
-                new LimitsBlocker { Code = Limits.UpdateLock, Reason = UpdateLock.Run },
+                new LimitsBlocker { Code = Limits.UpdateLock, Reason = LockHolder.Run },
                 new LimitsBlocker { Code = Limits.RootError, Root = RootKinds.Game, Reason = StatusError.PollTimeout },
                 new LimitsBlocker
                 {
@@ -186,9 +186,9 @@ public sealed class LimitsTests
     [Fact]
     public void Blockers_NameTheUpdatersLock()
     {
-        LimitsView view = Limits.Build(Clear, [], On, UpdateLock.Updater, Now);
+        LimitsView view = Limits.Build(Clear, [], On, LockHolder.Updater, Now);
 
-        Assert.Equal([new LimitsBlocker { Code = Limits.UpdateLock, Reason = UpdateLock.Updater }], view.Blockers);
+        Assert.Equal([new LimitsBlocker { Code = Limits.UpdateLock, Reason = LockHolder.Updater }], view.Blockers);
     }
 
     [Fact]

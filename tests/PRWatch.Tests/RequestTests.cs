@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PRWatch.Page;
 
 namespace PRWatch.Tests;
 
@@ -946,7 +947,7 @@ public sealed class RequestTests
         };
         Settings settings = new();
 
-        JsonObject view = PrWatchApp.PrsView(status, settings);
+        JsonObject view = PrsView.Build(status, settings);
 
         JsonArray prs = view["prs"]!.AsArray();
         JsonObject claude = prs[0]!.AsObject();

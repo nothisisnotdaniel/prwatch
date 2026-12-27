@@ -777,7 +777,7 @@ public sealed class WatcherTests
 
         ReviewPick? pick = Watcher.Choose(status, settings, new HashSet<string>(), now);
 
-        Assert.Equal(!picked, Watcher.IsRequestUsed(status, pr));
+        Assert.Equal(!picked, PrRules.IsRequestUsed(status, pr));
         if (picked)
         {
             Assert.Equal(new ReviewPick("claude", "Alpha", 4, Sha, condition != "untrusted", "review"), pick);

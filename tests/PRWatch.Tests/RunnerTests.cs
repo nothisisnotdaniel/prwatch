@@ -1439,7 +1439,7 @@ public sealed class RunnerTests
 
         Assert.True(Directory.Exists(rig.Lock.Path));
         Assert.True(File.Exists(rig.Lock.MarkerPath));
-        Assert.Equal(UpdateLock.Run, rig.Watch.Status.Current.UpdateLock);
+        Assert.Equal(LockHolder.Run, rig.Watch.Status.Current.UpdateLock);
         if (!OperatingSystem.IsWindows())
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
@@ -1468,7 +1468,7 @@ public sealed class RunnerTests
 
         Assert.Empty(rig.Calls());
         Assert.False(rig.Runner.IsBusy);
-        Assert.Equal(UpdateLock.Updater, rig.Watch.Status.Current.UpdateLock);
+        Assert.Equal(LockHolder.Updater, rig.Watch.Status.Current.UpdateLock);
         Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-1"));
         Assert.Empty(rig.Watch.Ledger.Entries);
         Assert.Equal(["updater-file"], Directory.GetFileSystemEntries(rig.Lock.Path).Select(Path.GetFileName));
@@ -1536,12 +1536,12 @@ public sealed class RunnerTests
                 break;
         }
 
-        Assert.Equal(UpdateLock.Updater, rig.Lock.Holder());
+        Assert.Equal(LockHolder.Updater, rig.Lock.Holder());
         Assert.False(rig.Lock.Release());
         Assert.False(rig.Runner.TryStart(Alpha1));
 
         Assert.Empty(rig.Calls());
-        Assert.Equal(UpdateLock.Updater, rig.Watch.Status.Current.UpdateLock);
+        Assert.Equal(LockHolder.Updater, rig.Watch.Status.Current.UpdateLock);
         if (how == "file")
         {
             Assert.Equal("a file", File.ReadAllText(rig.Lock.Path));
@@ -1579,7 +1579,7 @@ public sealed class RunnerTests
         Assert.False(rig.Runner.IsBusy);
         Assert.Null(rig.Lock.Holder());
         Assert.False(Directory.Exists(rig.Lock.Path));
-        Assert.NotEqual(UpdateLock.Run, rig.Watch.Status.Current.UpdateLock);
+        Assert.NotEqual(LockHolder.Run, rig.Watch.Status.Current.UpdateLock);
         Assert.Equal(StatusError.RunFailed, rig.Watch.Status.Current.LastError?.Code);
         Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-1"));
         Assert.Empty(rig.Watch.Ledger.Entries);

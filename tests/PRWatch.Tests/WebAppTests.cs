@@ -1147,7 +1147,7 @@ public sealed partial class WebAppTests
         AssertMapKeys(app, "LimitBrakes", TokenBrake.Reasons);
         AssertMapKeys(app, "LimitUnits", TokenBrake.Reasons);
         AssertMapKeys(app, "SkipReasons", SkipStatus.Reasons);
-        AssertMapKeys(app, "LockHolders", UpdateLock.Holders);
+        AssertMapKeys(app, "LockHolders", LockHolder.All);
         AssertMapKeys(app, "StatusErrors", StatusError.PollCodes);
         Assert.Contains("  ready: \"Ready\",", app, StringComparison.Ordinal);
         Assert.Contains("  brake: \"Held: \",", app, StringComparison.Ordinal);

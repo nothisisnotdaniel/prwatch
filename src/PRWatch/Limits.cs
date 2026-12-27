@@ -123,11 +123,11 @@ internal static class Limits
                 Until = brake.Until,
             };
         }
-        else if (holder == PRWatch.UpdateLock.Updater)
+        else if (holder == LockHolder.Updater)
         {
             headline = new LimitsHeadline { State = UpdateLock };
         }
-        else if (holder == PRWatch.UpdateLock.Run)
+        else if (holder == LockHolder.Run)
         {
             headline = new LimitsHeadline { State = Running };
         }
@@ -139,10 +139,10 @@ internal static class Limits
         return new LimitsView { Headline = headline, Brakes = brakes, Blockers = blockers };
     }
 
-    /// <summary>The holder when it is one of <see cref="PRWatch.UpdateLock.Holders"/>, else <c>null</c>.</summary>
+    /// <summary>The holder when it is one of <see cref="LockHolder.All"/>, else <c>null</c>.</summary>
     private static string? UpdateLockHolder(string? holder)
     {
-        return holder is not null && PRWatch.UpdateLock.Holders.Contains(holder, StringComparer.Ordinal)
+        return holder is not null && LockHolder.All.Contains(holder, StringComparer.Ordinal)
             ? holder
             : null;
     }

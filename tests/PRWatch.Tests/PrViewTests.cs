@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PRWatch.Page;
 
 namespace PRWatch.Tests;
 
@@ -123,7 +124,7 @@ public sealed class PrViewTests
             }),
         };
 
-        JsonObject view = PrWatchApp.PrsView(status, new Settings());
+        JsonObject view = PrsView.Build(status, new Settings());
 
         JsonNode pr = Assert.Single(view["prs"]!.AsArray())!;
         Assert.Null(pr["run"]);
@@ -342,7 +343,7 @@ public sealed class PrViewTests
             }),
         };
 
-        JsonNode run = PrWatchApp.PrsView(status, new Settings { Roots = new() { Claude = new() { AutoReviewTrusted = state != "auto-off" } } })["prs"]![0]!["run"]!;
+        JsonNode run = PrsView.Build(status, new Settings { Roots = new() { Claude = new() { AutoReviewTrusted = state != "auto-off" } } })["prs"]![0]!["run"]!;
 
         Assert.Equal(failed, (bool)run["failed"]!);
         Assert.Equal(willRetry, (bool)run["willRetry"]!);
@@ -577,7 +578,7 @@ public sealed class PrViewTests
         PrStatus pr = Pr("Alpha", 1, trusted, round) with { Release = release };
 
         Assert.Contains(PrActions.Merge, PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } }));
-        Assert.Equal(release, (bool)PrWatchApp.PrsView(new Status { Prs = [pr] },
+        Assert.Equal(release, (bool)PrsView.Build(new Status { Prs = [pr] },
             new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } })["prs"]![0]!["release"]!);
     }
 
@@ -621,7 +622,7 @@ public sealed class PrViewTests
     {
         RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, NitsOnly = true };
 
-        JsonNode view = PrWatchApp.PrsView(new Status { Prs = [Pr("Alpha", 1, round: round)] }, new Settings())["prs"]![0]!;
+        JsonNode view = PrsView.Build(new Status { Prs = [Pr("Alpha", 1, round: round)] }, new Settings())["prs"]![0]!;
 
         Assert.False((bool)view["round"]!["nitsOnly"]!);
         Assert.Null(view["round"]!["nits"]);
@@ -689,7 +690,7 @@ public sealed class PrViewTests
 
         Assert.Equal(mergesAlone, PrRules.MergesAlone(pr, settings));
         Assert.Equal(offersMerge, PrActions.For(pr, settings).Contains(PrActions.Merge));
-        JsonNode view = PrWatchApp.PrsView(new Status { Prs = [pr] }, settings)["prs"]![0]!;
+        JsonNode view = PrsView.Build(new Status { Prs = [pr] }, settings)["prs"]![0]!;
         Assert.Equal(mergesAlone, (bool)view["mergesAlone"]!);
         Assert.Equal(roundKind == "low", (bool)view["round"]!["lowNitsOnly"]!);
     }
@@ -723,7 +724,7 @@ public sealed class PrViewTests
         Status status = new() { Prs = [pr with { Root = RootKinds.Game }, pr with { Root = RootKinds.Claude }] };
         Settings settings = new();
 
-        JsonArray prs = PrWatchApp.PrsView(status, settings)["prs"]!.AsArray();
+        JsonArray prs = PrsView.Build(status, settings)["prs"]!.AsArray();
 
         JsonObject claude = prs[0]!.AsObject();
         JsonObject game = prs[1]!.AsObject();
@@ -847,7 +848,7 @@ public sealed class PrViewTests
 
     private static JsonNode? BrakeWaitOf(Status status, BrakeStatus brake)
     {
-        return PrWatchApp.PrsView(status with { Brake = brake }, new Settings())["prs"]![0]!["brakeWait"];
+        return PrsView.Build(status with { Brake = brake }, new Settings())["prs"]![0]!["brakeWait"];
     }
 
     private static PrStatus Pr(string project, int number, bool trusted = true, RoundStatus? round = null)

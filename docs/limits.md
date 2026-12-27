@@ -47,8 +47,9 @@ brake list shows it.
 
 ## `GET /api/limits`
 
-Behind the bearer like every `/api/` path, `Cache-Control: no-store`. It reads `StatusStore`,
-`UsageLedger.Entries`, `SettingsStore`, `UpdateLock.Holder()` and the `TimeProvider`.
+Behind the bearer like every `/api/` path, `Cache-Control: no-store`. It reads the
+worker's state over the link (status with the update lock's holder, ledger entries, settings;
+[worker link](worker-link.md)) and the page's `TimeProvider`.
 
 ```json
 {
