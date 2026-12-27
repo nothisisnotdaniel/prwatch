@@ -109,7 +109,8 @@ internal static class PageRoutes
         int status = code switch
         {
             RequestErrors.Invalid => StatusCodes.Status400BadRequest,
-            RequestErrors.RootNotReady or RequestErrors.Stale or RequestErrors.BaseRefused =>
+            RequestErrors.RootNotReady or RequestErrors.Stale or RequestErrors.BaseRefused
+                or RequestErrors.RemoteTap or RequestErrors.KeyNotPrivate or RequestErrors.KeyInvalid =>
                 StatusCodes.Status409Conflict,
             RequestErrors.UnknownPr => StatusCodes.Status404NotFound,
             RequestErrors.WriteFailed => StatusCodes.Status500InternalServerError,

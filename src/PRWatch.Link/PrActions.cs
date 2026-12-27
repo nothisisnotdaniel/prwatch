@@ -17,7 +17,8 @@ internal static class PrActions
     public static readonly string[] All = [Consent, Review, Merge, Cancel];
 
     /// <summary>No tap while a request is waiting (a request a run already used, <c>requestUnused</c>, waits for
-    /// nothing: its PR gets the taps it would have without it). Otherwise <c>consent</c> for an untrusted author whose round
+    /// nothing: its PR gets the taps it would have without it, and so does one with an expired tap,
+    /// <c>requestExpired</c>). Otherwise <c>consent</c> for an untrusted author whose round
     /// is missing, not current or has no tests verdict; <c>review</c> for a trusted author while no run of the PR is
     /// going, when the head has no finished round (<see cref="RunJudge.IsFinished"/>) or the finished current round
     /// has the tests verdict exactly <c>fail</c> (ordinal; the web app labels it Review again, so a round that failed
@@ -46,7 +47,7 @@ internal static class PrActions
             return cancel && (pr.Request != Cancel || pr.RequestUnused) ? [Cancel] : [];
         }
 
-        if (pr.Request is not null && !pr.RequestUnused)
+        if (pr.Request is not null && !pr.RequestUnused && pr.RequestExpired is null)
         {
             return [];
         }

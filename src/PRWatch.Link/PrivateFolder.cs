@@ -16,11 +16,30 @@ internal enum PrivateEntry
     Read,
 }
 
+/// <summary>How a read through <see cref="PrivateFolder.ReadKey"/> ended.</summary>
+internal enum PrivateKeyRead
+{
+    /// <summary>Anything not named below: a link, another kind of file or folder, too many bytes, a call that failed,
+    /// or a platform without the checks.</summary>
+    Invalid,
+
+    /// <summary>There is truly no folder, or no entry of that name in a folder that passed the check.</summary>
+    Missing,
+
+    /// <summary>The folder or the file belongs to another account, gives group or others any permission, or can't be
+    /// opened for want of permission.</summary>
+    NotPrivate,
+
+    /// <summary>The bytes were read.</summary>
+    Read,
+}
+
 /// <summary>The files of PRWatch's data folder that decide who may connect to whom: the worker's key and page address,
 /// and the page server's list of paired workers. Every call opens the folder without following a link and checks on the
 /// descriptor that it is a real folder of the current user with mode <c>0700</c>; files are opened, made, replaced and
 /// removed relative to that descriptor. A file must be a regular one of the current user with mode <c>0600</c>, checked
-/// on its descriptor. macOS and Linux glibc x64/arm64 only; elsewhere everything is refused.</summary>
+/// on its descriptor. <see cref="ReadKey"/> alone reads a file that PRWatch didn't make, outside that folder, and says
+/// why it refused one. macOS and Linux glibc x64/arm64 only; elsewhere everything is refused.</summary>
 internal static class PrivateFolder
 {
     private const int TypeMask = 0xF000;
@@ -41,6 +60,13 @@ internal static class PrivateFolder
     private const int Enoent = 2;
 
     private const int Eintr = 4;
+
+    private const int Eperm = 1;
+
+    private const int Eacces = 13;
+
+    /// <summary>What group and others may do (<c>077</c>).</summary>
+    private const int OthersBits = 0x3F;
 
     private const int StatBufferBytes = 512;
 
@@ -73,8 +99,9 @@ internal static class PrivateFolder
         return InFolder(folder, _ => true, refused: false);
     }
 
-    /// <summary>False only when there is truly no entry at <c>&lt;folder&gt;/&lt;name&gt;</c>, whatever the folder's mode
-    /// and also when the folder is a link. The entry itself is never followed, so a dangling link is one.</summary>
+    /// <summary>False only when there is truly no entry at <c>&lt;folder&gt;/&lt;name&gt;</c>, whatever the folder's
+    /// mode and also when the folder is a link. The entry itself is never followed, so a dangling link is
+    /// one.</summary>
     public static bool HasEntry(string folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
@@ -101,6 +128,94 @@ internal static class PrivateFolder
             : InFolder(folder, descriptor => ReadIn(descriptor, name, max, out read), PrivateEntry.Refused);
         bytes = entry == PrivateEntry.Read ? read : [];
         return entry;
+    }
+
+    /// <summary>Reads a key file that another program made, at most <paramref name="max"/> bytes. Neither
+    /// <paramref name="folder"/> nor the file is followed when it is a link; kind, owner and mode of both are checked
+    /// on their open descriptors (<see cref="JudgeKeyEntry"/>).</summary>
+    public static PrivateKeyRead ReadKey(string folder, string name, int max, out byte[] bytes)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        bytes = [];
+        if (!Flags.Supported || !IsName(name) || max < 0)
+        {
+            return PrivateKeyRead.Invalid;
+        }
+
+        int opened = Open(folder, Flags.Directory | Flags.NoFollow | Flags.CloseOnExec, 0);
+        if (opened < 0)
+        {
+            return OpenFailure(Marshal.GetLastPInvokeError());
+        }
+
+        try
+        {
+            PrivateKeyRead judged = JudgeKeyDescriptor(opened, TypeDirectory);
+            return judged == PrivateKeyRead.Read ? ReadKeyIn(opened, name, max, out bytes) : judged;
+        }
+        finally
+        {
+            _ = Close(opened);
+        }
+    }
+
+    private static PrivateKeyRead ReadKeyIn(int folder, string name, int max, out byte[] bytes)
+    {
+        bytes = [];
+        int file = OpenAt(folder, name, Flags.NoFollow | Flags.NonBlock | Flags.CloseOnExec, 0);
+        if (file < 0)
+        {
+            return OpenFailure(Marshal.GetLastPInvokeError());
+        }
+
+        try
+        {
+            PrivateKeyRead judged = JudgeKeyDescriptor(file, TypeRegular);
+            if (judged != PrivateKeyRead.Read)
+            {
+                return judged;
+            }
+
+            if (ReadCapped(file, max) is not { } read)
+            {
+                return PrivateKeyRead.Invalid;
+            }
+
+            bytes = read;
+            return PrivateKeyRead.Read;
+        }
+        finally
+        {
+            _ = Close(file);
+        }
+    }
+
+    /// <summary>A link gives another error than a missing entry, a dangling one too.</summary>
+    private static PrivateKeyRead OpenFailure(int error)
+    {
+        return error switch
+        {
+            Enoent => PrivateKeyRead.Missing,
+            Eacces or Eperm => PrivateKeyRead.NotPrivate,
+            _ => PrivateKeyRead.Invalid,
+        };
+    }
+
+    private static PrivateKeyRead JudgeKeyDescriptor(int descriptor, int type)
+    {
+        return TryStat(descriptor, out int mode, out uint owner)
+            ? JudgeKeyEntry(mode, owner, GetEuid(), type == TypeDirectory)
+            : PrivateKeyRead.Invalid;
+    }
+
+    /// <summary>Whether a key file (or its folder) with this <c>st_mode</c> and <paramref name="owner"/> may be used by
+    /// the account <paramref name="self"/>: <see cref="PrivateKeyRead.Read"/>, or why not. The owner's own bits don't
+    /// matter, so <c>0400</c> is fine.</summary>
+    internal static PrivateKeyRead JudgeKeyEntry(int mode, uint owner, uint self, bool isFolder)
+    {
+        return (mode & TypeMask) != (isFolder ? TypeDirectory : TypeRegular) ? PrivateKeyRead.Invalid
+            : owner != self || (mode & OthersBits) != 0 ? PrivateKeyRead.NotPrivate
+            : PrivateKeyRead.Read;
     }
 
     /// <summary>Makes the new file <paramref name="name"/> with mode <c>0600</c>; false when anything is there
@@ -233,19 +348,21 @@ internal static class PrivateFolder
     /// this mode.</summary>
     private static bool Passes(int descriptor, int type, int mode)
     {
+        return TryStat(descriptor, out int bits, out uint owner)
+            && (bits & TypeMask) == type
+            && owner == GetEuid()
+            && (bits & ModeBits) == mode;
+    }
+
+    private static bool TryStat(int descriptor, out int mode, out uint owner)
+    {
         byte[] buffer = new byte[StatBufferBytes];
         int result = Flags.MacInode64Symbol ? FstatInode64(descriptor, buffer) : Fstat(descriptor, buffer);
-        if (result != 0)
-        {
-            return false;
-        }
-
-        int bits = Flags.ModeWidth == 2
+        mode = Flags.ModeWidth == 2
             ? BitConverter.ToUInt16(buffer, Flags.ModeOffset)
             : (int)BitConverter.ToUInt32(buffer, Flags.ModeOffset);
-        return (bits & TypeMask) == type
-            && BitConverter.ToUInt32(buffer, Flags.UidOffset) == GetEuid()
-            && (bits & ModeBits) == mode;
+        owner = BitConverter.ToUInt32(buffer, Flags.UidOffset);
+        return result == 0;
     }
 
     /// <summary>The file's bytes, or <c>null</c> when it holds more than <paramref name="max"/> or a read

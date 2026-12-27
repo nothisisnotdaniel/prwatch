@@ -185,6 +185,9 @@ const RequestErrors = {
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
   base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
   write_failed: "PRWatch could not save the request. Try again.",
+  remote_tap: "Not sent: the review worker runs on another machine, and PRWatch can't prove to it yet that a Merge or Consent tap comes from you.",
+  key_not_private: "Not sent: other accounts can open the Game Factory's signing key or its folder, or one of them isn't yours. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
+  key_invalid: "Not sent: the Game Factory's signing key can't be used. The key file or its folder is a link or damaged. Remove it, run `job.py pr key` in the Game Factory, then tap again.",
   worker_not_running: WorkerNotRunning,
   worker_no_answer: "The review worker didn't answer. Check the pull request before you tap again.",
 };
@@ -307,6 +310,12 @@ const BrakeWaitsNoTime = " waits for the brake.";
 
 // Shown for a request the last run already used (requestUnused): only a new tap sends it again.
 const RequestUnused = "The last run did not use this request. Tap again to send it once more.";
+
+// Shown for a signed tap that expired before a run used it (requestExpired), by the tap's name.
+const ExpiredTaps = {
+  merge: "Your Merge tap expired after 24 hours. Tap again if you still want it.",
+  consent: "Your Consent tap expired after 24 hours. Tap again if you still want it.",
+};
 
 // Why a PR waits for its review (waiting): the check before the run failed, or its root starts no runs yet.
 const Waitings = {
@@ -1124,7 +1133,7 @@ function outcomeNodes(pr) {
 
 // What happens after a failed review: nothing to say while a request waits or the base is refused.
 function failedNext(pr) {
-  if (pr.baseRefused === true || (pr.request && pr.requestUnused !== true)) {
+  if (pr.baseRefused === true || (pr.request && pr.requestUnused !== true && !pr.requestExpired)) {
     return "";
   }
   return pr.run.willRetry === true ? Texts.retries : Texts.waitsForTap;
@@ -1197,11 +1206,13 @@ function prRow(pr) {
   if (pr.baseRefused === true) {
     row.append(element("p", "pr-base", baseRefusedText(pr)));
   }
-  if (pr.waiting) {
+  if (pr.waiting && !pr.requestExpired) {
     row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
   }
   const brakeWait = brakeWaitText(pr.brakeWait);
-  if (pr.request && pr.baseRefused === true && pr.request !== "cancel") {
+  if (pr.requestExpired) {
+    row.append(element("p", "pr-request", textFor(ExpiredTaps, pr.requestExpired, Fallback)));
+  } else if (pr.request && pr.baseRefused === true && pr.request !== "cancel") {
     // The base line says why this request starts nothing.
   } else if (pr.request && brakeWait) {
     row.append(element("p", "pr-request pr-brake", brakeWait));

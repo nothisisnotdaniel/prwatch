@@ -126,8 +126,10 @@ internal sealed class PageConnection : IDisposable
             {
                 if (socket is { } open)
                 {
+                    // Taken now, for this connection: target changes while a call of it may still be carried out.
+                    TapOrigin origin = target.IsSet ? TapOrigin.Remote : TapOrigin.Local;
                     await WithTargetAsync(
-                        () => AnswerCallsAsync(open, cancellationToken), open.Abort, cancellationToken);
+                        () => AnswerCallsAsync(open, origin, cancellationToken), open.Abort, cancellationToken);
                     await WaitAsync(cancellationToken);
                 }
 
@@ -309,7 +311,7 @@ internal sealed class PageConnection : IDisposable
     }
 
     /// <summary>Answers each call in its own task, so a slow one holds up no other, until the connection ends.</summary>
-    private async Task AnswerCallsAsync(WebSocket open, CancellationToken cancellationToken)
+    private async Task AnswerCallsAsync(WebSocket open, TapOrigin origin, CancellationToken cancellationToken)
     {
         // Not disposed: an answer still on its way may use it after the connection ended.
         SemaphoreSlim sending = new(1, 1);
@@ -317,7 +319,8 @@ internal sealed class PageConnection : IDisposable
         {
             while (await LinkSocket.ReadAsync<LinkCall>(open, cancellationToken) is { } call)
             {
-                _ = Task.Run(() => AnswerAsync(open, call, sending, cancellationToken), CancellationToken.None);
+                _ = Task.Run(
+                    () => AnswerAsync(open, call, origin, sending, cancellationToken), CancellationToken.None);
             }
         }
         catch (Exception exception) when (LinkSocket.IsConnectionEnd(exception))
@@ -330,13 +333,13 @@ internal sealed class PageConnection : IDisposable
         }
     }
 
-    private async Task AnswerAsync(WebSocket open, LinkCall call, SemaphoreSlim sending,
+    private async Task AnswerAsync(WebSocket open, LinkCall call, TapOrigin origin, SemaphoreSlim sending,
         CancellationToken cancellationToken)
     {
         LinkAnswer answer;
         try
         {
-            answer = await AskWorkerAsync(call);
+            answer = await AskWorkerAsync(call, origin);
         }
         catch (Exception)
         {
@@ -363,12 +366,17 @@ internal sealed class PageConnection : IDisposable
         }
     }
 
-    private async Task<LinkAnswer> AskWorkerAsync(LinkCall call)
+    /// <summary>Hands the call to the worker, a tap with where it came from. A link that can't take that gets the tap
+    /// without it, which counts as remote.</summary>
+    private async Task<LinkAnswer> AskWorkerAsync(LinkCall call, TapOrigin origin)
     {
         IWorkerLink link = worker();
         if (call.Request is { } request)
         {
-            return new LinkAnswer { Id = call.Id, Request = await link.SubmitRequestAsync(request) };
+            RequestAnswer answer = link is ITapLink taps
+                ? await taps.SubmitRequestAsync(request, origin)
+                : await link.SubmitRequestAsync(request);
+            return new LinkAnswer { Id = call.Id, Request = answer };
         }
 
         return call.Settings is { } settings

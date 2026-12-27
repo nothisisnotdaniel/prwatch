@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using PRWatch.Link;
 
@@ -5,7 +6,7 @@ namespace PRWatch;
 
 /// <summary>The worker's end of <see cref="IWorkerLink"/>: it reads the stores, the update lock and the roots at each
 /// call, and makes every check of a command itself, whatever the page checked.</summary>
-internal sealed class WorkerLink : IWorkerLink
+internal sealed class WorkerLink : ITapLink
 {
     private readonly SettingsStore settings;
 
@@ -39,9 +40,15 @@ internal sealed class WorkerLink : IWorkerLink
     public Task<WorkerState> GetStateAsync()
     {
         Settings current = settings.Current;
+        Status stored = status.Current;
+        DateTimeOffset now = time.GetUtcNow();
         return Task.FromResult(new WorkerState
         {
-            Status = status.Current with { UpdateLock = updateLock.Holder() },
+            Status = stored with
+            {
+                UpdateLock = updateLock.Holder(),
+                Prs = [.. stored.Prs.Select(pr => pr with { RequestExpired = PrRules.ExpiredTap(stored, pr, now) })],
+            },
             Settings = current,
             Ledger = ledger.Entries,
             Roots = ReadRoots(current),
@@ -50,8 +57,13 @@ internal sealed class WorkerLink : IWorkerLink
 
     public Task<RequestAnswer> SubmitRequestAsync(RequestCommand command)
     {
+        return SubmitRequestAsync(command, TapOrigin.Remote);
+    }
+
+    public Task<RequestAnswer> SubmitRequestAsync(RequestCommand command, TapOrigin origin)
+    {
         ArgumentNullException.ThrowIfNull(command);
-        return Task.FromResult(Submit(command));
+        return Task.FromResult(Submit(command, origin));
     }
 
     public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
@@ -64,10 +76,11 @@ internal sealed class WorkerLink : IWorkerLink
     /// valid path, or a project outside that root's list), refuses a root whose argv is not pinned
     /// (<c>root_not_ready</c>; both kinds of the table are pinned, so only a future row gets it), finds the PR among
     /// that root's PRs of the last poll (<c>unknown_pr</c>) with the head the user saw (<c>stale_request</c>) and a
-    /// base PRWatch reviews (<c>base_refused</c>, a cancel needs none), writes the request file under that root only
-    /// (<c>write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the clock's time) in the
-    /// status and, while <c>enabled</c> is on, has the watcher poll at once.</summary>
-    private RequestAnswer Submit(RequestCommand command)
+    /// base PRWatch reviews (<c>base_refused</c>, a cancel needs none), reads the signing key for a tap that needs one
+    /// (<c>remote_tap</c>, <c>key_not_private</c>, <c>key_invalid</c>; <see cref="RequestSigner"/>), writes the request
+    /// file under that root only (<c>write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the
+    /// clock's time) in the status and, while <c>enabled</c> is on, has the watcher poll at once.</summary>
+    private RequestAnswer Submit(RequestCommand command, TapOrigin origin)
     {
         Settings current = settings.Current;
         PrRequest? request = RequestWriter.Parse(command.Action, command.Body, kind =>
@@ -100,13 +113,70 @@ internal sealed class WorkerLink : IWorkerLink
             return Refused(RequestErrors.BaseRefused);
         }
 
-        if (!RequestWriter.Write(root, request))
+        PrivateKeyRead read = PrivateKeyRead.Missing;
+        byte[] key = [];
+        if (RequestSigner.Covers(request))
         {
-            return Refused(RequestErrors.WriteFailed);
+            read = RequestSigner.ReadKey(root, out key);
         }
 
-        watcher.NoteRequest(request);
-        DateTimeOffset tappedAt = time.GetUtcNow();
+        try
+        {
+            string? refusal = read switch
+            {
+                PrivateKeyRead.Missing => null,
+                _ when origin != TapOrigin.Local => RequestErrors.RemoteTap,
+                PrivateKeyRead.Read => null,
+                PrivateKeyRead.NotPrivate => RequestErrors.KeyNotPrivate,
+                _ => RequestErrors.KeyInvalid,
+            };
+            if (refusal is not null)
+            {
+                return Refused(refusal);
+            }
+
+            if (!Store(root, request, read == PrivateKeyRead.Read ? key : null))
+            {
+                return Refused(RequestErrors.WriteFailed);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+
+        if (settings.Current.Enabled)
+        {
+            watcher.PollSoon();
+        }
+
+        return new RequestAnswer { Accepted = request };
+    }
+
+    /// <summary>Writes the request file, signed when there is a <paramref name="key"/>, and records the tap; false when
+    /// the file can't be written. The file and the stored tap share one clock read, and the watcher removes no request
+    /// file meanwhile (<see cref="Watcher.RequestGate"/>).</summary>
+    private bool Store(string root, PrRequest request, byte[]? key)
+    {
+        lock (watcher.RequestGate)
+        {
+            DateTimeOffset tappedAt = time.GetUtcNow();
+            byte[] bytes = key is null
+                ? RequestWriter.FileBytes(request)
+                : RequestSigner.SignedFile(key, request, tappedAt);
+            if (!RequestWriter.Write(root, request, bytes))
+            {
+                return false;
+            }
+
+            watcher.NoteRequest(request);
+            RecordTap(request, tappedAt, key is null ? null : tappedAt + RequestWriter.SignedLifetime);
+            return true;
+        }
+    }
+
+    private void RecordTap(PrRequest request, DateTimeOffset tappedAt, DateTimeOffset? expiresAt)
+    {
         status.Update(previous => previous with
         {
             Prs = [.. previous.Prs.Select(item =>
@@ -121,14 +191,9 @@ internal sealed class WorkerLink : IWorkerLink
                     Action = request.Action,
                     HeadSha = request.HeadSha,
                     At = tappedAt,
+                    ExpiresAt = expiresAt,
                 }),
         });
-        if (settings.Current.Enabled)
-        {
-            watcher.PollSoon();
-        }
-
-        return new RequestAnswer { Accepted = request };
     }
 
     /// <summary>Checks and saves the settings in the body (<c>invalid_settings</c> with the invalid fields, none for a

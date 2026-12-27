@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,8 +10,9 @@ namespace PRWatch;
 /// <c>factory/prs/&lt;repo&gt;-&lt;n&gt;/request.json</c> (<c>{"action","headSha","consent"}</c>, <c>0600</c>)
 /// atomically through no-follow folder descriptors (<see cref="FolderHandleWriter"/>): never through a symlink,
 /// only directly inside <c>&lt;root&gt;/factory/prs/</c> of the request's own root, missing folders created as
-/// <c>0700</c>. Only the checked number and the project matched against that root's discovered list shape the
-/// path.</summary>
+/// <c>0700</c>. A signed request has three more keys (<see cref="SignedFileBytes"/>). It also removes a signed request
+/// file that has expired (<see cref="RemoveExpired"/>), and no other. Only the checked number and the project matched
+/// against that root's discovered list shape the path.</summary>
 internal static class RequestWriter
 {
     public const int MaxBodyBytes = RequestCommand.MaxBodyBytes;
@@ -24,6 +26,13 @@ internal static class RequestWriter
     public const string Merge = "merge";
 
     public const string Cancel = "cancel";
+
+    /// <summary>How long the Game Factory accepts a signed request.</summary>
+    public static readonly TimeSpan SignedLifetime = TimeSpan.FromHours(24);
+
+    private const string IssuedAtFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+
+    private static readonly string[] SignedKeys = ["action", "headSha", "consent", "issuedAt", "nonce", "mac"];
 
     private static readonly string[] BaseKeys = ["root", "project", "number", "headSha"];
 
@@ -111,13 +120,38 @@ internal static class RequestWriter
     public static byte[] FileBytes(PrRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        JsonObject file = new()
+        return Encoding.UTF8.GetBytes(Unsigned(request).ToJsonString());
+    }
+
+    /// <summary>The bytes of a signed file: the three keys of <see cref="FileBytes"/> and <c>issuedAt</c>,
+    /// <c>nonce</c> and <c>mac</c>.</summary>
+    public static byte[] SignedFileBytes(PrRequest request, string issuedAt, string nonce, string mac)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(issuedAt);
+        ArgumentNullException.ThrowIfNull(nonce);
+        ArgumentNullException.ThrowIfNull(mac);
+        JsonObject file = Unsigned(request);
+        file["issuedAt"] = issuedAt;
+        file["nonce"] = nonce;
+        file["mac"] = mac;
+        return Encoding.UTF8.GetBytes(file.ToJsonString());
+    }
+
+    /// <summary><paramref name="time"/> as <c>issuedAt</c>: UTC, whole seconds.</summary>
+    public static string IssuedAt(DateTimeOffset time)
+    {
+        return time.UtcDateTime.ToString(IssuedAtFormat, CultureInfo.InvariantCulture);
+    }
+
+    private static JsonObject Unsigned(PrRequest request)
+    {
+        return new JsonObject
         {
             ["action"] = request.Action,
             ["headSha"] = request.HeadSha,
             ["consent"] = request.Consent,
         };
-        return Encoding.UTF8.GetBytes(file.ToJsonString());
     }
 
     /// <summary>The request file's path for <paramref name="request"/> under <paramref name="root"/>.</summary>
@@ -125,7 +159,7 @@ internal static class RequestWriter
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(request);
-        return Path.Combine(root, "factory", "prs", FolderName(request), FileName);
+        return Path.Combine(root, "factory", "prs", PrRules.PrFolder(request.Project, request.Number), FileName);
     }
 
     /// <summary>Test-only: called with <c>"folders-open"</c> once every folder is open and with
@@ -136,22 +170,30 @@ internal static class RequestWriter
     /// production, where the OS and architecture decide.</summary>
     internal static bool? PlatformSupportedOverride { get; set; }
 
-    /// <summary>Writes the request file through no-follow folder descriptors (<see cref="FolderHandleWriter"/>), so
-    /// a symlink swapped in at any path component during the write can't redirect it; <c>false</c> (nothing
-    /// written, no link's target changed) when <c>factory/</c>, <c>factory/prs/</c>, the PR folder or the file is a
-    /// symlink, when the folder name is not a single component directly inside <c>&lt;root&gt;/factory/prs/</c>,
-    /// on a platform other than macOS or Linux glibc x64/arm64, or when the write fails.</summary>
+    /// <summary>Writes the unsigned form of <paramref name="request"/>
+    /// (<see cref="Write(string, PrRequest, byte[])"/>).</summary>
     public static bool Write(string root, PrRequest request)
+    {
+        return Write(root, request, FileBytes(request));
+    }
+
+    /// <summary>Writes <paramref name="bytes"/> as the request file through no-follow folder descriptors (<see
+    /// cref="FolderHandleWriter"/>), so a symlink swapped in at any path component during the write can't redirect it;
+    /// <c>false</c> (nothing written, no link's target changed) when <c>factory/</c>, <c>factory/prs/</c>, the PR
+    /// folder or the file is a symlink, when the folder name is not a single component directly inside
+    /// <c>&lt;root&gt;/factory/prs/</c>, on a platform other than macOS or Linux glibc x64/arm64, or when the write
+    /// fails.</summary>
+    public static bool Write(string root, PrRequest request, byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(request);
-        byte[] bytes = FileBytes(request);
+        ArgumentNullException.ThrowIfNull(bytes);
         if (bytes.Length > MaxFileBytes || !(PlatformSupportedOverride ?? FolderHandleWriter.IsSupported))
         {
             return false;
         }
 
-        string name = FolderName(request);
+        string name = PrRules.PrFolder(request.Project, request.Number);
         if (!IsSingleComponent(name))
         {
             return false;
@@ -168,16 +210,70 @@ internal static class RequestWriter
         }
     }
 
+    /// <summary>Removes the PR's request file when it is a regular file in the signed form whose own <c>issuedAt</c> is
+    /// more than <see cref="SignedLifetime"/> before <paramref name="now"/>; true when it was removed. Anything else
+    /// there stays, and a failure is only false. <paramref name="beforeRemove"/> is a test's step between the check and
+    /// the removal.</summary>
+    public static bool RemoveExpired(string root, string project, int number, DateTimeOffset now, Action? beforeRemove)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(project);
+        string name = PrRules.PrFolder(project, number);
+        if (!IsSingleComponent(name))
+        {
+            return false;
+        }
+
+        try
+        {
+            return FolderHandleWriter.RemoveIf(root, ["factory", "prs", name], FileName, MaxFileBytes, bytes =>
+            {
+                if (!IsExpired(bytes, now))
+                {
+                    return false;
+                }
+
+                beforeRemove?.Invoke();
+                return true;
+            });
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsExpired(byte[] bytes, DateTimeOffset now)
+    {
+        if (bytes.Length > MaxFileBytes)
+        {
+            return false;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(bytes);
+            JsonElement top = document.RootElement;
+            return top.ValueKind == JsonValueKind.Object
+                && top.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal)
+                    .SequenceEqual(SignedKeys.Order(StringComparer.Ordinal), StringComparer.Ordinal)
+                && top.GetProperty("issuedAt") is { ValueKind: JsonValueKind.String } value
+                && DateTimeOffset.TryParseExact(value.GetString(), IssuedAtFormat, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out DateTimeOffset issuedAt)
+                && now - issuedAt > SignedLifetime;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            // InvalidOperationException: a string that is no valid text.
+            return false;
+        }
+    }
+
     /// <summary>True for a name that is one path component: not empty, <c>.</c> or <c>..</c>, without <c>/</c>
     /// or NUL.</summary>
     private static bool IsSingleComponent(string name)
     {
         return name.Length > 0 && name != "." && name != ".." && !name.Contains('/', StringComparison.Ordinal)
             && !name.Contains('\0', StringComparison.Ordinal);
-    }
-
-    private static string FolderName(PrRequest request)
-    {
-        return PrRules.PrFolder(request.Project, request.Number);
     }
 }

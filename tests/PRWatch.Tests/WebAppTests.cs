@@ -373,7 +373,9 @@ public sealed partial class WebAppTests
         string row = Body(app, "function prRow(pr)");
         Assert.Contains(
             "const brakeWait = brakeWaitText(pr.brakeWait);\n"
-            + "  if (pr.request && pr.baseRefused === true && pr.request !== \"cancel\") {\n"
+            + "  if (pr.requestExpired) {\n"
+            + "    row.append(element(\"p\", \"pr-request\", textFor(ExpiredTaps, pr.requestExpired, Fallback)));\n"
+            + "  } else if (pr.request && pr.baseRefused === true && pr.request !== \"cancel\") {\n"
             + "    // The base line says why this request starts nothing.\n"
             + "  } else if (pr.request && brakeWait) {\n"
             + "    row.append(element(\"p\", \"pr-request pr-brake\", brakeWait));\n"
@@ -621,7 +623,7 @@ public sealed partial class WebAppTests
             app, StringComparison.Ordinal);
         AssertMapHas(app, "Waitings", PrWaiting.All);
         Assert.Contains(
-            "  if (pr.waiting) {\n"
+            "  if (pr.waiting && !pr.requestExpired) {\n"
             + "    row.append(element(\"p\", \"pr-waiting\", textFor(Waitings, pr.waiting, Fallback)));\n"
             + "  }\n",
             app, StringComparison.Ordinal);

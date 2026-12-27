@@ -211,6 +211,36 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
         IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         WorkerServices.Add(services, configuration, DataFolder, toolPath: null);
         services.AddSingleton<IRepositoryCheck>(new FakeRepositoryCheck());
+        services.Remove(services.Single(service => service.ServiceType == typeof(IWorkerLink)));
+        services.AddSingleton<IWorkerLink>(
+            provider => new LocalTaps(ActivatorUtilities.CreateInstance<WorkerLink>(provider)));
+    }
+
+    /// <summary>Stands for the connection from the page server on the worker's machine: here the page calls the worker
+    /// directly, and a tap without a connection would count as remote.</summary>
+    private sealed class LocalTaps : IWorkerLink
+    {
+        private readonly ITapLink worker;
+
+        public LocalTaps(ITapLink worker)
+        {
+            this.worker = worker;
+        }
+
+        public Task<WorkerState> GetStateAsync()
+        {
+            return worker.GetStateAsync();
+        }
+
+        public Task<RequestAnswer> SubmitRequestAsync(RequestCommand command)
+        {
+            return worker.SubmitRequestAsync(command, TapOrigin.Local);
+        }
+
+        public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
+        {
+            return worker.ChangeSettingsAsync(command);
+        }
     }
 
     /// <summary>The forced stall on the build thread: waits until Dispose or the grace after the timeout releases
