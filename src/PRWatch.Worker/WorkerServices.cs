@@ -36,6 +36,13 @@ internal static class WorkerServices
         services.AddSingleton(_ => PollRunner.FromConfiguration(configuration));
         services.TryAddSingleton<IRepositoryCheck>(provider =>
             new RepositoryCheck(provider.GetRequiredService<TimeProvider>(), searchPath));
+        services.TryAddSingleton<IGitHubCalls>(provider =>
+            new GitHubCalls(provider.GetRequiredService<TimeProvider>(), searchPath));
+        services.TryAddSingleton<IReviewTag>(provider => new ReviewTag(
+            folder,
+            provider.GetRequiredService<IGitHubCalls>(),
+            provider.GetRequiredService<TimeProvider>(),
+            Environment.MachineName));
         services.TryAddSingleton<IReviewRunner>(provider => new ClaudeReviewRunner(
             provider.GetRequiredService<SettingsStore>(),
             provider.GetRequiredService<StatusStore>(),

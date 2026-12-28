@@ -1113,7 +1113,8 @@ public sealed class RunnerTests
         }
 
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Watch.Tag, rig.Runner,
+            rig.Watch.Ledger, rig.Watch.Clock);
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
         await watcher.PollOnceAsync(CancellationToken.None);
         await rig.WaitForEnd("claude/Alpha-1");
@@ -1154,7 +1155,8 @@ public sealed class RunnerTests
         string before = rig.Watch.Status.Current.Login.State;
 
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Watch.Tag, rig.Runner,
+            rig.Watch.Ledger, rig.Watch.Clock);
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
         await watcher.PollOnceAsync(CancellationToken.None);
         await WatcherRig.WaitFor(() => Task.FromResult(rig.Watch.Status.Current.PlanUsage is not null),
@@ -1411,7 +1413,8 @@ public sealed class RunnerTests
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1, request: "review")]);
         rig.Watch.Check.Answer = _ => PrWaiting.Unreachable;
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Watch.Tag, rig.Runner,
+            rig.Watch.Ledger, rig.Watch.Clock);
 
         await watcher.PollOnceAsync(CancellationToken.None);
 

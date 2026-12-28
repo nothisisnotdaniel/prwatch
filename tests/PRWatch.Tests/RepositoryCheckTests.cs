@@ -131,7 +131,8 @@ public sealed class RepositoryCheckTests : IDisposable
         using WatcherRig rig = new();
         WriteGitFolder(Path.Combine(rig.Root, "Alpha", ".git"));
         rig.Output([WatcherRig.Pr("Alpha", 1, request: "review")]);
-        using Watcher watcher = new(rig.Settings, rig.Status, rig.Poller(), NewCheck(), rig.Runner, rig.Ledger, clock);
+        using Watcher watcher = new(
+            rig.Settings, rig.Status, rig.Poller(), NewCheck(), rig.Tag, rig.Runner, rig.Ledger, clock);
 
         await watcher.PollOnceAsync(CancellationToken.None);
 

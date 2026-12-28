@@ -161,6 +161,49 @@ internal static class FolderHandleWriter
         }
     }
 
+    /// <summary>Deletes the regular file <c>&lt;root&gt;/&lt;folders…&gt;/&lt;fileName&gt;</c>, every folder below the root
+    /// opened no-follow. True also when the file or a folder isn't there; false when a folder is a symlink or not a
+    /// folder, when the entry is anything but a regular file, or when a call fails.</summary>
+    public static bool Delete(string root, string[] folders, string fileName)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(folders);
+        ArgumentNullException.ThrowIfNull(fileName);
+        if (!Flags.Supported)
+        {
+            return false;
+        }
+
+        int folder = Open(root, Flags.ReadOnly | Flags.Directory | Flags.CloseOnExec, 0);
+        if (folder < 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            foreach (string name in folders)
+            {
+                int next = OpenFolder(folder, name);
+                if (next < 0)
+                {
+                    return Marshal.GetLastPInvokeError() == Enoent;
+                }
+
+                _ = Close(folder);
+                folder = next;
+            }
+
+            // unlinkat never follows a link; the check only keeps another kind of entry where it is.
+            return IsMissingOrRegular(folder, fileName)
+                && (UnlinkAt(folder, fileName, 0) == 0 || Marshal.GetLastPInvokeError() == Enoent);
+        }
+        finally
+        {
+            _ = Close(folder);
+        }
+    }
+
     /// <summary>Reads at most <paramref name="max"/> bytes of <c>&lt;folder&gt;/&lt;fileName&gt;</c> without following
     /// a symlink at either: the folder is opened with <c>O_NOFOLLOW | O_DIRECTORY</c>, the file relative to it with
     /// <c>O_NOFOLLOW | O_NONBLOCK</c> (a FIFO never blocks) and only when its name is a regular file

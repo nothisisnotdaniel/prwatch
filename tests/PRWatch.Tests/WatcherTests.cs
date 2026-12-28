@@ -540,7 +540,7 @@ public sealed class WatcherTests
         await rig.Poll();
 
         ReviewPick call = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 5, Sha, true, null), call);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 5, Sha, true, null, Url: WatcherRig.Url(5)), call);
         Assert.Equal(["claude/Alpha-5"], rig.Status.Current.Runs.Keys);
     }
 
@@ -833,7 +833,7 @@ public sealed class WatcherTests
         await rig.Poll();
 
         ReviewPick first = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Sha, false, "review"), first);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Sha, false, "review", Url: WatcherRig.Url(1)), first);
         Assert.Equal("review", rig.Status.Current.Runs["claude/Alpha-1"].Request);
         EndRun(rig, "claude/Alpha-1");
         for (int poll = 0; poll < 3; poll++)
@@ -892,7 +892,8 @@ public sealed class WatcherTests
         await rig.Poll();
 
         Assert.Equal(2, rig.Runner.Calls.Count);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaB, false, "review"), rig.Runner.Calls[1]);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaB, false, "review", Url: WatcherRig.Url(1)),
+            rig.Runner.Calls[1]);
     }
 
     [Fact]

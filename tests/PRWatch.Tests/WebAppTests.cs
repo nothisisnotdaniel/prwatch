@@ -616,15 +616,29 @@ public sealed partial class WebAppTests
             + "  timeout: \"Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.\",\n"
             + "  login_check_failed: \"Waiting: the GitHub login check failed. Check `gh auth status`. PRWatch tries again"
             + " at a later poll.\",\n"
+            + "  tag_failed: \"Waiting: the tag on GitHub couldn't be read or set. PRWatch tries again at a later"
+            + " poll.\",\n"
             + "  root_not_ready: \"Reviews of this root start once its permission lists are pinned\",\n"
             + "};",
             app, StringComparison.Ordinal);
-        AssertMapHas(app, "Waitings", PrWaiting.All);
-        Assert.Contains(
-            "  if (pr.waiting && !pr.requestExpired) {\n"
-            + "    row.append(element(\"p\", \"pr-waiting\", textFor(Waitings, pr.waiting, Fallback)));\n"
-            + "  }\n",
-            app, StringComparison.Ordinal);
+        AssertMapHas(app, "Waitings", PrWaiting.All.Except([PrWaiting.Tagged, PrWaiting.ReviewedElsewhere]));
+        // The two texts with a machine's name; the page server sends no name that RemoteForms.IsName refuses.
+        AssertFlat("const OtherMachine = \"another machine\";", app);
+        AssertFlat(
+            "const machine = typeof pr.waitingOn === \"string\" && pr.waitingOn ? pr.waitingOn : OtherMachine;"
+            + "if (pr.waiting === \"tagged\") {"
+            + "return `Waiting: ${machine} is working on this pull request.`; }"
+            + "if (pr.waiting === \"reviewed_elsewhere\") {"
+            + "return `Reviewed by ${machine}. Tap Review to review it here too.`; }"
+            + "return textFor(Waitings, pr.waiting, Fallback);",
+            Body(app, "function waitingText(pr)"));
+        AssertFlat("if (showsWaiting(pr)) { row.append(element(\"p\", \"pr-waiting\", waitingText(pr))); }", app);
+        // Not beside an expired tap, and no "Tap Review" once that tap is pending.
+        AssertFlat(
+            "const pending = pr.request && pr.requestUnused !== true;"
+            + "return Boolean(pr.waiting) && !pr.requestExpired"
+            + "&& !(pr.waiting === \"reviewed_elsewhere\" && pending);",
+            Body(app, "function showsWaiting(pr)"));
         Assert.Contains("node.textContent = text;", app, StringComparison.Ordinal);
     }
 
@@ -642,6 +656,8 @@ public sealed partial class WebAppTests
         AssertMapHas(app, "LoginStates", LoginStatus.LoginStates);
         AssertMapHas(app, "SkipReasons", SkipStatus.Reasons);
         AssertMapHas(app, "RunResults", RunStatus.Results);
+        // Also the end of a run that was killed for its tag, while PRWatch goes on.
+        AssertFlat("stopped: \"was stopped before it finished\",", app);
         AssertMapHas(app, "Stages", PrRules.Stages);
         AssertMapHas(app, "TestResults", PrRules.TestResults);
         AssertMapHas(app, "Requests", PrRules.Requests);

@@ -195,9 +195,14 @@ internal sealed record PrStatus
     /// <c>status.json</c> never holds one. The PR is then judged as if it had no request.</summary>
     public string? RequestExpired { get; init; }
 
-    /// <summary>Why the PR waits: the code of its last failed <see cref="IRepositoryCheck"/> (one of
+    /// <summary>Why the PR waits: the code of its last failed check or claim before a run (one of
     /// <see cref="PrWaiting.All"/>), or <c>null</c>.</summary>
     public string? Waiting { get; init; }
+
+    /// <summary>The name of the machine the PR waits for (<see cref="PrWaiting.Tagged"/>) or that reviewed it
+    /// (<see cref="PrWaiting.ReviewedElsewhere"/>); <c>null</c> when there is none that may be shown
+    /// (<see cref="PRWatch.Link.RemoteForms.IsName"/>).</summary>
+    public string? WaitingOn { get; init; }
 
     public RoundStatus? Round { get; init; }
 
@@ -246,7 +251,8 @@ internal sealed record ReuseStatus
     public IReadOnlyList<string> Reasons { get; init; } = [];
 }
 
-/// <summary>Why a PR that needs a run waits: the fixed codes of a failed <see cref="IRepositoryCheck"/>.</summary>
+/// <summary>Why a PR that needs a run waits: the fixed codes of a failed <see cref="IRepositoryCheck"/> or of a claim that
+/// <see cref="IReviewTag"/> did not give.</summary>
 internal static class PrWaiting
 {
     public const string Unreachable = "unreachable";
@@ -257,7 +263,17 @@ internal static class PrWaiting
     /// GitHub API outage causes as well as a bad login.</summary>
     public const string LoginCheckFailed = "login_check_failed";
 
-    public static readonly string[] All = [Unreachable, Timeout, LoginCheckFailed];
+    /// <summary>The PR could not be tagged on GitHub, or its tag could not be read.</summary>
+    public const string TagFailed = "tag_failed";
+
+    /// <summary>Another machine's tag is on the PR.</summary>
+    public const string Tagged = "tagged";
+
+    /// <summary>Another machine has reviewed this head.</summary>
+    public const string ReviewedElsewhere = "reviewed_elsewhere";
+
+    public static readonly string[] All =
+        [Unreachable, Timeout, LoginCheckFailed, TagFailed, Tagged, ReviewedElsewhere];
 
     /// <summary>The waiting code <c>/api/prs</c> shows for every PR of a kind whose argv is not pinned
     /// (<see cref="RootKinds.IsReady"/>; both kinds of the table are pinned, so only a future row shows it); never
@@ -892,6 +908,7 @@ internal static partial class PrRules
             && IsRequest(pr.Request)
             && pr.RequestExpired is null or PrActions.Merge or PrActions.Consent
             && IsStage(pr.Stage)
+            && (pr.WaitingOn is null || Link.RemoteForms.IsName(pr.WaitingOn))
             && (pr.Job is null || IsJobId(pr.Job))
             && (pr.Rework is null || IsRework(pr.Rework))
             && (pr.Round is null || (IsSha(pr.Round.HeadSha) && IsTests(pr.Round.Tests)

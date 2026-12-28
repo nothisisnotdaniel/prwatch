@@ -58,10 +58,12 @@ public sealed partial class UpdatesWebAppTests
     {
         string app = await Fetch("/app.js");
         string row = WebAppTests.Body(app, "function prRow(pr)");
-        int from = row.IndexOf("if (pr.waiting", StringComparison.Ordinal);
+        int from = row.IndexOf("if (showsWaiting(pr))", StringComparison.Ordinal);
         int to = row.IndexOf("const actions =", StringComparison.Ordinal);
         string script = Declarations(app, "const ExpiredTaps =", "function textFor(map, code, fallback)")
             + "const Fallback = 'fallback', RequestUnused = 'unused', Requests = {}, Waitings = {}, Texts = {};\n"
+            + "const waitingText = pr => pr.waiting;\n"
+            + "function showsWaiting(pr) {" + WebAppTests.Body(app, "function showsWaiting(pr)") + "\n}\n"
             + "const element = (tag, name, text) => text, isSent = () => false;\n"
             + "const brakeWaitText = brake => brake ? 'brake' : '';\n"
             + "function lines(pr) { const seen = []; const row = { append: line => seen.push(line) };\n"
@@ -70,7 +72,11 @@ public sealed partial class UpdatesWebAppTests
             + "lines({ requestExpired: 'merge', request: 'merge', waiting: 'timeout', brakeWait: {} }),\n"
             + "lines({ requestExpired: 'consent', request: null }),\n"
             + "lines({ requestExpired: null, request: 'merge', brakeWait: {} }),\n"
-            + "lines({ requestExpired: null, request: null })]));\n";
+            + "lines({ requestExpired: null, request: null }),\n"
+            + "lines({ waiting: 'reviewed_elsewhere', request: null }),\n"
+            + "lines({ waiting: 'reviewed_elsewhere', request: 'review', brakeWait: {} }),\n"
+            + "lines({ waiting: 'reviewed_elsewhere', request: 'review', requestUnused: true }),\n"
+            + "lines({ waiting: 'tagged', request: 'review', brakeWait: {} })]));\n";
 
         string[][] seen = JsonSerializer.Deserialize<string[][]>(await RunNode(script))!;
 
@@ -78,5 +84,10 @@ public sealed partial class UpdatesWebAppTests
         Assert.Equal(["Your Consent tap expired after 24 hours. Tap again if you still want it."], seen[1]);
         Assert.Equal(["brake"], seen[2]);
         Assert.Empty(seen[3]);
+        // "Tap Review" goes once that tap is pending; every other reason to wait stays beside a request.
+        Assert.Equal(["reviewed_elsewhere"], seen[4]);
+        Assert.Equal(["brake"], seen[5]);
+        Assert.Equal(["reviewed_elsewhere", "unused"], seen[6]);
+        Assert.Equal(["tagged", "brake"], seen[7]);
     }
 }

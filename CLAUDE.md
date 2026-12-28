@@ -87,22 +87,27 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     lock whose marker names the current process) and the request files
     `factory/prs/<repo>-<n>/request.json` of the root (atomic write: temp file in the same folder, then rename; never
     through a symlink; written relative to no-follow folder handles). Of the request files it deletes only an expired
-    one that it signed itself, in a `game` root ([Signed requests](docs/signed-requests.md)). It never writes job
-    records, backlogs, reviews, comments or any file in a project repo or a root, the request files aside. For a worker
+    one that it signed itself, in a `game` root ([Signed requests](docs/signed-requests.md)). For a review it also
+    writes or deletes `factory/prs/<repo>-<n>/earlier-rounds.md` of the root (the reviews of the user's other
+    machines, fenced as data, never through a symlink). On GitHub it writes only its own label (`prwatch: <name> <8
+    digits>`), never another machine's; its GUID is in `machine-id` (`0600`, data folder `0700`). It never writes job
+    records, backlogs, reviews, comments or any file in a project repo or a root, those two files aside. For a worker
     on another machine the worker's own files are also `page-address.json` and `worker-key.pem`, the page server's
-    `workers.json` (all `0600`, in a `0700` folder); the page server never writes a state that a worker reported, and no
-    key or pairing code is logged.
-  - **Processes:** PRWatch runs exactly five programs: the page server only the worker (program 5), the worker only
-    programs 1 to 4. Each has a fixed `ProcessStartInfo.ArgumentList`, never
+    `workers.json` (all `0600`, in a `0700` folder); the page server never writes a state that a worker reported, and
+    no key or pairing code is logged.
+  - **Processes:** PRWatch runs exactly six programs: the page server only the worker (program 5), the worker only
+    programs 1 to 4 and 6. Each has a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
-    project name (matched against the discovered project list):
+    project name (matched against the discovered project list); program 6 also takes a page number and this machine's
+    own label:
     1. `python3 factory/tools/job.py pr poll` (cwd the root), once per root, to read its PRs. Every other git and gh
-       call stays inside `job.py pr`; PRWatch itself runs only programs 3 and 4.
+       call stays inside `job.py pr`; PRWatch itself runs only programs 3, 4 and 6.
     2. `claude -p "<the review command of the root's kind>"` (the `Roots` list, nothing else) with, for `claude`, the flags measured by factory job 408 and
        narrowed by job 412 (`factory/tools/prwatch_smoke.py`: `claude_argv`, `ALLOWED_TOOLS`,
        `DISALLOWED_TOOLS`, `HEADLESS`): `--model <reviewer mode>`, `--output-format stream-json --verbose`,
        `--no-session-persistence`, `--permission-mode dontAsk`, `--permission-prompts none`,
-       `--max-budget-usd <cap>`, `--append-system-prompt <HEADLESS>`, `--add-dir <prs dir>`, `--allowedTools …`,
+       `--max-budget-usd <cap>`, `--append-system-prompt <HEADLESS>` (plus one fixed sentence, `EarlierRounds.Sentence`,
+       only when `earlier-rounds.md` was written for this run), `--add-dir <prs dir>`, `--allowedTools …`,
        `--disallowedTools …`. Keep PRWatch's lists byte-equal to `prwatch_smoke.py`'s (`allowed_tools(repo, number,
        job)` at `2c54b80`); a test pins them. The `--allowedTools` list gains `Read(factory/jobs/<job>/**)` as its last
        rule only for the PR's polled `job` when `PrRules.IsJobId` accepts it (a full match of job.py's `JOB_ID`,
@@ -132,9 +137,15 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        `--ToolPath`, each only when given, and only `HOME`, `USER`, `TMPDIR` and `PATH` = `FIXED_PATH` as environment.
        The token is never an argument: the worker reads its file. One worker at a time; what is left of its process
        group is killed before the next one starts.
-    Only when 3 and 4 both exit 0 does the run start. Both together get 15 s; then, at 64 KiB of output on a stream,
-    or when the app stops, the running one is killed with its process tree. Their output is thrown away, never stored,
-    shown or logged, and no token is in an argument, a file, a log or the UI.
+    6. `gh api --include --hostname github.com` (`GitHubCalls`; the `gh` and environment of program 4, cwd the
+       project's repo, stdin closed) with fixed paths only: reads of the PR, its labels, events and comments, the
+       repository's activity, the own label and `user`; writes of the own label and of it on the PR, never a comment.
+       15 s and 1 MiB per call (4 MiB for comments), then killed. Its output is data: never an argument, never logged,
+       kept only in `earlier-rounds.md`. Details: [Review tag](docs/review-tag.md).
+    Only when 3 and 4 both exit 0 and the claim (program 6) holds does the run start; a cancel needs no claim. 3 and 4
+    together get 15 s; then, at 64 KiB of output on a stream, or when the app stops, the running one is killed with
+    its process tree. The output of 3 and 4 is thrown away, never stored, shown or logged, and no token is in an
+    argument, a file, a log or the UI.
   - **Environment of the `claude` run:** only `HOME`, `USER`, `TMPDIR`, `FACTORY_PRS_DIR`,
     `FACTORY_PR_HEADLESS=1`, `FACTORY_PR_AUTOMERGE=1` (only while the root's auto-merge is on at the run's start
     and the PR is no release, neither in the pick nor in the stored status; else left out, never `0`, never taken
@@ -221,6 +232,12 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   that poll, the next project's PR is. After a passed check the settings, jobs and status are judged again, and
   only the same PR and head starts. `pick` is set only for a run that started; `waiting` goes away when a check
   passes, the head changes or the PR is no longer due.
+- **Claim before a start:** after the check, a review or merge run needs this machine's label on the PR and no earlier
+  live tag of another machine; the claim holds 25 minutes and is renewed while the run lasts, and a run whose claim is
+  over is killed (`stopped`, judged as any failed run). Without a claim the PR waits (`tagged`, `reviewed_elsewhere`,
+  `tag_failed`) under the rules of a failed check, but the project's next due PR can start in that poll. A head that
+  another machine reviewed starts only on a request. The label comes off only after the run's process has ended.
+  Details: [Review tag](docs/review-tag.md).
 - **Token brake:** read from the run's stream-json: `total_cost_usd` and `modelUsage` are cumulative (take the
   last), `rate_limit_event.unifiedWindows.five_hour.utilization` / `seven_day.utilization` with `resetsAt` are the
   plan usage. Stop starting runs when the 5-hour or weekly utilization passes its setting, when PRWatch's own
@@ -304,6 +321,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   `rootErrors` shape of `/api/status`.
 - [Repository check](docs/repository-check.md): the check before a run (programs 3 and 4), its waiting codes and
   which outcome gives which code and row text.
+- [Review tag](docs/review-tag.md): the label that lets only one machine work on a PR, the claim, its renewals and
+  waiting codes, program 6, the earlier rounds of other machines and the known limits.
 - [Brake hint](docs/brake-hint.md): the PR row line while the token brake holds a Review, Merge or Cancel tap,
   the `brakeWait` field of `/api/prs` and its texts.
 - [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and

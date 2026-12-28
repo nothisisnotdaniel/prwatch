@@ -211,6 +211,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
         IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         WorkerServices.Add(services, configuration, DataFolder, toolPath: null);
         services.AddSingleton<IRepositoryCheck>(new FakeRepositoryCheck());
+        services.AddSingleton<IReviewTag>(new FakeReviewTag());
         services.Remove(services.Single(service => service.ServiceType == typeof(IWorkerLink)));
         services.AddSingleton<IWorkerLink>(
             provider => new LocalTaps(ActivatorUtilities.CreateInstance<WorkerLink>(provider)));
