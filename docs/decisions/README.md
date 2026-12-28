@@ -14,3 +14,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [008](008-settings-per-machine.md) | Each machine keeps its own settings, off switch and limits | accepted | #123 |
 | [009](009-sign-only-proven-taps.md) | Sign Game Factory requests only for a tap proven to be the user's | accepted | #125 |
 | [010](010-waiting-taps.md) | Taps wait at most 24 hours and run at most once | accepted | #122 |
+| [011](011-paths-only-on-the-mac.md) | Paths change only on the Mac | accepted | #114 |
