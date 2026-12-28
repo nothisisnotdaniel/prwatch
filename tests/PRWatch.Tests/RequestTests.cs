@@ -1085,7 +1085,7 @@ public sealed partial class RequestTests
         }
 
         /// <summary>Sets <c>roots.game.path</c> to a new game root (projects Gamma and Alpha) and returns it.</summary>
-        public async Task<string> AddGame()
+        public Task<string> AddGame()
         {
             string game = TestFactoryRoot.CreateGame(Factory.TempFolder);
             FakeJobPy.Write(game, Path.Combine(Factory.TempFolder, "game-calls.jsonl"));
@@ -1093,10 +1093,10 @@ public sealed partial class RequestTests
             {
                 ["roots"] = new JsonObject { ["game"] = new JsonObject { ["path"] = game } },
             };
-            using StringContent content = new(change.ToJsonString(), Encoding.UTF8, "application/json");
-            using HttpResponseMessage response = await Client.PostAsync("/api/settings", content);
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            return game;
+            // No page may name a path, so this goes to the store itself.
+            using JsonDocument body = JsonDocument.Parse(change.ToJsonString());
+            Assert.NotNull(Factory.Services.GetRequiredService<SettingsStore>().Change(body.RootElement).Saved);
+            return Task.FromResult(game);
         }
 
         public Task<HttpResponseMessage> Post(string action, string body)

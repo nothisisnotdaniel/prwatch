@@ -9,9 +9,13 @@ the reviews and listens on no port. They stop together, and a worker that ends o
 the page says that the review worker isn't running. See `docs/worker-link.md`.
 
 The page and the worker can also run on two machines, paired once by a matching code (`PRWatch.Worker connect
-https://<host>`). Don't set an address for real use before #114: until then whoever controls the page server can send
-the worker taps and settings changes, the path of the `claude` program included. Also, while no worker is known, any
-machine that reaches the page server can pair first. See `docs/remote-worker.md`.
+https://<host>`). Don't set an address for real use before #134: until then whoever controls the page server can send
+the worker taps. Of the settings it can only switch PRWatch off (until #135). Also, while no worker is known, any machine
+that reaches the page server can pair first. See `docs/remote-worker.md`.
+
+The page shows the factory roots and the `claude` program but can't change them. Change them on the worker's machine, for
+example with `scripts/launch-agent.sh paths --claude-root <folder>`; it shows the old and new value and asks first. An
+installed version from before this command doesn't know it, so update PRWatch first. See `docs/settings-paths.md`.
 
 Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
 for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the
@@ -73,8 +77,9 @@ is built.
 
 The version is pinned exactly in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), and the same in
 `src/PRWatch.Worker/PRWatch.Worker.csproj`. A version bump changes both and `roomkit.sha256` in the same commit, and
-refreshes `scripts/launch-agent.sh` and `scripts/updater.sh` from the new package (only the block between
-`# roomkit:app-begin` and `# roomkit:app-end` is PRWatch's).
+refreshes `scripts/launch-agent.sh` and `scripts/updater.sh` from the new package. Two blocks are PRWatch's and must be
+kept: the one between `# roomkit:app-begin` and `# roomkit:app-end`, and in `launch-agent.sh` also the one between
+`# prwatch:paths-begin` and `# prwatch:paths-end`, right before the first `case ${1:-}`.
 
 ## Releases and prereleases
 

@@ -121,7 +121,9 @@ public sealed class PageOnlyTests
     [Theory]
     [InlineData("invalid_settings", 400, "{\"error\":\"invalid_settings\",\"fields\":[\"pollMinutes\"]}")]
     [InlineData("save_failed", 500, "{\"error\":\"save_failed\"}")]
-    public async Task RefusedSettingsChange_GivesTheCodeAsBefore(string code, int httpStatus, string body)
+    [InlineData("paths_only_on_machine", 409, "{\"error\":\"paths_only_on_machine\"}")]
+    [InlineData("remote_settings", 409, "{\"error\":\"remote_settings\"}")]
+    public async Task RefusedSettingsChange_GivesItsCode(string code, int httpStatus, string body)
     {
         Assert.Contains(code, SettingsErrors.All);
         using Rig rig = new();

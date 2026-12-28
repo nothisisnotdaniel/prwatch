@@ -190,20 +190,23 @@ public sealed partial class RequestTests
         Assert.Equal(PrivateKeyRead.Invalid, PrivateFolder.JudgeKeyEntry(Link | 384, 501, 501, isFolder: false));
     }
 
+    /// <summary>Sets the game root in the store itself, because no page may name a path.</summary>
+    private static void SetGameRoot(PrWatchFactory factory, string path)
+    {
+        using JsonDocument change = JsonDocument.Parse(new JsonObject
+        {
+            ["roots"] = new JsonObject { ["game"] = new JsonObject { ["path"] = path } },
+        }.ToJsonString());
+        Assert.NotNull(factory.Services.GetRequiredService<SettingsStore>().Change(change.RootElement).Saved);
+    }
+
     /// <summary>AC-10: the key is found beside a root that is set with a slash at its end.</summary>
     [Fact]
     public async Task KeyFolder_IsBesideTheRoot_AlsoWithASlashAtItsEnd()
     {
         using Rig rig = await Rig.Start();
         string game = await rig.AddGame();
-        using (StringContent change = new(new JsonObject
-        {
-            ["roots"] = new JsonObject { ["game"] = new JsonObject { ["path"] = game + "/" } },
-        }.ToJsonString(), Encoding.UTF8, "application/json"))
-        {
-            using HttpResponseMessage saved = await rig.Client.PostAsync("/api/settings", change);
-            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        }
+        SetGameRoot(rig.Factory, game + "/");
 
         rig.SeedPr("Kessa", 2, Sha, RootKinds.Game);
         TestKey.Make(game, "good");
@@ -265,14 +268,7 @@ public sealed partial class RequestTests
                 },
             ],
         });
-        using (StringContent roots = new(new JsonObject
-        {
-            ["roots"] = new JsonObject { ["game"] = new JsonObject { ["path"] = game } },
-        }.ToJsonString(), Encoding.UTF8, "application/json"))
-        {
-            using HttpResponseMessage saved = await client.PostAsync("/api/settings", roots);
-            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        }
+        SetGameRoot(factory, game);
 
         StringBuilder seen = new();
         foreach (string bad in new[] { "key 0644", "extra line" })

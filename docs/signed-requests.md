@@ -19,7 +19,7 @@ Only for a `game` root. A refusal is a 409 with the code.
 - A refused tap changes nothing: no request file, no status, no tap. The page shows a fixed text for each code, without
   the key's path or content.
 - `PageConnection` takes where a tap came from once for each connection. An unknown origin counts as remote: only a tap
-  that is marked as local is signed. A remote page can't prove yet that a tap is the user's; Face ID (#114) adds that.
+  that is marked as local is signed. A remote page can't prove yet that a tap is the user's; Face ID (#134) adds that.
 - A poll, an automatic run, a retry and a restart write no request file and never read the key.
 
 ## The key

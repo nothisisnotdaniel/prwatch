@@ -1062,13 +1062,14 @@ public sealed class WatcherTests
     {
         using PrWatchFactory factory = Host(out string root, out string calls, out string claude);
         string hash = TestFactoryRoot.Hash(root);
+        File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName),
+            new JsonObject { ["factoryRoot"] = root, ["claudePath"] = claude }.ToJsonString());
         using HttpClient client = factory.CreateTokenClient();
         using JsonDocument first = JsonDocument.Parse(await client.GetStringAsync("/api/status"));
         Assert.Equal(JsonValueKind.Null, first.RootElement.GetProperty("lastPoll").ValueKind);
         Assert.False(File.Exists(calls));
 
-        using HttpResponseMessage posted = await PostSettings(
-            client, "{\"enabled\":true,\"claudePath\":" + JsonSerializer.Serialize(claude) + "}");
+        using HttpResponseMessage posted = await PostSettings(client, "{\"enabled\":true}");
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
 
         await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(calls).Count >= 1), "the first poll");

@@ -87,28 +87,35 @@ public sealed class SettingsTests
     public async Task Post_EveryField_IsSaved_AndModeAndModelFollowTheMode()
     {
         using PrWatchFactory factory = NewHost(out string root, out string claude);
+        // The paths come from the file: no page may name one.
+        File.WriteAllText(Path.Combine(factory.CreateDataFolder(), "prwatch-settings.json"), Fill(
+            "{\"claudePath\":\"{claude}\",\"roots\":{\"claude\":{\"path\":\"{root}\"},\"game\":{\"path\":\"{game}\"}}}",
+            factory.TempFolder, root, claude));
         using HttpClient client = await Start(factory);
         string body = Fill("""
             {"enabled":true,"roots":{
-               "claude":{"path":"{root}","projects":["Beta","factory"],"reviewerMode":"cheap",
+               "claude":{"projects":["Beta","factory"],"reviewerMode":"cheap",
                          "autoReviewTrusted":false,"autoMergeTrusted":true},
-               "game":{"path":"{game}","projects":["Gamma"],"reviewerMode":null,
+               "game":{"projects":["Gamma"],"reviewerMode":null,
                        "autoReviewTrusted":true,"autoMergeTrusted":false}},
              "pollMinutes":60,"quietMinutes":0,
              "maxBudgetUsd":0.1,"brakeFiveHourPercent":1,"brakeSevenDayPercent":100,"brakeFiveHourUsd":500,
-             "brakeSevenDayUsd":0.5,"brakeRunsPerHour":10,"claudePath":"{claude}"}
+             "brakeSevenDayUsd":0.5,"brakeRunsPerHour":10}
             """, factory.TempFolder, root, claude);
 
         using HttpResponseMessage response = await Post(client, body);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         JsonObject expected = (JsonObject)JsonNode.Parse(body)!;
+        expected["claudePath"] = claude;
         JsonObject claudeRoot = (JsonObject)expected["roots"]!["claude"]!;
+        claudeRoot.Insert(0, "path", root);
         claudeRoot["effectiveMode"] = "cheap";
         claudeRoot["effectiveModel"] = "haiku";
         claudeRoot["knownProjects"] = new JsonArray("Alpha", "Beta", "factory");
         claudeRoot["knownModes"] = new JsonArray("cheap", "quality");
         JsonObject gameRoot = (JsonObject)expected["roots"]!["game"]!;
+        gameRoot.Insert(0, "path", Path.Combine(factory.TempFolder, "game-root"));
         gameRoot["effectiveMode"] = "quality";
         gameRoot["effectiveModel"] = "sonnet";
         gameRoot["knownProjects"] = new JsonArray("Alpha", "factory", "Gamma", "Kessa");
@@ -178,20 +185,11 @@ public sealed class SettingsTests
         { "{\"factoryRoot\":\"{root}\"}", ["_unknown"] },
         { "{\"projects\":[\"Alpha\"]}", ["_unknown"] },
         { "{\"autoMergeTrusted\":true}", ["_unknown"] },
-        { "{\"roots\":{\"wood\":{\"path\":\"{root}\"}}}", ["roots"] },
         { "{\"roots\":{\"claude\":{\"command\":\"/game pr\"}}}", ["roots"] },
         { "{\"roots\":{\"game\":{\"--allowedTools\":\"Bash\"}}}", ["roots"] },
         { "{\"roots\":{\"claude\":5}}", ["roots"] },
         { "{\"roots\":[]}", ["roots"] },
         { "{\"roots\":null}", ["roots"] },
-        { "{\"roots\":{\"claude\":{\"path\":\"relative/root\"}}}", ["roots.claude.path"] },
-        { "{\"roots\":{\"claude\":{\"path\":\"{temp}/root/../root\"}}}", ["roots.claude.path"] },
-        { "{\"roots\":{\"claude\":{\"path\":\"{temp}/link\"}}}", ["roots.claude.path"] },
-        { "{\"roots\":{\"claude\":{\"path\":\"{temp}/empty\"}}}", ["roots.claude.path"] },
-        { "{\"roots\":{\"claude\":{\"path\":\"{temp}/missing\"}}}", ["roots.claude.path"] },
-        { "{\"roots\":{\"claude\":{\"path\":\"\"}}}", ["roots.claude.path"] },
-        { "{\"roots\":{\"claude\":{\"path\":5}}}", ["roots.claude.path"] },
-        { "{\"roots\":{\"game\":{\"path\":\"{temp}/missing\"}}}", ["roots.game.path"] },
         { "{\"roots\":{\"claude\":{\"projects\":[\"Gamma\"]}}}", ["roots.claude.projects"] },
         { "{\"roots\":{\"claude\":{\"projects\":[\"alpha\"]}}}", ["roots.claude.projects"] },
         { "{\"roots\":{\"claude\":{\"projects\":[\"NotAProject\"]}}}", ["roots.claude.projects"] },
@@ -199,18 +197,10 @@ public sealed class SettingsTests
         { "{\"roots\":{\"claude\":{\"projects\":[\"Alpha\",\"Alpha\"]}}}", ["roots.claude.projects"] },
         { "{\"roots\":{\"claude\":{\"projects\":\"Alpha\"}}}", ["roots.claude.projects"] },
         { "{\"roots\":{\"claude\":{\"projects\":[1]}}}", ["roots.claude.projects"] },
-        { "{\"roots\":{\"game\":{\"path\":\"{game}\",\"projects\":[\"Beta\"]}}}", ["roots.game.projects"] },
         { "{\"roots\":{\"game\":{\"projects\":[\"Gamma\"]}}}", ["roots.game.projects"] },
         { "{\"roots\":{\"claude\":{\"reviewerMode\":\"turbo\"}}}", ["roots.claude.reviewerMode"] },
         { "{\"roots\":{\"claude\":{\"reviewerMode\":[\"cheap\"]}}}", ["roots.claude.reviewerMode"] },
-        { "{\"roots\":{\"game\":{\"path\":\"{game}\",\"autoMergeTrusted\":true}}}", ["roots.game.autoMergeTrusted"] },
-        { "{\"claudePath\":\"claude\"}", ["claudePath"] },
-        { "{\"claudePath\":\"{temp}/plain.txt\"}", ["claudePath"] },
-        { "{\"claudePath\":\"{temp}/bin\"}", ["claudePath"] },
-        { "{\"claudePath\":\"{temp}/bin/../bin/claude\"}", ["claudePath"] },
-        { "{\"claudePath\":\"{temp}/nothing\"}", ["claudePath"] },
         { "{\"enabled\":true}", ["enabled"] },
-        { "{\"enabled\":true,\"claudePath\":\"{claude}\",\"roots\":{\"claude\":{\"path\":null}}}", ["enabled"] },
         { "{\"quietMinutes\":999,\"brakeRunsPerHour\":0,\"pollMinutes\":0}",
             ["brakeRunsPerHour", "pollMinutes", "quietMinutes"] },
         { "{\"pollMinutes\":0,\"evil\":1}", ["_unknown", "pollMinutes"] },
@@ -250,6 +240,23 @@ public sealed class SettingsTests
         Assert.Equal(before, File.ReadAllBytes(SettingsFile(factory)));
         using JsonDocument now = JsonDocument.Parse(await client.GetStringAsync(Route));
         Assert.Equal(9, now.RootElement.GetProperty("pollMinutes").GetInt32());
+    }
+
+    /// <summary>Job 1083, AC-1: over HTTP a path is refused with a code of its own.</summary>
+    [Theory]
+    [InlineData("{\"claudePath\":\"{claude}\"}")]
+    [InlineData("{\"pollMinutes\":9,\"roots\":{\"game\":{\"path\":\"{game}\"}}}")]
+    public async Task Post_WithAPath_Is409_AndSavesNothing(string template)
+    {
+        using PrWatchFactory factory = NewHost(out string root, out string claude);
+        using HttpClient client = await Start(factory);
+
+        using HttpResponseMessage response = await Post(client, Fill(template, factory.TempFolder, root, claude));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("{\"error\":\"paths_only_on_machine\"}", await response.Content.ReadAsStringAsync());
+        Assert.False(File.Exists(SettingsFile(factory)));
+        AssertJson(Defaults(root), await client.GetStringAsync(Route));
     }
 
     [Fact]
@@ -380,12 +387,14 @@ public sealed class SettingsTests
 
         byte[] roomKitBefore = File.ReadAllBytes(roomKit);
         string rootBefore = TestFactoryRoot.Hash(root);
+        File.WriteAllText(SettingsFile(factory), Fill(
+            "{\"claudePath\":\"{claude}\",\"roots\":{\"claude\":{\"path\":\"{root}\"}}}", factory.TempFolder, root, claude));
         using HttpClient client = await Start(factory);
         string token = factory.ReadToken();
 
         List<string> bodies = [await client.GetStringAsync(Route)];
         using (HttpResponseMessage posted = await Post(
-            client, Fill("{\"enabled\":true,\"claudePath\":\"{claude}\"}", factory.TempFolder, root, claude)))
+            client, "{\"enabled\":true}"))
         {
             Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
             bodies.Add(await posted.Content.ReadAsStringAsync());
@@ -525,7 +534,8 @@ public sealed class SettingsTests
             byte[] before = File.ReadAllBytes(file);
             File.SetUnixFileMode(data, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
-            SettingsStore store = new(data, null, new StatusStore(Path.Combine(folder, "status"), new FakeClock(FakeClock.DefaultNow)));
+            FakeClock clock = new(FakeClock.DefaultNow);
+            using SettingsStore store = new(data, null, new StatusStore(Path.Combine(folder, "status"), clock), clock);
 
             Assert.Equal(root, store.Current.Roots.Claude.Path);
             Assert.True(store.Current.Roots.Claude.AutoMergeTrusted);
@@ -556,10 +566,11 @@ public sealed class SettingsTests
 
         JsonNode claudeBefore = JsonNode.Parse(await client.GetStringAsync(Route))!["roots"]!["claude"]!.DeepClone();
 
-        using (HttpResponseMessage added = await Post(client,
-            Fill("{\"roots\":{\"game\":{\"path\":\"{game}\",\"projects\":[\"Gamma\"]}}}", factory.TempFolder, root, claude)))
+        // No page may name a path, so the root is added in the store itself.
+        using (JsonDocument added = JsonDocument.Parse(Fill(
+            "{\"roots\":{\"game\":{\"path\":\"{game}\",\"projects\":[\"Gamma\"]}}}", factory.TempFolder, root, claude)))
         {
-            Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+            Assert.NotNull(factory.Services.GetRequiredService<SettingsStore>().Change(added.RootElement).Saved);
         }
 
         JsonNode view = JsonNode.Parse(await client.GetStringAsync(Route))!;
@@ -583,11 +594,11 @@ public sealed class SettingsTests
     public async Task Enabled_WithOnlyTheGameRoot_IsSaved()
     {
         using PrWatchFactory factory = NewHost(out string root, out string claude);
+        File.WriteAllText(Path.Combine(factory.CreateDataFolder(), "prwatch-settings.json"), Fill(
+            "{\"claudePath\":\"{claude}\",\"roots\":{\"game\":{\"path\":\"{game}\"}}}", factory.TempFolder, root, claude));
         using HttpClient client = await Start(factory);
 
-        using HttpResponseMessage response = await Post(client, Fill(
-            "{\"enabled\":true,\"claudePath\":\"{claude}\",\"roots\":{\"claude\":{\"path\":null},\"game\":{\"path\":\"{game}\"}}}",
-            factory.TempFolder, root, claude));
+        using HttpResponseMessage response = await Post(client, "{\"enabled\":true}");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         JsonNode view = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
@@ -615,6 +626,292 @@ public sealed class SettingsTests
         Assert.Equal(60, view.RootElement.GetProperty("brakeRunsPerHour").GetInt32());
         using JsonDocument saved = JsonDocument.Parse(File.ReadAllBytes(SettingsFile(factory)));
         Assert.Equal(60, saved.RootElement.GetProperty("brakeRunsPerHour").GetInt32());
+    }
+
+    // --- job 1083: what a change meets in the file (AC-7, AC-14, AC-17) ----------------------------------------
+
+    private const string SwitchOff = "{\"enabled\":false}";
+
+    private const string Nine = "{\"pollMinutes\":9}";
+
+    /// <summary>A stale file: a switch-off changes only <c>enabled</c> in it, any other change is refused with the path's
+    /// field, and it leaves the file as it is.</summary>
+    [Theory]
+    [InlineData("root", "roots.claude.path", true)]
+    [InlineData("root", "roots.claude.path", false)]
+    [InlineData("claude", "claudePath", true)]
+    [InlineData("claude", "claudePath", false)]
+    public void StaleFile_TakesOnlyASwitchOff(string gone, string field, bool startsOnIt)
+    {
+        using Kinds kinds = new();
+        string valid = kinds.Valid();
+        string stale = valid.Replace(gone == "root" ? kinds.Root : kinds.Claude, kinds.Folder + "/gone",
+            StringComparison.Ordinal);
+        File.WriteAllText(kinds.File, startsOnIt ? stale : valid);
+        SettingsStore store = kinds.Open();
+        File.WriteAllText(kinds.File, stale);
+        Settings before = store.Current;
+        Assert.Equal(!startsOnIt, before.Enabled);
+        Assert.Equal(startsOnIt ? StatusError.SettingsUnreadable : null, kinds.Status.Current.LastError?.Code);
+
+        SettingsChange refused = kinds.Change(Nine);
+        Assert.Equal([field], refused.Fields);
+        Assert.Null(refused.Saved);
+        Assert.False(refused.SaveFailed);
+        store.Look();
+        Assert.Same(before, store.Current);
+        Assert.Equal(stale, File.ReadAllText(kinds.File));
+
+        Assert.NotNull(kinds.Change(SwitchOff).Saved);
+        Assert.False(store.Current.Enabled);
+        Assert.True(SettingsRules.Same(before with { Enabled = false }, store.Current));
+        JsonObject expected = (JsonObject)JsonNode.Parse(stale)!;
+        expected["enabled"] = false;
+        JsonObject saved = (JsonObject)JsonNode.Parse(File.ReadAllText(kinds.File))!;
+        foreach (KeyValuePair<string, JsonNode?> pair in expected.Where(pair => pair.Key != "roots"))
+        {
+            Assert.True(JsonNode.DeepEquals(pair.Value, saved[pair.Key]), pair.Key);
+        }
+
+        Assert.True(JsonNode.DeepEquals(expected["roots"]!["claude"], saved["roots"]!["claude"]));
+        Assert.Equal(startsOnIt ? StatusError.SettingsUnreadable : null, kinds.Status.Current.LastError?.Code);
+    }
+
+    /// <summary>AC-7: projects and a reviewer mode that are gone make the file unusable, and still a switch-off is saved with
+    /// the values in memory.</summary>
+    [Fact]
+    public void SwitchOff_IsSaved_AlsoWhenAStoredProjectAndModeAreGone()
+    {
+        using Kinds kinds = new();
+        File.WriteAllText(kinds.File, kinds.Valid());
+        SettingsStore store = kinds.Open();
+        Settings before = store.Current;
+        Directory.Delete(Path.Combine(kinds.Root, "Beta"), recursive: true);
+        File.WriteAllText(Path.Combine(kinds.Root, "factory", "modes.json"), "{}");
+
+        Assert.Equal(["roots.claude.projects", "roots.claude.reviewerMode"], kinds.Change(Nine).Fields);
+        Assert.NotNull(kinds.Change(SwitchOff).Saved);
+
+        Assert.True(SettingsRules.Same(before with { Enabled = false }, store.Current));
+        JsonNode saved = JsonNode.Parse(File.ReadAllText(kinds.File))!;
+        Assert.False(saved["enabled"]!.GetValue<bool>());
+        Assert.Equal("cheap", saved["roots"]!["claude"]!["reviewerMode"]!.GetValue<string>());
+        Assert.Equal(kinds.Root, saved["roots"]!["claude"]!["path"]!.GetValue<string>());
+    }
+
+    /// <summary>A missing file: the settings in memory are written with the change.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingFile_GetsTheSettingsInMemory(bool startsOnIt)
+    {
+        using Kinds kinds = new();
+        if (!startsOnIt)
+        {
+            File.WriteAllText(kinds.File, kinds.Valid());
+        }
+
+        SettingsStore store = kinds.Open();
+        File.Delete(kinds.File);
+        Settings before = store.Current;
+        Assert.Equal(kinds.Root, before.Roots.Claude.Path);
+        store.Look();
+        Assert.Same(before, store.Current);
+
+        Assert.NotNull(kinds.Change(Nine).Saved);
+
+        Assert.True(SettingsRules.Same(before with { PollMinutes = 9 }, kinds.Read()));
+        Assert.Null(kinds.Status.Current.LastError);
+    }
+
+    /// <summary>An unusable file is replaced by a valid change, with the values in memory; <c>paths</c> then works on
+    /// it.</summary>
+    [Theory]
+    [InlineData("{not json", true)]
+    [InlineData("{not json", false)]
+    [InlineData("{\"pollMinutes\":999}", true)]
+    [InlineData("{\"pollMinutes\":999}", false)]
+    public void UnusableFile_IsReplacedByAValidChange(string content, bool startsOnIt)
+    {
+        using Kinds kinds = new();
+        File.WriteAllText(kinds.File, startsOnIt ? content : kinds.Valid());
+        SettingsStore store = kinds.Open();
+        File.WriteAllText(kinds.File, content);
+        Settings before = store.Current;
+        store.Look();
+        Assert.Same(before, store.Current);
+        Assert.Equal(["pollMinutes"], kinds.Change("{\"pollMinutes\":0}").Fields);
+        Assert.Equal(content, File.ReadAllText(kinds.File));
+
+        Assert.NotNull(kinds.Change(Nine).Saved);
+
+        Assert.True(SettingsRules.Same(before with { PollMinutes = 9 }, kinds.Read()));
+        Assert.Null(kinds.Status.Current.LastError);
+        string other = TestFactoryRoot.Create(Directory.CreateDirectory(Path.Combine(kinds.Folder, "other")).FullName);
+        Assert.Equal(0, new PathsCommand(new StringReader("y\n"), TextWriter.Null, kinds.Clock).Run(
+            [PathsCommand.Name, "--claude-root", other, "--TokenFile", Path.Combine(kinds.Data, "access-token")]));
+        Assert.Equal(other, kinds.Read().Roots.Claude.Path);
+    }
+
+    [Theory]
+    [InlineData(true, SwitchOff)]
+    [InlineData(false, SwitchOff)]
+    [InlineData(true, Nine)]
+    [InlineData(false, Nine)]
+    public void LinkedFile_IsNeitherReadNorWritten(bool startsOnIt, string body)
+    {
+        using Kinds kinds = new();
+        string target = Path.Combine(kinds.Folder, "target.json");
+        File.WriteAllText(target, kinds.Valid());
+        if (startsOnIt)
+        {
+            File.CreateSymbolicLink(kinds.File, target);
+        }
+        else
+        {
+            File.WriteAllText(kinds.File, kinds.Valid());
+        }
+
+        SettingsStore store = kinds.Open();
+        if (!startsOnIt)
+        {
+            File.Delete(kinds.File);
+            File.CreateSymbolicLink(kinds.File, target);
+        }
+
+        Settings before = store.Current;
+        Assert.Equal(!startsOnIt, before.Enabled);
+
+        Assert.True(kinds.Change(body).SaveFailed);
+
+        store.Look();
+        Assert.Same(before, store.Current);
+        Assert.Equal(target, new FileInfo(kinds.File).LinkTarget);
+        Assert.Equal(kinds.Valid(), File.ReadAllText(target));
+    }
+
+    /// <summary>AC-17: the volume of a stale path is mounted: the next look takes the file up, without a save.</summary>
+    [Fact]
+    public void StaleFileThatBecomesValid_IsUsedAfterTheNextLook()
+    {
+        using Kinds kinds = new();
+        string away = kinds.Root + "-away";
+        Directory.Move(kinds.Root, away);
+        File.WriteAllText(kinds.File, kinds.Valid());
+        SettingsStore store = kinds.Open();
+        store.StartLooking();
+        int changes = 0;
+        store.Changed += (_, _) => changes++;
+        kinds.Clock.Advance(SettingsStore.LookInterval);
+        Assert.False(store.Current.Enabled);
+        Assert.Equal(StatusError.SettingsUnreadable, kinds.Status.Current.LastError?.Code);
+
+        Directory.Move(away, kinds.Root);
+        kinds.Clock.Advance(SettingsStore.LookInterval);
+
+        Assert.True(store.Current.Enabled);
+        Assert.Equal(17, store.Current.PollMinutes);
+        Assert.Equal(1, changes);
+        Assert.Null(kinds.Status.Current.LastError);
+        Assert.Equal(kinds.Valid(), File.ReadAllText(kinds.File));
+    }
+
+    /// <summary>AC-14: a valid file of either shape loads with its values; looking at it again raises nothing.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AValidFile_KeepsItsValues_AndRaisesNoChange(bool oldShape)
+    {
+        using Kinds kinds = new();
+        File.WriteAllText(kinds.File, oldShape
+            ? Fill("""
+                {"enabled":true,"factoryRoot":"{root}","projects":["Beta"],"reviewerMode":"cheap",
+                 "autoReviewTrusted":false,"autoMergeTrusted":true,"pollMinutes":17,"claudePath":"{claude}"}
+                """, kinds.Folder, kinds.Root, kinds.Claude)
+            : kinds.Valid());
+        SettingsStore store = kinds.Open();
+        store.StartLooking();
+        store.Changed += (_, _) => Assert.Fail("Changed was raised.");
+
+        kinds.Clock.Advance(SettingsStore.LookInterval);
+        kinds.Clock.Advance(SettingsStore.LookInterval);
+
+        RootSettings claude = store.Current.Roots.Claude;
+        Assert.True(store.Current.Enabled);
+        Assert.Equal(17, store.Current.PollMinutes);
+        Assert.Equal(kinds.Claude, store.Current.ClaudePath);
+        Assert.Equal(kinds.Root, claude.Path);
+        Assert.Equal(["Beta"], claude.Projects);
+        Assert.Equal("cheap", claude.ReviewerMode);
+        Assert.False(claude.AutoReviewTrusted);
+        Assert.True(claude.AutoMergeTrusted);
+        Assert.Null(store.Current.Roots.Game.Path);
+        Assert.True(SettingsRules.Same(store.Current, kinds.Read()));
+        Assert.Null(kinds.Status.Current.LastError);
+    }
+
+    /// <summary>A data folder with a factory root and a <c>claude</c> of its own, and one store on it with a fake
+    /// clock.</summary>
+    private sealed class Kinds : IDisposable
+    {
+        private SettingsStore? store;
+
+        public Kinds()
+        {
+            Folder = Path.Combine(Path.GetTempPath(), "prwatch-kinds-" + Guid.NewGuid().ToString("N"));
+            Data = Directory.CreateDirectory(Path.Combine(Folder, "data")).FullName;
+            Root = TestFactoryRoot.Create(Folder);
+            Claude = TestFactoryRoot.FakeClaude(Folder);
+            File = Path.Combine(Data, "prwatch-settings.json");
+            Status = new StatusStore(Data, Clock);
+        }
+
+        public string Folder { get; }
+
+        public string Data { get; }
+
+        public string Root { get; }
+
+        public string Claude { get; }
+
+        public string File { get; }
+
+        public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
+
+        public StatusStore Status { get; }
+
+        /// <summary>Valid settings with watching on and values of their own.</summary>
+        public string Valid()
+        {
+            return Fill("""
+                {"enabled":true,"pollMinutes":17,"claudePath":"{claude}","roots":{"claude":{"path":"{root}",
+                 "projects":["Beta"],"reviewerMode":"cheap","autoReviewTrusted":false,"autoMergeTrusted":true}}}
+                """, Folder, Root, Claude);
+        }
+
+        public SettingsStore Open()
+        {
+            return store = new SettingsStore(Data, Root, Status, Clock);
+        }
+
+        public SettingsChange Change(string body)
+        {
+            using JsonDocument document = JsonDocument.Parse(body);
+            return store!.Change(document.RootElement);
+        }
+
+        public Settings Read()
+        {
+            SettingsRead read = new SettingsFile(Data, Clock).Read();
+            Assert.Equal(SettingsFileKind.Valid, read.Kind);
+            return read.Values!;
+        }
+
+        public void Dispose()
+        {
+            store?.Dispose();
+            Directory.Delete(Folder, recursive: true);
+        }
     }
 
     private static PrWatchFactory NewHost(out string root, out string claude)

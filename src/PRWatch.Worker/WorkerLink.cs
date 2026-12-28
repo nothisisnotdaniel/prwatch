@@ -72,8 +72,13 @@ internal sealed class WorkerLink : ITapLink
 
     public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
     {
+        return ChangeSettingsAsync(command, TapOrigin.Remote);
+    }
+
+    public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command, TapOrigin origin)
+    {
         ArgumentNullException.ThrowIfNull(command);
-        return Task.FromResult(Change(command));
+        return Task.FromResult(Change(command, origin));
     }
 
     /// <summary>Checks the body (<c>invalid_request</c>, also for a missing or unknown <c>root</c>, a root without a
@@ -202,23 +207,39 @@ internal sealed class WorkerLink : ITapLink
     }
 
     /// <summary>Checks and saves the settings in the body (<c>invalid_settings</c> with the invalid fields, none for a
-    /// body that is too large or no JSON; <c>save_failed</c>) and resets the login state.</summary>
-    private SettingsAnswer Change(SettingsCommand command)
+    /// body that is too large or no JSON; <c>save_failed</c>) and resets the login state. A remote page server may only
+    /// switch PRWatch off (<c>remote_settings</c>), and no page may name a path (<c>paths_only_on_machine</c>): both are
+    /// decided before anything else is looked at.</summary>
+    private SettingsAnswer Change(SettingsCommand command, TapOrigin origin)
     {
+        bool local = origin == TapOrigin.Local;
+        SettingsAnswer unreadable = new() { Error = local ? SettingsErrors.Invalid : SettingsErrors.RemoteSettings };
         if (command.Body.Length > SettingsCommand.MaxBodyBytes)
         {
-            return new SettingsAnswer { Error = SettingsErrors.Invalid };
+            return unreadable;
         }
 
         SettingsChange change;
         try
         {
             using JsonDocument document = JsonDocument.Parse(command.Body);
-            change = settings.Change(document.RootElement);
+            JsonElement body = document.RootElement;
+            if (!local && !SettingsRules.IsSwitchOff(body))
+            {
+                return new SettingsAnswer { Error = SettingsErrors.RemoteSettings };
+            }
+
+            if (SettingsRules.NamesPath(body))
+            {
+                return new SettingsAnswer { Error = SettingsErrors.PathsOnlyOnMachine };
+            }
+
+            change = settings.Change(body);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            return new SettingsAnswer { Error = SettingsErrors.Invalid };
+            // InvalidOperationException: a name or text that is no valid UTF-16 ("\ud800").
+            return unreadable;
         }
 
         if (change.SaveFailed)
@@ -231,8 +252,7 @@ internal sealed class WorkerLink : ITapLink
             return new SettingsAnswer { Error = SettingsErrors.Invalid, Fields = change.Fields };
         }
 
-        // A saved change is the user's way back from "needs login": the next run checks the login again.
-        status.Update(previous => previous with { Login = previous.Login with { State = LoginStatus.Unknown } });
+        status.ResetLogin();
         return new SettingsAnswer { Saved = change.Saved, Roots = ReadRoots(change.Saved) };
     }
 

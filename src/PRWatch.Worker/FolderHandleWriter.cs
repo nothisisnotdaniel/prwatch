@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 
 namespace PRWatch;
 
@@ -225,6 +226,49 @@ internal static class FolderHandleWriter
             return ReadIn(folder, root, folders, fileName, max) is { } bytes
                 && mayRemove(bytes)
                 && UnlinkAt(folder, fileName, 0) == 0;
+        }
+        finally
+        {
+            _ = Close(folder);
+        }
+    }
+
+    /// <summary>Opens the lock file <c>&lt;folder&gt;/&lt;fileName&gt;</c>, made as <c>0600</c> when it is missing, or
+    /// gives <c>null</c>: for a link, anything but a regular file (checked on the opened descriptor), a file of another
+    /// account or a failed call. The descriptor is closed in every program this process starts, so a child never keeps
+    /// the lock.</summary>
+    public static SafeFileHandle? OpenLockFile(string folderPath, string fileName)
+    {
+        ArgumentNullException.ThrowIfNull(folderPath);
+        ArgumentNullException.ThrowIfNull(fileName);
+        if (!Flags.Supported)
+        {
+            return null;
+        }
+
+        int folder = OpenPath(folderPath, []);
+        if (folder < 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            int file = CreateAt(folder, fileName,
+                Flags.WriteOnly | Flags.Create | Flags.NoFollow | Flags.NonBlock | Flags.CloseOnExec);
+            if (file < 0)
+            {
+                return null;
+            }
+
+            SafeFileHandle handle = new(file, ownsHandle: true);
+            if (IsRegularDescriptor(file) && Fchmod(file, PrivateFileMode) == 0)
+            {
+                return handle;
+            }
+
+            handle.Dispose();
+            return null;
         }
         finally
         {

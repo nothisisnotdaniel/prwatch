@@ -77,6 +77,22 @@ internal sealed class StatusStore
         }
     }
 
+    /// <summary>Has the next run check the login again: saved settings are the user's way back from "needs
+    /// login".</summary>
+    public Status ResetLogin()
+    {
+        return Update(previous => previous with { Login = previous.Login with { State = LoginStatus.Unknown } });
+    }
+
+    /// <summary>Clears the last error when it is <paramref name="code"/>; writes nothing otherwise.</summary>
+    public void ForgetError(string code)
+    {
+        if (Current.LastError?.Code == code)
+        {
+            Update(status => status.LastError?.Code == code ? status with { LastError = null } : status);
+        }
+    }
+
     /// <summary>Records <paramref name="code"/> as the last error, at the clock's time.</summary>
     public Status RecordError(string code)
     {

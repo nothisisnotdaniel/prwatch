@@ -63,6 +63,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     | `game` | `/game pr --headless --project <P> <n>` | `develop` or `main` (a release) |
 
     - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
+    - The roots' paths and the `claude` program change only with the command `paths` on the worker's machine, never from a
+      page; a page server on another machine may only switch PRWatch off ([Folder paths](docs/settings-paths.md)).
       Every root is validated as `factoryRoot` was (path, projects and mode against that root's own folder); an
       unknown kind or an invalid root starts nothing.
     - PRs, status, picks, requests and taps are keyed by kind and project (both roots have a project `factory`).
@@ -76,10 +78,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     - Both rows are pinned (program 2): `game` PRs start `/game pr` runs as `claude` PRs start `/factory pr` runs
       (job 574). `RootKinds.IsReady` and the `root_not_ready` path stay for any future row without a pinned argv,
       which starts nothing.
-  - **What PRWatch writes:** only its own files in `~/Library/Application Support/PRWatch/` (settings, status,
-    usage ledger, logs, and the update lock `.update.lock/prwatch-run` for the whole of every `claude` run: a
-    folder made with libc `mkdir`, touched every 10 min, deleted only while it holds PRWatch's marker and never
-    through a symlink; a lock without the marker is the updater's and is never changed; the marker names its owner
+  - **What PRWatch writes:** only its own files in `~/Library/Application Support/PRWatch/` (settings with
+    their lock file `.prwatch-settings.lock`, status, usage ledger, logs, and the update lock
+    `.update.lock/prwatch-run` for the whole of every `claude` run: a folder made with libc `mkdir`,
+    touched every 10 min, deleted only while it holds PRWatch's marker and never through a symlink; a lock without the
+    marker is the updater's and is never changed; the marker names its owner
     (PID and start time); a lock is removed at start only when that owner is gone, and a run's end removes only the
     lock whose marker names the current process) and the request files
     `factory/prs/<repo>-<n>/request.json` of the root (atomic write: temp file in the same folder, then rename; never
@@ -262,7 +265,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     after a successful restore it checks `roomkit.<v>.nupkg` against `roomkit.sha256` (no attestation) and on a
     missing or different package removes `roomkit/<v>` from the NuGet packages folder and exits 4.
   - `scripts/launch-agent.sh`, `scripts/updater.sh` (0755): RoomKit's copies of the pinned package; change only
-    the block between `# roomkit:app-begin` and `# roomkit:app-end` (`ScriptTests` pins both). Install at login
+    the block between `# roomkit:app-begin` and `# roomkit:app-end` and, in `launch-agent.sh`, PRWatch's own block between
+    `# prwatch:paths-begin` and `# prwatch:paths-end` (`ScriptTests` pins the rest of both). Install at login
     with auto-update, from `PRWatch/`: `scripts/launch-agent.sh install --release [--tailnet-host <host>]`. The
     updater ends `busy` while a review run holds `.update.lock`.
   - `.github/workflows/`: CI (`ci.yml`) on every push and PR; its first job, `changes`, runs
@@ -305,7 +309,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and
   restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
 - [A worker on another machine](docs/remote-worker.md): the switch and the commands, pairing, the key and address
-  files, the `/worker` route, `/api/connection`, what stays in memory and the known gap until #114.
+  files, the `/worker` route, `/api/connection`, what stays in memory and the known gaps until #134 and #135.
+- [Folder paths](docs/settings-paths.md): the command `paths`, which settings changes a page may make, the settings file's
+  lock, its kinds (valid, stale, missing, unusable, linked) and how a running worker takes it up.
 - [Signed requests](docs/signed-requests.md): which taps for the Game Factory are signed or refused, the key file and
   its checks, the expiry after 24 hours and the removal of an expired request file.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the

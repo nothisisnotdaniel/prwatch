@@ -131,6 +131,68 @@ public sealed class SignedTapTests : IDisposable
         await pages.Stop(stop, serving);
     }
 
+    /// <summary>Job 1083, AC-1, AC-4, AC-5, AC-6: the connection decides who may change what. A path is refused from
+    /// either side; a remote page server may only switch PRWatch off. A refusal changes nothing.</summary>
+    [Theory]
+    [InlineData(false, "{\"enabled\":false}", null)]
+    [InlineData(false, "{\"enabled\":true}", null)]
+    [InlineData(false, "{\"pollMinutes\":9}", null)]
+    [InlineData(false, "{\"claudePath\":\"/bin/sh\"}", SettingsErrors.PathsOnlyOnMachine)]
+    [InlineData(false, "{\"roots\":{\"claude\":{\"path\":\"/tmp\"}}}", SettingsErrors.PathsOnlyOnMachine)]
+    [InlineData(true, "{\"enabled\":false}", null)]
+    [InlineData(true, " { \"enabled\" : false } ", null)]
+    [InlineData(true, "{\"enabled\":true}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{\"enabled\":true,\"enabled\":false}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{\"enabled\":false,\"enabled\":false}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{\"enabled\":false,\"pollMinutes\":9}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{\"enabled\":false,\"origin\":\"Local\"}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{\"pollMinutes\":9}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{\"claudePath\":\"/bin/sh\"}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{\"roots\":{\"claude\":{\"path\":\"/tmp\"}}}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{}", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "[]", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "{not json", SettingsErrors.RemoteSettings)]
+    [InlineData(true, "", SettingsErrors.RemoteSettings)]
+    public async Task SettingsChangeOverAConnection_IsRemoteOnlyThroughASetAddress(bool remote, string body, string? error)
+    {
+        string file = Path.Combine(rig.DataFolder, SettingsStore.FileName);
+        byte[] before = File.ReadAllBytes(file);
+        Settings settings = rig.Settings.Current;
+        rig.Status.Update(status => status with { Login = status.Login with { State = LoginStatus.NeedsLogin } });
+        Pages pages = new(rig.DataFolder, Link);
+        if (remote)
+        {
+            pages.SetAddress(Address);
+        }
+
+        using CancellationTokenSource stop = new();
+        await pages.Connection.ConnectAsync(stop.Token).WaitAsync(WatcherRig.Bound);
+        Task serving = pages.Connection.ServeAsync(stop.Token);
+        (string address, FakeSocket socket) = Assert.Single(pages.Sockets());
+        Assert.Equal(remote ? Address : "loopback", address);
+        await pages.SkipProof(socket, remote);
+
+        socket.Say(new LinkCall { Id = 6, Settings = new SettingsCommand { Body = Encoding.UTF8.GetBytes(body) } });
+        LinkAnswer answer = await socket.NextSentAsync<LinkAnswer>();
+
+        Assert.Equal(6, answer.Id);
+        Assert.Equal(error, answer.Settings!.Error);
+        if (error is null)
+        {
+            Assert.Equal(LoginStatus.Unknown, rig.Status.Current.Login.State);
+            Assert.NotNull(answer.Settings.Saved);
+        }
+        else
+        {
+            Assert.Null(answer.Settings.Saved);
+            Assert.Same(settings, rig.Settings.Current);
+            Assert.Equal(before, File.ReadAllBytes(file));
+            Assert.Equal(LoginStatus.NeedsLogin, rig.Status.Current.Login.State);
+        }
+
+        await pages.Stop(stop, serving);
+    }
+
     /// <summary>AC-13: a call from a remote connection that is carried out only after the worker went back to its own
     /// machine's page server is still a remote one.</summary>
     [Fact]
@@ -747,6 +809,11 @@ public sealed class SignedTapTests : IDisposable
         public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
         {
             return worker.ChangeSettingsAsync(command);
+        }
+
+        public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command, TapOrigin origin)
+        {
+            return worker.ChangeSettingsAsync(command, origin);
         }
     }
 }

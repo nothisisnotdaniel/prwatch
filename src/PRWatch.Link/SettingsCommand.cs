@@ -33,5 +33,12 @@ internal static class SettingsErrors
 
     public const string SaveFailed = "save_failed";
 
-    public static readonly string[] All = [Invalid, SaveFailed];
+    /// <summary>The body names a folder path or the <c>claude</c> program; only the command <c>paths</c> on the worker's
+    /// machine changes them.</summary>
+    public const string PathsOnlyOnMachine = "paths_only_on_machine";
+
+    /// <summary>A page server on another machine asked for more than switching PRWatch off.</summary>
+    public const string RemoteSettings = "remote_settings";
+
+    public static readonly string[] All = [Invalid, SaveFailed, PathsOnlyOnMachine, RemoteSettings];
 }

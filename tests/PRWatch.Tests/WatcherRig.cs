@@ -110,7 +110,7 @@ internal sealed class WatcherRig : IDisposable
     {
         Watcher?.Dispose();
         Status = new StatusStore(DataFolder, Clock);
-        Settings = new SettingsStore(DataFolder, Root, Status);
+        Settings = new SettingsStore(DataFolder, Root, Status, Clock);
         Runner.Status = Status;
         Runner.Clock = Clock;
         Ledger = new UsageLedger(DataFolder, Status, Clock);

@@ -363,6 +363,75 @@ public sealed class WorkerLinkTests
         Assert.False(File.Exists(Path.Combine(factory.DataFolder, SettingsStore.FileName)));
     }
 
+    /// <summary>Job 1083, AC-5: a local body that names a path is refused, whatever its value and whatever is beside it, and
+    /// changes nothing.</summary>
+    [Theory]
+    [InlineData("{\"claudePath\":null}")]
+    [InlineData("{\"claudePath\":5,\"claudePath\":null}")]
+    [InlineData("{\"pollMinutes\":9,\"claudePath\":\"/bin/sh\"}")]
+    [InlineData("{\"pollMinutes\":0,\"evil\":1,\"claudePath\":\"/bin/sh\"}")]
+    [InlineData("{\"enabled\":false,\"claudePath\":null}")]
+    [InlineData("{\"roots\":{\"claude\":{\"path\":null}}}")]
+    [InlineData("{\"roots\":{\"claude\":{\"path\":\"{root}\"}}}")]
+    [InlineData("{\"roots\":{\"game\":{\"path\":\"{root}\",\"projects\":[\"Alpha\"]}}}")]
+    [InlineData("{\"roots\":{\"claude\":{\"path\":\"{root}\"},\"claude\":{}}}")]
+    [InlineData("{\"roots\":{\"claude\":{\"path\":\"{root}\"}},\"roots\":{}}")]
+    [InlineData("{\"roots\":{\"claude\":{\"p\\u0061th\":\"{root}\"}}}")]
+    [InlineData("{\"cl\\u0061udePath\":\"/bin/sh\"}")]
+    [InlineData("{\"roots\":{\"wood\":{\"path\":\"{root}\"}}}")]
+    public async Task ALocalBodyThatNamesAPath_IsRefused_AndNothingChanges(string template)
+    {
+        using PrWatchFactory factory = CreateHost(out string root);
+        string file = Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName);
+        await File.WriteAllTextAsync(file, "{\"roots\":{\"claude\":{\"path\":" + JsonSerializer.Serialize(root) + "}}}");
+        byte[] bytes = await File.ReadAllBytesAsync(file);
+        using HttpClient client = factory.CreateTokenClient();
+        SettingsStore store = factory.Services.GetRequiredService<SettingsStore>();
+        StatusStore status = factory.Services.GetRequiredService<StatusStore>();
+        status.Update(before => before with { Login = before.Login with { State = LoginStatus.NeedsLogin } });
+        Settings settings = store.Current;
+        byte[] body = Encoding.UTF8.GetBytes(template.Replace("{root}",
+            JsonEncodedText.Encode(root).ToString(), StringComparison.Ordinal));
+
+        SettingsAnswer answer = await factory.Services.GetRequiredService<IWorkerLink>().ChangeSettingsAsync(
+            new SettingsCommand { Body = body });
+
+        Assert.Equal(SettingsErrors.PathsOnlyOnMachine, answer.Error);
+        Assert.Empty(answer.Fields);
+        Assert.Null(answer.Saved);
+        Assert.Same(settings, store.Current);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(file));
+        Assert.Equal(LoginStatus.NeedsLogin, status.Current.Login.State);
+    }
+
+    /// <summary>Job 1083, AC-6: a change that nobody gave an origin counts as remote, as does a body over the cap or with
+    /// invalid UTF-16 in it.</summary>
+    [Fact]
+    public async Task AChangeWithoutAnOrigin_CountsAsRemote()
+    {
+        using PrWatchFactory factory = CreateHost(out _);
+        using HttpClient client = factory.CreateTokenClient();
+        SettingsStore store = factory.Services.GetRequiredService<SettingsStore>();
+        WorkerLink link = ActivatorUtilities.CreateInstance<WorkerLink>(factory.Services);
+        Settings before = store.Current;
+
+        foreach (byte[] body in new[]
+        {
+            "{\"pollMinutes\":9}"u8.ToArray(), "{\"\\ud800\":false}"u8.ToArray(), LinkSamples.RawBody,
+            [.. "{\"enabled\":false}"u8, .. Spaces(SettingsCommand.MaxBodyBytes)],
+        })
+        {
+            SettingsAnswer refused = await link.ChangeSettingsAsync(new SettingsCommand { Body = body });
+            Assert.Equal(SettingsErrors.RemoteSettings, refused.Error);
+        }
+
+        Assert.Same(before, store.Current);
+        Assert.Equal(SettingsErrors.Invalid, (await link.ChangeSettingsAsync(
+            new SettingsCommand { Body = "{\"\\ud800\":1}"u8.ToArray() }, TapOrigin.Local)).Error);
+        Assert.NotNull((await link.ChangeSettingsAsync(
+            new SettingsCommand { Body = "{\"enabled\":false}"u8.ToArray() })).Saved);
+    }
+
     // --- helpers ---------------------------------------------------------------------------------
 
     private static PrWatchFactory CreateHost(out string root)
@@ -513,11 +582,11 @@ public sealed class WorkerLinkTests
     /// <summary>The link as #117 will use it: every command and every answer goes through its JSON form.</summary>
     private sealed class JsonLink : IWorkerLink
     {
-        private readonly IWorkerLink worker;
+        private readonly ITapLink worker;
 
         private int calls;
 
-        public JsonLink(IWorkerLink worker)
+        public JsonLink(ITapLink worker)
         {
             this.worker = worker;
         }
@@ -536,7 +605,8 @@ public sealed class WorkerLinkTests
 
         public async Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
         {
-            return Cross(await worker.ChangeSettingsAsync(LinkJson.Read<SettingsCommand>(LinkJson.Write(command))));
+            return Cross(await worker.ChangeSettingsAsync(
+                LinkJson.Read<SettingsCommand>(LinkJson.Write(command)), TapOrigin.Local));
         }
 
         private T Cross<T>(T answer)

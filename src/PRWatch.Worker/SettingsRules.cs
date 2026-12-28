@@ -14,11 +14,14 @@ internal static class SettingsRules
     /// shape.</summary>
     public const string RootsKey = "roots";
 
+    /// <summary>The field of the <c>claude</c> program's path.</summary>
+    public const string ClaudePathKey = "claudePath";
+
     /// <summary>The top-level fields.</summary>
     public static readonly string[] FieldNames =
     [
         "enabled", RootsKey, "pollMinutes", "quietMinutes", "maxBudgetUsd", "brakeFiveHourPercent",
-        "brakeSevenDayPercent", "brakeFiveHourUsd", "brakeSevenDayUsd", "brakeRunsPerHour", "claudePath",
+        "brakeSevenDayPercent", "brakeFiveHourUsd", "brakeSevenDayUsd", "brakeRunsPerHour", ClaudePathKey,
     ];
 
     /// <summary>The fields of one root in <c>roots.&lt;kind&gt;</c>.</summary>
@@ -51,26 +54,97 @@ internal static class SettingsRules
     /// field names in <paramref name="fields"/>.</summary>
     public static Settings? Merge(Settings current, JsonElement body, out IReadOnlyList<string> fields)
     {
-        return Merge(current, body, file: false, legacy: false, out fields);
+        SortedSet<string> errors = new(StringComparer.Ordinal);
+        if (Apply(current, body, file: false, legacy: false, errors) is not { } merged)
+        {
+            fields = [];
+            return null;
+        }
+
+        errors.UnionWith(Check(merged));
+        fields = [.. errors];
+        return errors.Count == 0 ? merged : null;
     }
 
     /// <summary>Reads a settings file onto <paramref name="defaults"/>: the new shape (with <c>roots</c>), or the
     /// old one (no <c>roots</c>: <c>factoryRoot</c>, <c>projects</c>, <c>reviewerMode</c>,
     /// <c>autoReviewTrusted</c> and <c>autoMergeTrusted</c> become <c>roots.claude</c>; <paramref name="migrated"/>
-    /// true). A file with <c>roots</c> and any of the old root fields is invalid (<c>null</c>).</summary>
-    public static Settings? MergeFile(Settings defaults, JsonElement body, out bool migrated)
+    /// true). A file with <c>roots</c> and any of the old root fields is invalid (<c>null</c>). Stored paths that are no
+    /// longer valid, for example while a volume isn't mounted, are named in <paramref name="stalePaths"/> and are no
+    /// other fault: the projects and the mode of such a root can't be checked. Any other fault gives
+    /// <c>null</c>.</summary>
+    public static Settings? MergeFile(Settings defaults, JsonElement body, out IReadOnlyList<string> stalePaths,
+        out bool migrated)
     {
+        stalePaths = [];
         migrated = body.ValueKind == JsonValueKind.Object && !body.TryGetProperty(RootsKey, out _);
-        return Merge(defaults, body, file: true, legacy: migrated, out _);
+        SortedSet<string> errors = new(StringComparer.Ordinal);
+        if (Apply(defaults, body, file: true, legacy: migrated, errors) is not { } merged || errors.Count > 0)
+        {
+            return null;
+        }
+
+        errors.UnionWith(Check(merged));
+        List<string> stale = [];
+        foreach (string kind in RootKinds.Names)
+        {
+            if (errors.Remove(RootField(kind, "path")))
+            {
+                stale.Add(RootField(kind, "path"));
+                errors.Remove(RootField(kind, "projects"));
+                errors.Remove(RootField(kind, "reviewerMode"));
+            }
+        }
+
+        if (errors.Remove(ClaudePathKey))
+        {
+            stale.Add(ClaudePathKey);
+        }
+
+        stalePaths = stale;
+        return errors.Count == 0 ? merged : null;
     }
 
-    private static Settings? Merge(Settings current, JsonElement body, bool file, bool legacy,
-        out IReadOnlyList<string> fields)
+    /// <summary>True for a body that is exactly <c>{"enabled":false}</c>: one property, once. It is the one change a
+    /// page server on another machine may make, and the one that is saved whatever the stored paths are.</summary>
+    public static bool IsSwitchOff(JsonElement body)
     {
-        SortedSet<string> errors = new(StringComparer.Ordinal);
         if (body.ValueKind != JsonValueKind.Object)
         {
-            fields = [];
+            return false;
+        }
+
+        List<JsonProperty> properties = [.. body.EnumerateObject()];
+        return properties.Count == 1
+            && properties[0].Name == "enabled"
+            && properties[0].Value.ValueKind == JsonValueKind.False;
+    }
+
+    /// <summary>True when the body has <c>claudePath</c>, or a <c>path</c> in any entry of <c>roots</c>, whatever its
+    /// value: also one that is repeated, unchanged or <c>null</c>. A page may never name one.</summary>
+    public static bool NamesPath(JsonElement body)
+    {
+        return body.ValueKind == JsonValueKind.Object
+            && body.EnumerateObject().Any(property => property.Name == ClaudePathKey
+                || (property.Name == RootsKey
+                    && property.Value.ValueKind == JsonValueKind.Object
+                    && property.Value.EnumerateObject().Any(root => root.Value.ValueKind == JsonValueKind.Object
+                        && root.Value.EnumerateObject().Any(field => field.Name == "path"))));
+    }
+
+    /// <summary>True when both hold the same values, lists included.</summary>
+    public static bool Same(Settings one, Settings other)
+    {
+        return JsonSerializer.SerializeToUtf8Bytes(one, PrWatchJson.FileOptions).AsSpan()
+            .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(other, PrWatchJson.FileOptions));
+    }
+
+    /// <summary>The settings with the object's fields applied, not yet checked; <c>null</c> when
+    /// <paramref name="body"/> is no object. Wrong fields go into <paramref name="errors"/>.</summary>
+    private static Settings? Apply(Settings current, JsonElement body, bool file, bool legacy, SortedSet<string> errors)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+        {
             return null;
         }
 
@@ -145,13 +219,7 @@ internal static class SettingsRules
             }
         }
 
-        foreach (string field in Check(merged))
-        {
-            errors.Add(field);
-        }
-
-        fields = [.. errors];
-        return errors.Count == 0 ? merged : null;
+        return merged;
     }
 
     /// <summary>Applies a <c>roots</c> object: each key a kind of the table (once), each value an object of
@@ -255,7 +323,7 @@ internal static class SettingsRules
         AddIfOutside(errors, "brakeRunsPerHour", settings.BrakeRunsPerHour, 1, 60);
         if (settings.ClaudePath is not null && !IsExecutable(settings.ClaudePath))
         {
-            errors.Add("claudePath");
+            errors.Add(ClaudePathKey);
         }
 
         if (settings.Enabled && (!anyRoot || settings.ClaudePath is null))
@@ -370,7 +438,7 @@ internal static class SettingsRules
             "brakeSevenDayUsd" => ReadDouble(value) is double sevenUsd
                 ? settings with { BrakeSevenDayUsd = sevenUsd } : null,
             "brakeRunsPerHour" => ReadInt(value) is int runs ? settings with { BrakeRunsPerHour = runs } : null,
-            "claudePath" => ReadText(value, out string? claude) ? settings with { ClaudePath = claude } : null,
+            ClaudePathKey => ReadText(value, out string? claude) ? settings with { ClaudePath = claude } : null,
             _ => null,
         };
     }

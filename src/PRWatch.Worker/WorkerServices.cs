@@ -26,7 +26,8 @@ internal static class WorkerServices
         services.AddSingleton(provider => new StatusStore(
             folder, provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton(provider => new SettingsStore(
-            folder, factoryRoot, provider.GetRequiredService<StatusStore>()));
+            folder, factoryRoot, provider.GetRequiredService<StatusStore>(),
+            provider.GetRequiredService<TimeProvider>()));
         services.AddHostedService<SettingsLoader>();
         services.AddSingleton(_ => new UpdateLock(folder));
         services.AddHostedService<UpdateLockCleaner>();
@@ -59,7 +60,7 @@ internal static class WorkerServices
         return toolPath is null ? PollRunner.FixedPath : toolPath + ":" + PollRunner.FixedPath;
     }
 
-    /// <summary>Builds the settings store when the host starts.</summary>
+    /// <summary>Builds the settings store when the host starts, and has it look at its file from then on.</summary>
     private sealed class SettingsLoader : IHostedService
     {
         private readonly IServiceProvider services;
@@ -71,7 +72,7 @@ internal static class WorkerServices
 
         public Task StartAsync(CancellationToken cancellationToken)
         {
-            services.GetRequiredService<SettingsStore>();
+            services.GetRequiredService<SettingsStore>().StartLooking();
             return Task.CompletedTask;
         }
 
