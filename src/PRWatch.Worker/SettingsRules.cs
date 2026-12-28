@@ -48,7 +48,8 @@ internal static class SettingsRules
     }
 
     /// <summary>Merges a <c>POST /api/settings</c> object into <paramref name="current"/> and checks the merged
-    /// settings. A root whose <c>path</c> the object sets to a new value is a newly added root: its
+    /// settings. No page may name a path (<see cref="WorkerLink"/> refuses it before), so the rule for one is only a
+    /// second guard: a root whose <c>path</c> the object sets to a new value is a newly added root, its
     /// <c>autoMergeTrusted</c> becomes false, and the object may not turn it on in the same change
     /// (<c>roots.&lt;kind&gt;.autoMergeTrusted</c>). Returns the merged settings, or <c>null</c> with the sorted
     /// field names in <paramref name="fields"/>.</summary>

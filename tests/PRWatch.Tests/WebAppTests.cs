@@ -934,8 +934,8 @@ public sealed partial class WebAppTests
             Assert.Equal(RootKinds.Find(kind)!.Label + " root", section.Groups["label"].Value);
             foreach (string field in SettingsRules.RootFieldNames)
             {
-                Assert.Contains("id=\"" + (field == "path" ? "value" : "field") + "-roots-" + kind + "-" + field + "\"", section.Groups["body"].Value,
-                    StringComparison.Ordinal);
+                Assert.Contains("id=\"" + (field == "path" ? "value" : "field") + "-roots-" + kind + "-" + field + "\"",
+                    section.Groups["body"].Value, StringComparison.Ordinal);
                 Assert.Contains("id=\"error-roots-" + kind + "-" + field + "\"", section.Groups["body"].Value,
                     StringComparison.Ordinal);
             }
@@ -958,13 +958,17 @@ public sealed partial class WebAppTests
 
         string html = await client.GetStringAsync("/index.html");
 
-        AssertFlat("<p class=\"path-value\" id=\"value-" + name + "\" aria-labelledby=\"label-" + name + "\">not set</p>", html);
+        AssertFlat("<div class=\"field\" role=\"group\" aria-labelledby=\"label-" + name + "\">"
+            + "<p class=\"field-label\" id=\"label-" + name + "\">", html);
+        AssertFlat("<p class=\"path-value\" id=\"value-" + name + "\">not set</p>", html);
         Match command = new Regex("id=\"value-" + name + "\"[^\n]*\\s*<p class=\"field-help\">(?<help>[^<]*)</p>\\s*"
             + "<p class=\"path-command\"><code>(?<code>[^<]*)</code></p>\\s*<p class=\"field-error\" id=\"error-" + name + "\"")
             .Match(html);
         Assert.True(command.Success, name);
         Assert.Equal("scripts/launch-agent.sh paths " + options, command.Groups["code"].Value);
         Assert.Contains("on the worker's machine", command.Groups["help"].Value, StringComparison.Ordinal);
+        Assert.Equal(name != "claudePath", command.Groups["help"].Value.Contains(
+            "with none instead of the folder to stop watching this root", StringComparison.Ordinal));
         Assert.DoesNotContain("id=\"field-" + name + "\"", html, StringComparison.Ordinal);
     }
 
@@ -986,7 +990,7 @@ public sealed partial class WebAppTests
 
         Assert.Matches(new Regex(@"paths_only_on_machine: ""[^""]*`scripts/launch-agent\.sh paths` on the worker's machine"), app);
         Assert.Matches(new Regex(@"remote_settings: ""[^""]*can only switch watching off[^""]*switching it on again included[^""]*"
-            + @"`dotnet PRWatch\.Worker\.dll disconnect`[^""]*on the worker's machine"), app);
+            + @"`\./PRWatch\.Worker disconnect`[^""]*on the worker's machine"), app);
         foreach (string old in new[] { "Enter the absolute path", "leave it empty", "Check the claude path", "Fix this factory root" })
         {
             Assert.DoesNotContain(old, app, StringComparison.OrdinalIgnoreCase);

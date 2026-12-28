@@ -451,6 +451,10 @@ p.chip {
 }
 
 .path-command code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--code-bg);
   font-size: 0.85rem;
   -webkit-user-select: all;
   user-select: all;

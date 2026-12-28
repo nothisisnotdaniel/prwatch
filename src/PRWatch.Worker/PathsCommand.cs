@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace PRWatch;
 
 /// <summary>The command <c>paths</c>, the only way to change the folders of the roots and the <c>claude</c> program: the
@@ -16,7 +19,7 @@ internal sealed class PathsCommand
         + "             [--TokenFile <file>]\n"
         + "Give at least one of the first three, each once. 'none' removes the path.";
 
-    public const string BadCharacterText = " has a control character. Nothing was changed.";
+    public const string BadCharacterText = " has a control or invisible character. Nothing was changed.";
 
     public const string BadRootText =
         " must be the absolute path of a real folder, not a link, with factory/tools/job.py and factory/modes.json. "
@@ -28,8 +31,9 @@ internal sealed class PathsCommand
     public const string LinkedText = "The settings file is a link, so it is neither read nor written. Nothing was changed.";
 
     public const string UnusableText =
-        "The settings file has a fault that this command can't repair. Correct it, or save the settings on PRWatch's page "
-        + "to replace it, then run the command again. Nothing was changed.";
+        "The settings file has a fault that this command can't repair. Correct it (prwatch-settings.json in the data "
+        + "folder, on a Mac usually ~/Library/Application Support/PRWatch), or save the settings on PRWatch's page to "
+        + "replace it, then run the command again. Nothing was changed.";
 
     public const string NoFileText =
         "There is no settings file yet, so give --claude-root too. Nothing was changed.";
@@ -202,13 +206,29 @@ internal sealed class PathsCommand
                 : ++index < args.Count ? args[index] : null;
             // A value that looks like an option means that the option before it has none; no path begins like that.
             if (string.IsNullOrWhiteSpace(value) || value.StartsWith("--", StringComparison.Ordinal)
-                || !given.TryAdd(option, value))
+                || !given.TryAdd(option, option is ClaudeRootOption or GameRootOption ? Folder(value) : value))
             {
                 return false;
             }
         }
 
         return given.Keys.Any(option => option != TokenFileOption);
+    }
+
+    /// <summary>An absolute folder path without the separator that a shell's completion puts at its end; any other text
+    /// as it is.</summary>
+    private static string Folder(string path)
+    {
+        return Path.IsPathFullyQualified(path) ? Path.TrimEndingDirectorySeparator(path) : path;
+    }
+
+    /// <summary>True for a character that could make a path look different in the terminal from what it is: a control
+    /// or format character (such as one that turns the writing direction round) or a line or paragraph
+    /// separator.</summary>
+    private static bool Misleads(Rune character)
+    {
+        return Rune.GetUnicodeCategory(character) is UnicodeCategory.Control or UnicodeCategory.Format
+            or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
     }
 
     /// <summary>The fixed text for a path the worker wouldn't accept, or <c>null</c>.</summary>
@@ -219,7 +239,7 @@ internal sealed class PathsCommand
             return null;
         }
 
-        if (value.Any(char.IsControl))
+        if (value.EnumerateRunes().Any(Misleads))
         {
             return option + BadCharacterText;
         }
@@ -270,7 +290,8 @@ internal sealed class PathsCommand
             RootSettings before = values.Root(kind);
             string? path = value == None ? null : value;
             bool first = missing && kind == RootKinds.Claude;
-            if (path == before.Path && !first)
+            // The same folder, written with or without the separator at its end, is no new one.
+            if (path == (before.Path is null ? null : Folder(before.Path)) && !first)
             {
                 continue;
             }
@@ -347,10 +368,14 @@ internal sealed class PathsCommand
         return label + ":\n  old: " + old + "\n  new: " + Shown(path);
     }
 
-    /// <summary>A path as the terminal gets it: a control character in a stored one can't act there.</summary>
+    /// <summary>A path as the terminal gets it: a character of a stored one that <see cref="Misleads"/> can't act
+    /// there.</summary>
     private static string Shown(string? path)
     {
-        return path is null ? NotSetText : string.Concat(path.Select(character => char.IsControl(character) ? '?' : character));
+        return path is null
+            ? NotSetText
+            : string.Concat(path.EnumerateRunes()
+                .Select(character => Misleads(character) ? "?" : character.ToString()));
     }
 
     /// <summary>Makes a missing data folder (<c>0700</c>); one that is there stays as it is.</summary>

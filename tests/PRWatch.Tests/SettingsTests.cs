@@ -850,6 +850,25 @@ public sealed class SettingsTests
         Assert.Null(kinds.Status.Current.LastError);
     }
 
+    /// <summary>The store's second guard behind <see cref="WorkerLink"/>: a change that adds a root can't turn its
+    /// auto-merge on.</summary>
+    [Fact]
+    public void AChangeThatAddsARoot_CantTurnItsAutoMergeOn()
+    {
+        using Kinds kinds = new();
+        File.WriteAllText(kinds.File, kinds.Valid());
+        TestFactoryRoot.CreateGame(kinds.Folder);
+        kinds.Open();
+        byte[] before = File.ReadAllBytes(kinds.File);
+
+        SettingsChange refused = kinds.Change(Fill(
+            "{\"roots\":{\"game\":{\"path\":\"{game}\",\"autoMergeTrusted\":true}}}", kinds.Folder, kinds.Root, kinds.Claude));
+
+        Assert.Null(refused.Saved);
+        Assert.Equal(["roots.game.autoMergeTrusted"], refused.Fields);
+        Assert.Equal(before, File.ReadAllBytes(kinds.File));
+    }
+
     /// <summary>A data folder with a factory root and a <c>claude</c> of its own, and one store on it with a fake
     /// clock.</summary>
     private sealed class Kinds : IDisposable

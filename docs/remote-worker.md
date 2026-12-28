@@ -26,7 +26,7 @@ machine ([Folder paths](settings-paths.md)).
    code and asks for a `y` too.
 
 `PRWatch.Worker` is not on the `PATH`: it is in PRWatch's app folder, beside the page server (after an install on a Mac,
-`~/Library/Application Support/PRWatch/server`). Run it there as `dotnet PRWatch.Worker.dll <command>`.
+`~/Library/Application Support/PRWatch/server`). Run it there as `./PRWatch.Worker <command>`.
 
 `PRWatch.Worker disconnect` removes the address: the worker goes back to the page server on its own machine. The key
 stays, and the page server still knows it. Each command takes `--TokenFile`, as the worker does; its folder is the data

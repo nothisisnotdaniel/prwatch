@@ -142,12 +142,19 @@ public sealed class PathsCommandTests : IDisposable
     [InlineData("--claude-root", "relative", PathsCommand.BadRootText)]
     [InlineData("--claude-root", "{folder}/link", PathsCommand.BadRootText)]
     [InlineData("--claude-root", "{folder}/data", PathsCommand.BadRootText)]
+    [InlineData("--claude-root", "{folder}/link/", PathsCommand.BadRootText)]
+    [InlineData("--claude-root", "{folder}/root/../root", PathsCommand.BadRootText)]
     [InlineData("--game-root", "{folder}/missing", PathsCommand.BadRootText)]
     [InlineData("--claude-program", "claude", PathsCommand.BadProgramText)]
     [InlineData("--claude-program", "{folder}/bin", PathsCommand.BadProgramText)]
+    [InlineData("--claude-program", "{folder}/bin/../bin/claude", PathsCommand.BadProgramText)]
     [InlineData("--claude-program", "{folder}/plain.txt", PathsCommand.BadProgramText)]
     [InlineData("--claude-root", "{folder}/a\u001b[2J", PathsCommand.BadCharacterText)]
     [InlineData("--claude-program", "{folder}/a\nb", PathsCommand.BadCharacterText)]
+    [InlineData("--claude-root", "{folder}/a\u202eb", PathsCommand.BadCharacterText)]
+    [InlineData("--claude-root", "{folder}/a\u2028b", PathsCommand.BadCharacterText)]
+    [InlineData("--claude-program", "{folder}/a\u2029b", PathsCommand.BadCharacterText)]
+    [InlineData("--claude-program", "{folder}/a\U000E0041b", PathsCommand.BadCharacterText)]
     public void ARefusedPath_IsNamedByItsOption_BeforeAnyQuestion(string option, string value, string text)
     {
         File.CreateSymbolicLink(Path.Combine(folder, "link"), root);
@@ -161,17 +168,43 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
 
-    [Fact]
-    public void AControlCharacterInAnOldPath_IsShownAsAQuestionMark()
+    [Theory]
+    [InlineData("\u001b[2J", "?[2J")]
+    [InlineData("\u202e", "?")]
+    [InlineData("\u2028", "?")]
+    [InlineData("\U000E0041", "?")]
+    [InlineData("\U0001F600", "\U0001F600")]
+    public void AMisleadingCharacterInAnOldPath_IsShownAsAQuestionMark(string characters, string expected)
     {
         JsonObject stored = Full();
-        stored["claudePath"] = "/gone/\u001b[2Jclaude";
+        stored["claudePath"] = "/gone/" + characters + "claude";
         Write(stored);
 
         Assert.Equal(0, Run("y", "--claude-program", claude));
 
-        Assert.Contains("  old: /gone/?[2Jclaude\n", shown, StringComparison.Ordinal);
-        Assert.DoesNotContain('\u001b', shown);
+        Assert.Contains("  old: /gone/" + expected + "claude\n", shown, StringComparison.Ordinal);
+    }
+
+    /// <summary>A shell's completion ends a folder with a separator: that is the same folder, so nothing changes, and a
+    /// new one is saved without it.</summary>
+    [Fact]
+    public void ASeparatorAtTheEndOfAFolder_IsLeftOut()
+    {
+        JsonObject stored = Full();
+        Write(stored);
+        byte[] before = File.ReadAllBytes(SettingsPath);
+
+        Assert.Equal(0, Run("y", "--claude-root", root + "/"));
+        Assert.Equal(PathsCommand.SameText + "\n", shown);
+        Assert.Equal(before, File.ReadAllBytes(SettingsPath));
+
+        stored["roots"]!["claude"]!["path"] = root + "/";
+        Write(stored);
+        Assert.Equal(0, Run("y", "--claude-root", root));
+        Assert.Equal(PathsCommand.SameText + "\n", shown);
+
+        Assert.Equal(0, Run("y", "--claude-root", other + "/"));
+        Assert.Equal(other, Read(SettingsFileKind.Valid).Roots.Claude.Path);
     }
 
     /// <summary>AC-11.</summary>

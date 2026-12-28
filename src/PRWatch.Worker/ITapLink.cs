@@ -2,8 +2,8 @@ using PRWatch.Link;
 
 namespace PRWatch;
 
-/// <summary>Where a tap or a settings change reached the worker from. The worker sets it from the connection that carried the call; nothing in
-/// the message says it.</summary>
+/// <summary>Where a tap or a settings change reached the worker from. The worker sets it from the connection that
+/// carried the call; nothing in the message says it.</summary>
 internal enum TapOrigin
 {
     /// <summary>A page server on another machine, or unknown: nothing proves that it is the user's.</summary>

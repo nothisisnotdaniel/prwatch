@@ -21,12 +21,14 @@ public sealed partial class UpdatesWebAppTests
             [texts[RequestErrors.RemoteTap], texts[RequestErrors.KeyNotPrivate], texts[RequestErrors.KeyInvalid]];
         Assert.Equal(texts.Count, texts.Values.Distinct().Count());
         Assert.All(signed, text => Assert.StartsWith("Not sent: ", text, StringComparison.Ordinal));
-        // The only path is the one of the command that makes a new key, never the key's own.
+        // The only paths are those of the commands to run, never the key's own.
         const string NewKey = "run `python3 factory/tools/job.py pr key` in the Game Factory";
+        const string Disconnect = "`./PRWatch.Worker disconnect`";
         Assert.All(signed, text => Assert.DoesNotContain(
-            "/", text.Replace(NewKey, "", StringComparison.Ordinal), StringComparison.Ordinal));
+            "/", text.Replace(NewKey, "", StringComparison.Ordinal).Replace(Disconnect, "", StringComparison.Ordinal),
+            StringComparison.Ordinal));
         Assert.Contains("another machine", signed[0], StringComparison.Ordinal);
-        Assert.Contains("`dotnet PRWatch.Worker.dll disconnect`", signed[0], StringComparison.Ordinal);
+        Assert.Contains(Disconnect, signed[0], StringComparison.Ordinal);
         Assert.Contains("mode 600 for the key file and 700 for its folder", signed[1], StringComparison.Ordinal);
         Assert.Contains(NewKey, signed[2], StringComparison.Ordinal);
     }
