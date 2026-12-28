@@ -205,6 +205,67 @@ public sealed class TwoProgramsTests : IAsyncLifetime
         Assert.Equal(worker, WorkerPid());
     }
 
+    /// <summary>Job 1083, AC-3: the real command beside a running worker, which takes the new paths up and starts the new
+    /// program.</summary>
+    [Fact]
+    public async Task PathsCommand_ChangesTheProgramOfARunningWorker()
+    {
+        int worker = WorkerPid();
+        string game = TestFactoryRoot.CreateGame(folder);
+        string calls = Path.Combine(folder, "new-claude-calls.jsonl");
+        string program = FakeClaude.Write(Path.Combine(folder, "new claude"), calls);
+        FakeClaude.SetStream(program, Result);
+
+        (int refused, _) = await RunPaths("n", "--claude-program", program);
+        Assert.Equal(1, refused);
+        (int saved, string text) = await RunPaths("y", "--claude-program", program, "--game-root", game);
+        Assert.True(saved == 0, text);
+        Assert.Contains("  old: " + claude + "\n  new: " + program + "\n", text, StringComparison.Ordinal);
+
+        await WaitFor(
+            async () =>
+            {
+                JsonNode view = JsonNode.Parse(await client.GetStringAsync(PrWatchApp.SettingsRoute))!;
+                return view["claudePath"]?.GetValue<string>() == program
+                    && view["roots"]!["game"]!["path"]?.GetValue<string>() == game;
+            },
+            "the new paths in the running worker");
+        Assert.Equal(worker, WorkerPid());
+
+        await TapReview(HttpStatusCode.OK);
+        await WaitFor(() => Task.FromResult(File.Exists(calls)), "the run of the new program");
+        Assert.False(File.Exists(ClaudeCalls));
+    }
+
+    /// <summary>Runs <c>dotnet PRWatch.Worker.dll paths</c> on this test's data folder with one line of input.</summary>
+    private async Task<(int ExitCode, string Output)> RunPaths(string answer, params string[] options)
+    {
+        ProcessStartInfo start = new(ProgramPath.Find("dotnet", System.Environment.GetEnvironmentVariable("PATH") ?? "")!)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            WorkingDirectory = folder,
+        };
+        foreach (string argument in (string[])[Path.Combine(AppContext.BaseDirectory, "PRWatch.Worker.dll"),
+            PathsCommand.Name, .. options, "--TokenFile", TokenFile])
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.Environment.Clear();
+        start.Environment["HOME"] = folder;
+        start.Environment["TMPDIR"] = Path.Combine(folder, "tmp");
+        start.Environment["PATH"] = "/usr/bin:/bin";
+        using Process process = Process.Start(start)!;
+        Task<string> text = process.StandardOutput.ReadToEndAsync();
+        await process.StandardInput.WriteLineAsync(answer);
+        process.StandardInput.Close();
+        // DisposeAsync kills a command that hangs: its command line names the test's folder.
+        await process.WaitForExitAsync().WaitAsync(Bound);
+        return (process.ExitCode, await text);
+    }
+
     // --- the stand-ins ---------------------------------------------------------------------------
 
     private void Arrange()

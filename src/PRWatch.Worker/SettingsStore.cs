@@ -20,50 +20,67 @@ internal sealed class SettingsChangedEventArgs : EventArgs
     public Settings Current { get; }
 }
 
-/// <summary>Loads and saves <c>prwatch-settings.json</c> in the data folder (never RoomKit's
-/// <c>settings.json</c>). A missing file gives the defaults. A file that can't be read or breaks a rule is never
-/// overwritten on load: the settings are the defaults (so <c>enabled</c> is off) and the status gets
+/// <summary>The settings in use, loaded from <c>prwatch-settings.json</c> in the data folder (<see cref="SettingsFile"/>,
+/// never RoomKit's <c>settings.json</c>). A missing file gives the defaults. A file that can't be read or breaks a rule is
+/// never overwritten on load: the settings are the defaults (so <c>enabled</c> is off) and the status gets
 /// <c>settings_unreadable</c>. A file of the old shape (one root, no <c>roots</c>) becomes <c>roots.claude</c> and
 /// is saved back in the new shape; if that save fails, the migrated settings are used and the file is left as it
-/// was. Saves are atomic through <see cref="PrivateFileWriter"/>: a new file is <c>0600</c>, an existing one (a
-/// migrated one too) keeps its mode.</summary>
-internal sealed class SettingsStore
+/// was. The command <c>paths</c> writes the same file: every save applies its change to what the file holds then, and
+/// <see cref="StartLooking"/> takes up what someone else saved.</summary>
+internal sealed class SettingsStore : IDisposable
 {
-    public const string FileName = "prwatch-settings.json";
+    public const string FileName = SettingsFile.FileName;
 
-    public const long MaxFileBytes = 64 * 1024;
+    /// <summary>How often the store looks at its file.</summary>
+    public static readonly TimeSpan LookInterval = TimeSpan.FromSeconds(5);
 
+    /// <summary>Held while <see cref="current"/> is read or set, never for longer.</summary>
     private readonly object gate = new();
 
-    private readonly Settings defaults;
+    /// <summary>Held for a whole <see cref="Change"/> or <see cref="Look"/>, the wait for the file's lock
+    /// included.</summary>
+    private readonly object saving = new();
+
+    private readonly SettingsFile file;
+
+    private readonly StatusStore status;
+
+    private readonly TimeProvider time;
 
     private Settings current;
 
-    public SettingsStore(string folder, string? configuredFactoryRoot, StatusStore status)
+    private ITimer? looking;
+
+    public SettingsStore(string folder, string? configuredFactoryRoot, StatusStore status, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(status);
-        Path = System.IO.Path.Combine(folder, FileName);
-        defaults = Settings.Defaults(configuredFactoryRoot);
-        // The config value FactoryRoot fills roots.claude.path only while there is no settings file.
-        Settings? loaded = Load(Path, Settings.Defaults(null), out bool unreadable, out bool migrated);
-        current = loaded ?? defaults;
-        if (loaded is not null && migrated)
+        ArgumentNullException.ThrowIfNull(time);
+        this.status = status;
+        this.time = time;
+        file = new SettingsFile(folder, time);
+        SettingsRead read = file.Read();
+        if (read is { Kind: SettingsFileKind.Valid, OldShape: true })
         {
-            Save(Path, loaded);
+            read = Migrate(read);
         }
 
-        if (unreadable)
+        // The config value FactoryRoot fills roots.claude.path only while there is no settings file.
+        current = read is { Kind: SettingsFileKind.Valid, Values: { } loaded }
+            ? loaded
+            : Settings.Defaults(configuredFactoryRoot);
+        if (read.Kind is not (SettingsFileKind.Valid or SettingsFileKind.Missing))
         {
             status.RecordError(StatusError.SettingsUnreadable);
         }
     }
 
-    /// <summary>Raised after <see cref="Change"/> has saved new settings (outside the store's lock).</summary>
+    /// <summary>Raised after new settings are in use, saved by <see cref="Change"/> or found by <see cref="Look"/>
+    /// (outside the store's locks).</summary>
     public event EventHandler<SettingsChangedEventArgs>? Changed;
 
     /// <summary>The full path of <c>prwatch-settings.json</c>.</summary>
-    public string Path { get; }
+    public string Path => file.Path;
 
     /// <summary>The current settings.</summary>
     public Settings Current
@@ -77,78 +94,148 @@ internal sealed class SettingsStore
         }
     }
 
-    /// <summary>Merges the object's fields into the current settings, checks them and saves them. Nothing is
-    /// written when a field is invalid or the save fails.</summary>
+    /// <summary>Applies the object's fields to the settings, checks them and saves them, under the file's lock. They are
+    /// applied to the file's values when it is valid, and to the settings in memory when it is missing or can't be used
+    /// (the save then replaces it). While a stored path isn't valid, only a switch-off is saved: it changes nothing else in
+    /// the file. Nothing is written when a field is invalid, the lock can't be had or the save fails. Which paths a page may
+    /// name is <see cref="WorkerLink"/>'s check, made before.</summary>
     public SettingsChange Change(JsonElement body)
     {
+        bool switchOff = SettingsRules.IsSwitchOff(body);
         Settings previous;
-        Settings? merged;
-        lock (gate)
+        Settings next;
+        lock (saving)
         {
-            merged = SettingsRules.Merge(current, body, out IReadOnlyList<string> fields);
-            if (merged is null)
+            using SettingsLock? held = file.Lock();
+            if (held is null)
+            {
+                return Failed();
+            }
+
+            SettingsRead read = file.Read();
+            if (read.Kind == SettingsFileKind.Linked)
+            {
+                return Failed();
+            }
+
+            bool stale = read.Kind == SettingsFileKind.Stale;
+            previous = Current;
+            Settings basis = read.Kind == SettingsFileKind.Valid ? read.Values! : previous;
+            if (switchOff)
+            {
+                next = basis with { Enabled = false };
+            }
+            else if (stale)
+            {
+                return new SettingsChange(null, read.StalePaths, SaveFailed: false);
+            }
+            else if (SettingsRules.Merge(basis, body, out IReadOnlyList<string> fields) is { } merged)
+            {
+                next = merged;
+            }
+            else
             {
                 return new SettingsChange(null, fields, SaveFailed: false);
             }
 
-            if (!Save(Path, merged))
+            if (!file.Save(stale ? read.Values! with { Enabled = false } : next))
             {
-                return new SettingsChange(null, [], SaveFailed: true);
+                return Failed();
             }
 
-            previous = current;
-            current = merged;
+            Use(next);
+            // A switch-off is saved unchecked, so the file may still have a fault.
+            if (!stale && (!switchOff || SettingsRules.Check(next).Count == 0))
+            {
+                status.ForgetError(StatusError.SettingsUnreadable);
+            }
         }
 
-        Changed?.Invoke(this, new SettingsChangedEventArgs(previous, merged));
-        return new SettingsChange(merged, [], SaveFailed: false);
+        Changed?.Invoke(this, new SettingsChangedEventArgs(previous, next));
+        return new SettingsChange(next, [], SaveFailed: false);
     }
 
-    /// <summary>Writes the settings atomically (a new file as <c>0600</c>, an existing one keeps its mode); false
-    /// when the save fails.</summary>
-    private static bool Save(string path, Settings settings)
+    /// <summary>Looks at the file every <see cref="LookInterval"/> from now on, until the store is disposed.</summary>
+    public void StartLooking()
     {
-        try
+        lock (saving)
         {
-            PrivateFileWriter.Write(path, JsonSerializer.SerializeToUtf8Bytes(settings, PrWatchJson.FileOptions));
-            return true;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return false;
+            looking ??= time.CreateTimer(_ => Look(), null, LookInterval, LookInterval);
         }
     }
 
-    /// <summary>The settings in the file, <c>null</c> when it is missing (<paramref name="unreadable"/> false) or
-    /// can't be used (<paramref name="unreadable"/> true). <paramref name="migrated"/> is true for a file of the
-    /// old shape.</summary>
-    private static Settings? Load(string path, Settings defaults, out bool unreadable, out bool migrated)
+    /// <summary>Uses a valid file whose values differ from the settings in memory, as after a saved change: the login
+    /// state is reset and <see cref="Changed"/> raised. Any other file changes nothing. Skipped while a save
+    /// runs.</summary>
+    internal void Look()
     {
-        unreadable = false;
-        migrated = false;
-        FileInfo file = new(path);
-        if (!file.Exists && file.LinkTarget is null)
+        if (!Monitor.TryEnter(saving))
         {
-            return null;
+            return;
         }
 
-        unreadable = true;
-        byte[]? bytes = SafeFileReader.ReadBytes(path, MaxFileBytes);
-        if (bytes is null)
-        {
-            return null;
-        }
-
+        Settings previous;
+        Settings next;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(bytes);
-            Settings? loaded = SettingsRules.MergeFile(defaults, document.RootElement, out migrated);
-            unreadable = loaded is null;
-            return loaded;
+            if (file.Read() is not { Kind: SettingsFileKind.Valid, Values: { } values })
+            {
+                return;
+            }
+
+            status.ForgetError(StatusError.SettingsUnreadable);
+            previous = Current;
+            next = values;
+            if (SettingsRules.Same(previous, next))
+            {
+                return;
+            }
+
+            Use(next);
+            status.ResetLogin();
         }
-        catch (JsonException)
+        finally
         {
-            return null;
+            Monitor.Exit(saving);
         }
+
+        Changed?.Invoke(this, new SettingsChangedEventArgs(previous, next));
+    }
+
+    public void Dispose()
+    {
+        looking?.Dispose();
+    }
+
+    /// <summary>Saves a file of the old shape in the new one and gives what the file holds then; a failed save leaves it
+    /// as it was.</summary>
+    private SettingsRead Migrate(SettingsRead before)
+    {
+        using SettingsLock? held = file.Lock();
+        if (held is null)
+        {
+            return before;
+        }
+
+        SettingsRead read = file.Read();
+        if (read is { Kind: SettingsFileKind.Valid, OldShape: true, Values: { } values })
+        {
+            file.Save(values);
+        }
+
+        return read;
+    }
+
+    private void Use(Settings settings)
+    {
+        lock (gate)
+        {
+            current = settings;
+        }
+    }
+
+    private static SettingsChange Failed()
+    {
+        return new SettingsChange(null, [], SaveFailed: true);
     }
 }

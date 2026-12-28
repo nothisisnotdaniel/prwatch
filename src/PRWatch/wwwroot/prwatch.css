@@ -392,7 +392,8 @@ p.chip {
   margin: 0 0 14px;
 }
 
-.field label {
+.field label,
+.field-label {
   display: block;
   margin: 0 0 4px;
   font-weight: 600;
@@ -436,6 +437,27 @@ p.chip {
   margin: 4px 0 0;
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+/* A path that only a command on the worker's machine changes: its value and that command, both as text. */
+.path-value,
+.path-command {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.path-command {
+  margin: 4px 0 0;
+}
+
+.path-command code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--code-bg);
+  font-size: 0.85rem;
+  -webkit-user-select: all;
+  user-select: all;
 }
 
 .field-error {

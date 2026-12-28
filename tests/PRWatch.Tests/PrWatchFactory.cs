@@ -218,7 +218,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     }
 
     /// <summary>Stands for the connection from the page server on the worker's machine: here the page calls the worker
-    /// directly, and a tap without a connection would count as remote.</summary>
+    /// directly, and a tap or change without a connection would count as remote.</summary>
     private sealed class LocalTaps : IWorkerLink
     {
         private readonly ITapLink worker;
@@ -240,7 +240,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
 
         public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
         {
-            return worker.ChangeSettingsAsync(command);
+            return worker.ChangeSettingsAsync(command, TapOrigin.Local);
         }
     }
 

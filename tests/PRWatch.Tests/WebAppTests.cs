@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PRWatch.Link;
 
 namespace PRWatch.Tests;
 
@@ -227,11 +228,13 @@ public sealed partial class WebAppTests
         Assert.True(form.Success);
         string[] names = [.. new Regex(@"<(?:input|select|textarea)[^>]*\bname=""(?<name>[^""]+)""")
             .Matches(form.Groups["body"].Value).Select(match => match.Groups["name"].Value)];
-        // AC-12: one set of root fields per kind, then the shared fields.
+        // AC-12: one set of root fields per kind, then the shared fields. Job 1083, AC-16: no input for a path.
         string[] expected =
         [
-            .. RootKinds.Names.SelectMany(kind => SettingsRules.RootFieldNames.Select(field => "roots-" + kind + "-" + field)),
-            .. SettingsRules.FieldNames.Where(name => name != "enabled" && name != SettingsRules.RootsKey),
+            .. RootKinds.Names.SelectMany(kind => SettingsRules.RootFieldNames.Where(field => field != "path")
+                .Select(field => "roots-" + kind + "-" + field)),
+            .. SettingsRules.FieldNames.Where(name =>
+                name is not ("enabled" or SettingsRules.RootsKey or SettingsRules.ClaudePathKey)),
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), names.Order(StringComparer.Ordinal));
     }
@@ -481,17 +484,12 @@ public sealed partial class WebAppTests
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
         AssertMapHas(app, "RequestErrors", ["invalid_request", "unknown_pr", "stale_request", "base_refused", "write_failed"]);
-        AssertMapHas(app, "SettingsErrors", ["invalid_settings", "save_failed"]);
+        AssertMapHas(app, "SettingsErrors", SettingsErrors.All);
         AssertMapHas(app, "SettingsFieldErrors", [.. SettingsRules.FieldNames, SettingsRules.UnknownKey]);
         Assert.Matches(new Regex(@"const NetworkError = ""[^""]+"";"), app);
         Assert.Matches(new Regex(@"const ErrorFallback = ""[^""]+"";"), app);
-        Assert.Matches(new Regex(@"const FactoryRootFirst = ""Fix this factory root first[^""]*"";"), app);
         Assert.Contains("textFor(RequestErrors, error && error.error, ErrorFallback)", app, StringComparison.Ordinal);
         Assert.Contains("textFor(SettingsErrors, code, ErrorFallback)", app, StringComparison.Ordinal);
-        Assert.Contains(
-            "} else if (target && target.field === \"path\" && !sentRootPath(changed, target.kind)) {\n"
-            + "      showMessage(target.id, FactoryRootFirst);",
-            app, StringComparison.Ordinal);
         // No response text is ever shown: no .text() read, and every error is looked up in a map.
         Assert.DoesNotContain(".text()", app, StringComparison.Ordinal);
         Assert.DoesNotContain(".message", app, StringComparison.Ordinal);
@@ -663,7 +661,9 @@ public sealed partial class WebAppTests
         AssertMapHas(app, "Stages", PrRules.Stages);
         AssertMapHas(app, "TestResults", PrRules.TestResults);
         AssertMapHas(app, "Requests", PrRules.Requests);
-        Assert.Matches(new Regex(@"settings_unreadable: ""[^""]*defaults are in use[^""]*Save the settings[^""]*"""), app);
+        Assert.Matches(new Regex(@"settings_unreadable: ""[^""]*defaults are in use and watching is off[^""]*reconnect it, "
+            + @"or run `scripts/launch-agent\.sh paths` on the worker's machine[^""]*correct the file, or save the settings "
+            + @"below to replace it and then set the paths with that command\."""), app);
         Assert.Matches(new Regex(@"const Fallback = ""[^""]+"";"), app);
         Assert.Contains("brake.holding === true", app, StringComparison.Ordinal);
         Assert.Contains("formatTime(brake.until)", app, StringComparison.Ordinal);
@@ -950,14 +950,71 @@ public sealed partial class WebAppTests
             Assert.Equal(RootKinds.Find(kind)!.Label + " root", section.Groups["label"].Value);
             foreach (string field in SettingsRules.RootFieldNames)
             {
-                Assert.Contains("id=\"field-roots-" + kind + "-" + field + "\"", section.Groups["body"].Value,
-                    StringComparison.Ordinal);
+                Assert.Contains("id=\"" + (field == "path" ? "value" : "field") + "-roots-" + kind + "-" + field + "\"",
+                    section.Groups["body"].Value, StringComparison.Ordinal);
                 Assert.Contains("id=\"error-roots-" + kind + "-" + field + "\"", section.Groups["body"].Value,
                     StringComparison.Ordinal);
             }
         }
 
         Assert.Contains("<ul class=\"status-root-errors\" id=\"status-root-errors\"></ul>", html, StringComparison.Ordinal);
+    }
+
+    // --- job 1083: the paths are text ---------------------------------------------------------------
+
+    /// <summary>AC-2, AC-16: each path is text beside the command that changes it, on the worker's machine.</summary>
+    [Theory]
+    [InlineData("roots-claude-path", "--claude-root &lt;folder&gt;")]
+    [InlineData("roots-game-path", "--game-root &lt;folder&gt;")]
+    [InlineData("claudePath", "--claude-program &lt;file&gt;")]
+    public async Task Index_ShowsAPathAsText_WithTheCommandThatChangesIt(string name, string options)
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string html = await client.GetStringAsync("/index.html");
+
+        AssertFlat("<div class=\"field\" role=\"group\" aria-labelledby=\"label-" + name + "\">"
+            + "<p class=\"field-label\" id=\"label-" + name + "\">", html);
+        AssertFlat("<p class=\"path-value\" id=\"value-" + name + "\">not set</p>", html);
+        Match command = new Regex("id=\"value-" + name + "\"[^\n]*\\s*<p class=\"field-help\">(?<help>[^<]*)</p>\\s*"
+            + "<p class=\"path-command\"><code>(?<code>[^<]*)</code></p>\\s*<p class=\"field-error\" id=\"error-" + name + "\"")
+            .Match(html);
+        Assert.True(command.Success, name);
+        Assert.Equal("scripts/launch-agent.sh paths " + options, command.Groups["code"].Value);
+        Assert.Contains("on the worker's machine", command.Groups["help"].Value, StringComparison.Ordinal);
+        Assert.Equal(name != "claudePath", command.Groups["help"].Value.Contains(
+            "with none instead of the folder to stop watching this root", StringComparison.Ordinal));
+        Assert.DoesNotContain("id=\"field-" + name + "\"", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>AC-4, AC-16: the page sets the values as text, sends none, and says what to do about each refusal.</summary>
+    [Fact]
+    public void AppJs_NeverSendsAPath_AndNamesTheCommandInstead()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        AssertFlat("function showPath(name, path) { document.getElementById(\"value-\" + name).textContent = "
+            + "typeof path === \"string\" && path !== \"\" ? path : Texts.pathNotSet; }", app);
+        AssertFlat("pathNotSet: \"not set\",", app);
+        AssertFlat("showPath(\"claudePath\", view.claudePath);", app);
+        AssertFlat("showPath(\"roots-\" + kind + \"-path\", root.path);", app);
+        string form = Body(app, "function formValues()");
+        Assert.DoesNotContain("path", form, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("rootField(kind, \"path\")", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("field(\"claudePath\")", app, StringComparison.Ordinal);
+
+        Assert.Matches(new Regex(@"paths_only_on_machine: ""[^""]*`scripts/launch-agent\.sh paths` on the worker's machine"), app);
+        Assert.Matches(new Regex(@"remote_settings: ""[^""]*can only switch watching off[^""]*switching it on again included[^""]*"
+            + @"`\./PRWatch\.Worker disconnect`[^""]*on the worker's machine"), app);
+        foreach (string old in new[] { "Enter the absolute path", "leave it empty", "Check the claude path", "Fix this factory root" })
+        {
+            Assert.DoesNotContain(old, app, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(old, RepoFiles.Read("src/PRWatch/wwwroot/index.html"), StringComparison.OrdinalIgnoreCase);
+        }
+
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+        AssertFlat(".path-value, .path-command { margin: 0; overflow-wrap: anywhere; }", css);
     }
 
     // --- job 882: the last good poll per root ------------------------------------------------------

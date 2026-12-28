@@ -366,8 +366,8 @@ internal sealed class PageConnection : IDisposable
         }
     }
 
-    /// <summary>Hands the call to the worker, a tap with where it came from. A link that can't take that gets the tap
-    /// without it, which counts as remote.</summary>
+    /// <summary>Hands the call to the worker, a tap or a settings change with where it came from. A link that can't take
+    /// that gets it without, which counts as remote.</summary>
     private async Task<LinkAnswer> AskWorkerAsync(LinkCall call, TapOrigin origin)
     {
         IWorkerLink link = worker();
@@ -379,8 +379,14 @@ internal sealed class PageConnection : IDisposable
             return new LinkAnswer { Id = call.Id, Request = answer };
         }
 
-        return call.Settings is { } settings
-            ? new LinkAnswer { Id = call.Id, Settings = await link.ChangeSettingsAsync(settings) }
-            : new LinkAnswer { Id = call.Id, State = await link.GetStateAsync() };
+        if (call.Settings is { } settings)
+        {
+            SettingsAnswer answer = link is ITapLink changes
+                ? await changes.ChangeSettingsAsync(settings, origin)
+                : await link.ChangeSettingsAsync(settings);
+            return new LinkAnswer { Id = call.Id, Settings = answer };
+        }
+
+        return new LinkAnswer { Id = call.Id, State = await link.GetStateAsync() };
     }
 }

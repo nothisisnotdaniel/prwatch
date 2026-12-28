@@ -52,6 +52,7 @@ const RootLabels = {
 
 const Texts = {
   sent: "Sent",
+  pathNotSet: "not set",
   loading: "Loading…",
   unreachable: "Can't reach PRWatch.",
   workerNotRunning: "The review worker isn't running. PRWatch is starting it again.",
@@ -185,7 +186,7 @@ const RequestErrors = {
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
   base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
   write_failed: "PRWatch could not save the request. Try again.",
-  remote_tap: "Not sent: the review worker runs on another machine and can't check yet that a Merge or Consent tap comes from you. To tap, run `dotnet PRWatch.Worker.dll disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
+  remote_tap: "Not sent: the review worker runs on another machine and can't check yet that a Merge or Consent tap comes from you. To tap, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
   key_not_private: "Not sent: the Game Factory's signing key or its folder has the wrong owner or permissions. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
   key_invalid: "Not sent: the Game Factory's signing key couldn't be read or isn't valid. Tap again. If that doesn't help, remove the key file (if it or its folder is a link, remove that link), run `python3 factory/tools/job.py pr key` in the Game Factory, then tap again.",
   worker_not_running: WorkerNotRunning,
@@ -196,13 +197,15 @@ const RequestErrors = {
 const SettingsErrors = {
   invalid_settings: "Some settings are not valid. See the marked fields.",
   save_failed: "PRWatch could not save the settings. Try again.",
+  paths_only_on_machine: "Not saved: folders and the Claude program can't be changed on this page. Run `scripts/launch-agent.sh paths` on the worker's machine. If you didn't try that, reload the page.",
+  remote_settings: "Not saved: the review worker runs on another machine, so this page can only switch watching off. For everything else, switching it on again included, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
   worker_not_running: WorkerNotRunning,
   worker_no_answer: "The review worker didn't answer. Check the settings before you save again.",
 };
 
 // The fixed text for each shared field invalid_settings can name; "roots" is a root section of the wrong shape.
 const SettingsFieldErrors = {
-  enabled: "Watching needs at least one factory root and a claude path in the settings.",
+  enabled: "Watching needs at least one factory root and the Claude program. Set them with the commands in Settings, on the worker's machine.",
   roots: "PRWatch does not know one of the root settings. Reload the page.",
   pollMinutes: "Enter whole minutes from 1 to 60.",
   quietMinutes: "Enter whole minutes from 0 to 120.",
@@ -212,34 +215,31 @@ const SettingsFieldErrors = {
   brakeFiveHourUsd: "Enter an amount from 0.5 to 500.",
   brakeSevenDayUsd: "Enter an amount from 0.5 to 500.",
   brakeRunsPerHour: "Enter a whole number from 1 to 60.",
-  claudePath: "Enter the absolute path of an executable claude program.",
+  claudePath: "The stored program isn't valid, so no setting but switching off can be saved. Reconnect it, or change it with the command above, then try again.",
   _unknown: "PRWatch does not know one of the settings. Reload the page.",
 };
 
 // The fixed text for each field of a root that invalid_settings can name as roots.<kind>.<field>.
 const RootFieldErrors = {
-  path: "Enter the absolute path of a folder with factory/tools/job.py and factory/modes.json, or leave it empty.",
+  path: "The stored folder isn't valid, so no setting but switching off can be saved. Reconnect it, or change it with the command above, then try again.",
   projects: "Choose projects this root knows, or none for every project.",
   reviewerMode: "Choose a mode from this root's factory/modes.json.",
   autoReviewTrusted: "Turn this on or off.",
-  autoMergeTrusted: "Save the new root first, then turn this on in a later save.",
+  autoMergeTrusted: "Turn this on or off.",
 };
-
-// Shown next to a root's path when a change of another field fails because the stored path is invalid.
-const FactoryRootFirst = "Fix this factory root first: the stored one is not valid, so no other setting can be saved.";
 
 const NetworkError = "Can't reach PRWatch. Check the connection and try again.";
 const ErrorFallback = "Something went wrong. Try again.";
 
 // The fixed texts of the status file's lastError codes.
 const StatusErrors = {
-  settings_unreadable: "The settings file can't be read, so the defaults are in use and watching is off. Save the settings below to replace it.",
+  settings_unreadable: "The settings file can't be used, so the defaults are in use and watching is off. If a folder or the Claude program moved or isn't connected, reconnect it, or run `scripts/launch-agent.sh paths` on the worker's machine. For any other fault, correct the file, or save the settings below to replace it and then set the paths with that command.",
   status_write_failed: "PRWatch could not save its status file.",
   python_missing: "python3 was not found, so PRWatch can't poll.",
   poll_timeout: "The last poll took too long and was stopped.",
   poll_failed: "The last poll failed.",
   poll_output_invalid: "The last poll printed something PRWatch can't read.",
-  claude_not_found: "claude not found. Check the claude path in the settings.",
+  claude_not_found: "claude not found. Change its path with the command in Settings, on the worker's machine.",
   model_unknown: "The reviewer mode has no model. Check the reviewer mode in the settings.",
   run_failed: "The last review run could not start.",
   ledger_write_failed: "PRWatch could not save its usage ledger.",
@@ -383,7 +383,7 @@ const LimitTexts = {
 const LimitBlockers = {
   off: "Watching is off.",
   needs_login: "Claude needs a login.",
-  claude_not_found: "claude not found. Check the claude path in the settings.",
+  claude_not_found: "claude not found. Change its path with the command in Settings, on the worker's machine.",
   model_unknown: "The reviewer mode has no model. Check the reviewer mode in the settings.",
   update_lock: "Update lock: ",
   root_error: " root: ",
@@ -400,7 +400,6 @@ const NumberFields = [
   "pollMinutes", "quietMinutes", "maxBudgetUsd", "brakeFiveHourPercent", "brakeSevenDayPercent",
   "brakeFiveHourUsd", "brakeSevenDayUsd", "brakeRunsPerHour",
 ];
-const TextFields = ["claudePath"];
 // The fields of each root section, by kind of input.
 const RootCheckFields = ["autoReviewTrusted", "autoMergeTrusted"];
 
@@ -1349,19 +1348,23 @@ function fillOptions(select, names, selected, emptyLabel) {
   }
 }
 
+// Shows a path as text: only the command on the worker's machine changes one.
+function showPath(name, path) {
+  document.getElementById("value-" + name).textContent =
+    typeof path === "string" && path !== "" ? path : Texts.pathNotSet;
+}
+
 function fillSettings(view) {
   loadedSettings = view;
   document.getElementById("enabled").checked = view.enabled === true;
-  for (const name of TextFields) {
-    field(name).value = typeof view[name] === "string" ? view[name] : "";
-  }
+  showPath("claudePath", view.claudePath);
   for (const name of NumberFields) {
     field(name).value = typeof view[name] === "number" ? String(view[name]) : "";
   }
   const roots = view.roots && typeof view.roots === "object" ? view.roots : {};
   for (const kind of RootKinds) {
     const root = Object.prototype.hasOwnProperty.call(roots, kind) && roots[kind] ? roots[kind] : {};
-    rootField(kind, "path").value = typeof root.path === "string" ? root.path : "";
+    showPath("roots-" + kind + "-path", root.path);
     for (const name of RootCheckFields) {
       rootField(kind, name).checked = root[name] === true;
     }
@@ -1376,10 +1379,6 @@ function fillSettings(view) {
 function formValues() {
   const values = {};
   let valid = true;
-  for (const name of TextFields) {
-    const text = field(name).value.trim();
-    values[name] = text === "" ? null : text;
-  }
   for (const name of NumberFields) {
     const text = field(name).value.trim();
     const number = Number(text);
@@ -1392,8 +1391,6 @@ function formValues() {
   values.roots = {};
   for (const kind of RootKinds) {
     const root = {};
-    const path = rootField(kind, "path").value.trim();
-    root.path = path === "" ? null : path;
     const projects = Array.from(rootField(kind, "projects").selectedOptions, option => option.value);
     root.projects = projects.length === 0 ? null : projects;
     const mode = rootField(kind, "reviewerMode").value;
@@ -1434,14 +1431,13 @@ function errorFor(name) {
   const parts = name.split(".");
   if (parts.length === 3 && parts[0] === "roots" && RootKinds.includes(parts[1])
     && Object.prototype.hasOwnProperty.call(RootFieldErrors, parts[2])) {
-    return { id: "error-roots-" + parts[1] + "-" + parts[2], text: RootFieldErrors[parts[2]], kind: parts[1],
-      field: parts[2] };
+    return { id: "error-roots-" + parts[1] + "-" + parts[2], text: RootFieldErrors[parts[2]] };
   }
   return null;
 }
 
-// Shows the fixed texts of a failed settings POST; changed holds the fields the POST sent.
-async function showSettingsError(response, changed, messageId) {
+// Shows the fixed texts of a failed settings POST.
+async function showSettingsError(response, messageId) {
   const error = await readJson(response);
   const code = error && error.error;
   const fields = error && Array.isArray(error.fields) ? error.fields : [];
@@ -1453,19 +1449,10 @@ async function showSettingsError(response, changed, messageId) {
     const target = errorFor(name);
     if (name === "enabled" && messageId === "switch-error") {
       showMessage("switch-error", SettingsFieldErrors.enabled);
-    } else if (target && target.field === "path" && !sentRootPath(changed, target.kind)) {
-      showMessage(target.id, FactoryRootFirst);
     } else if (target) {
       showMessage(target.id, target.text);
     }
   }
-}
-
-// True when the POST sent a path for the root of kind.
-function sentRootPath(changed, kind) {
-  const roots = changed && changed.roots;
-  return Boolean(roots && Object.prototype.hasOwnProperty.call(roots, kind)
-    && Object.prototype.hasOwnProperty.call(roots[kind], "path"));
 }
 
 function postSettings(changes) {
@@ -1518,7 +1505,7 @@ async function saveSettings(event) {
     return;
   }
   if (!response.ok) {
-    await showSettingsError(response, changes, "settings-error");
+    await showSettingsError(response, "settings-error");
     return;
   }
   const view = await readJson(response);
@@ -1549,7 +1536,7 @@ async function toggleEnabled() {
   box.disabled = false;
   if (!response.ok) {
     box.checked = !enabled;
-    await showSettingsError(response, { enabled: enabled }, "switch-error");
+    await showSettingsError(response, "switch-error");
     return;
   }
   const view = await readJson(response);

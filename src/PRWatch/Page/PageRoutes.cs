@@ -120,7 +120,8 @@ internal static class PageRoutes
     }
 
     /// <summary>Sends the settings change to the worker and answers the saved settings, <c>400 invalid_settings</c>
-    /// with the invalid fields (none for a body over the cap, which is not sent) or <c>500 save_failed</c>.</summary>
+    /// with the invalid fields (none for a body over the cap, which is not sent), <c>409
+    /// paths_only_on_machine</c> or <c>remote_settings</c>, or <c>500 save_failed</c>.</summary>
     private static async Task<IResult> ChangeSettings(HttpContext context, IWorkerLink worker)
     {
         byte[]? body = await ReadCapped(context.Request, SettingsCommand.MaxBodyBytes);
@@ -136,6 +137,8 @@ internal static class PageRoutes
             { Error: SettingsErrors.SaveFailed } => Json(context,
                 new JsonObject { ["error"] = SettingsErrors.SaveFailed }.ToJsonString(),
                 StatusCodes.Status500InternalServerError),
+            { Error: SettingsErrors.PathsOnlyOnMachine or SettingsErrors.RemoteSettings } => Json(context,
+                new JsonObject { ["error"] = answer.Error }.ToJsonString(), StatusCodes.Status409Conflict),
             { Error: null, Saved: { } saved, Roots: { } roots } =>
                 Json(context, SettingsView.Build(saved, roots).ToJsonString(), StatusCodes.Status200OK),
             _ => throw new InvalidOperationException("The worker's answer has no known error code."),

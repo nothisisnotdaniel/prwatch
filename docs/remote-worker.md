@@ -4,11 +4,15 @@ The page server and its worker can run on two machines. The worker connects out 
 that its user set, after the two were paired once by a matching code. Without an address, and without the switch below,
 everything works as in [Worker link](worker-link.md).
 
-**Don't set an address for real use before #114.** Until then whoever controls the page server can send the worker taps
-and settings changes, the path of the `claude` program included, and the worker carries them out after its usual
-checks. One kind of tap is refused: while the Game Factory's signing key exists, a Merge or Consent for a `game` PR gets
-`409 remote_tap`, because the worker can't tell yet that it is the user's
+**Don't set an address for real use before #134.** Until then whoever controls the page server can send the worker taps,
+and the worker carries them out after its usual checks. One kind of tap is refused: while the Game Factory's signing key
+exists, a Merge or Consent for a `game` PR gets `409 remote_tap`, because the worker can't tell yet that it is the user's
 ([Signed requests](signed-requests.md)).
+
+Of the settings a remote page server can only switch PRWatch off; every other change gets `409 remote_settings`, until
+#135 adds signed settings changes. To switch it on again or change anything else, run `PRWatch.Worker disconnect` on the
+worker's machine and use its own page. The folder paths and the `claude` program change only with a command on that
+machine ([Folder paths](settings-paths.md)).
 
 ## Set it up
 
@@ -22,7 +26,7 @@ checks. One kind of tap is refused: while the Game Factory's signing key exists,
    code and asks for a `y` too.
 
 `PRWatch.Worker` is not on the `PATH`: it is in PRWatch's app folder, beside the page server (after an install on a Mac,
-`~/Library/Application Support/PRWatch/server`). Run it there as `dotnet PRWatch.Worker.dll <command>`.
+`~/Library/Application Support/PRWatch/server`). Run it there as `./PRWatch.Worker <command>`.
 
 `PRWatch.Worker disconnect` removes the address: the worker goes back to the page server on its own machine. The key
 stays, and the page server still knows it. Each command takes `--TokenFile`, as the worker does; its folder is the data
