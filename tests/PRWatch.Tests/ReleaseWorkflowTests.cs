@@ -353,7 +353,11 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains("name: macos-release", save, StringComparison.Ordinal);
         Assert.Contains("path: dist/prwatch-${{ env.RELEASE_VERSION }}-osx-arm64.tar.gz\n", save, StringComparison.Ordinal);
         Assert.Contains("if-no-files-found: error", save, StringComparison.Ordinal);
-        AssertInOrder(macos, ["- name: Publish", "- name: Smoke check", "- name: Pack", "- name: Hash", "- name: Save"]);
+        AssertInOrder(macos,
+            [
+                "- name: Publish", "- name: Sign", "- name: Verify signature", "- name: Remove signing keychain",
+                "- name: Smoke check", "- name: Pack", "- name: Hash", "- name: Save",
+            ]);
     }
 
     [Fact]
@@ -684,7 +688,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
             [
                 "Check out the release commit", "Set up .NET 10", "Restore", "Check the RoomKit package", "Publish",
                 "Smoke check the published app", "Pack", "Collect the build artifact", "Check and hash the downloaded tarball",
-                "Compare the tarballs",
+                "Compare the tarballs", "Verify the downloaded signature",
             ],
             StepNames(verify));
         string download = Step(verify, "Collect the build artifact");
@@ -693,10 +697,12 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains("          path: downloaded\n", download, StringComparison.Ordinal);
         Assert.Contains("        id: check\n", Step(verify, "Check and hash the downloaded tarball"), StringComparison.Ordinal);
         Assert.Contains("      tarball_sha256: ${{ steps.check.outputs.tarball_sha256 }}\n", verify, StringComparison.Ordinal);
-        Assert.Equal(
-            "      - name: Compare the tarballs\n        run: python3 -I .github/scripts/compare-release.py " +
+        // The comparison and the signature check are run in ReleaseWorkflowSigningTests.
+        Assert.Contains(
+            "\n          python3 -I .github/scripts/compare-release.py ${SHA1:+--signed} " +
                 "\"dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz\" \"downloaded/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz\"\n",
-            Step(verify, "Compare the tarballs"));
+            Step(verify, "Compare the tarballs"),
+            StringComparison.Ordinal);
 
         // Read-only: no upload, no release, no attestation and no token beyond Restore and the RoomKit check.
         Assert.DoesNotContain("upload-artifact", verify, StringComparison.Ordinal);
@@ -799,7 +805,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         string workflow = Workflow();
 
         List<string> runs = RunBlocks(workflow);
-        Assert.Equal(23, runs.Count);
+        Assert.Equal(27, runs.Count);
         foreach (string run in runs)
         {
             Assert.DoesNotContain("${{", run, StringComparison.Ordinal);
@@ -826,8 +832,9 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
             Assert.Contains(uses, line => line.EndsWith(pin, StringComparison.Ordinal));
         }
 
-        // The only secret is the job token, on the three Restore steps.
-        Assert.Equal(3, Count(workflow, "secrets."));
+        // The job token on the three Restore steps, and the two signing secrets on the Sign step.
+        Assert.Equal(5, Count(workflow, "secrets."));
+        Assert.Equal(2, Count(Step(Job(workflow, "macos"), "Sign"), "secrets.SIGNING_CERT_"));
         Assert.Equal(3, Count(workflow, "Password=${{ secrets.GITHUB_TOKEN }}\n"));
         Assert.DoesNotContain("pull_request_target", workflow, StringComparison.Ordinal);
         int checkouts = Count(workflow, "uses: actions/checkout@");
@@ -1067,9 +1074,12 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         string workflow = Workflow();
         string[] jobs = ["macos-tests", "macos", "verify", "release", "prune"];
 
+        // The one step that runs after a failed one only removes the signing keychain; it can't make the job pass.
+        const string Remove = "      - name: Remove signing keychain\n        if: always()\n";
+        Assert.Equal(1, Count(Job(workflow, "macos"), Remove));
         foreach (string job in jobs)
         {
-            Assert.DoesNotMatch(@"(?m)^\s+(- )?if:", Job(workflow, job));
+            Assert.DoesNotMatch(@"(?m)^\s+(- )?if:", Job(workflow, job).Replace(Remove, "", StringComparison.Ordinal));
         }
 
         foreach (string job in jobs.Take(4))
@@ -1163,7 +1173,10 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         string work = Path.Combine(folder, "checkout");
         string scripts = Path.Combine(work, ".github", "scripts");
         Directory.CreateDirectory(scripts);
-        foreach (string path in new[] { ScriptPath, DevelopScriptPath, OldPrereleasesPath })
+        foreach (string path in new[]
+        {
+            ScriptPath, DevelopScriptPath, OldPrereleasesPath, SigningCertPath, SigningKeychainPath, VerifySignaturePath,
+        })
         {
             File.WriteAllText(Path.Combine(scripts, Path.GetFileName(path)), RepoFiles.Read(path));
         }
@@ -1269,10 +1282,16 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         return blocks;
     }
 
-    /// <summary>The script of a step's <c>run: |</c> block, its common indent removed.</summary>
+    /// <summary>The script of a step: its one-line <c>run:</c>, or its <c>run: |</c> block with the common indent
+    /// removed.</summary>
     private static string RunScript(string step)
     {
         string block = RunBlocks(step).Single();
+        if (!block.Contains('\n'))
+        {
+            return block["run: ".Length..] + "\n";
+        }
+
         Assert.StartsWith("run: |\n", block, StringComparison.Ordinal);
         string[] lines = block.Split('\n')[1..];
         int indent = lines.Where(line => line.Trim().Length > 0).Min(line => line.Length - line.TrimStart().Length);
