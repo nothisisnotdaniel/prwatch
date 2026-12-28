@@ -18,3 +18,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [012](012-register-devices-per-machine.md) | Register Face ID devices on each machine | accepted | #134 |
 | [013](013-allow-synced-passkeys.md) | Allow passkeys that are synced through iCloud | accepted | #134 |
 | [014](014-face-id-for-every-tap.md) | Confirm every tap with Face ID, on the Mac setup too | accepted | #140 |
+| [015](015-self-signed-release-certificate.md) | Sign releases with a self-signed certificate | accepted | #141 |
