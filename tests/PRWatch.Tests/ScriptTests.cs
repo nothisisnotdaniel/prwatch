@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -14,6 +15,10 @@ public sealed partial class ScriptTests
     private const string BlockBegin = "# roomkit:app-begin\n";
 
     private const string BlockEnd = "# roomkit:app-end\n";
+
+    private const string PathsBegin = "# prwatch:paths-begin\n";
+
+    private const string PathsEnd = "# prwatch:paths-end\n\n";
 
     private static readonly TimeSpan ScriptTimeout = TimeSpan.FromSeconds(30);
 
@@ -50,7 +55,9 @@ public sealed partial class ScriptTests
         string package = Path.Combine(PackageFolder(), "scripts", name);
         byte[] theirs = File.ReadAllBytes(package);
 
-        (byte[] ourRest, string ourBlock) = Cut(ours);
+        // PRWatch's own command is a second block, which only this file has (docs/settings-paths.md).
+        byte[] roomKits = name == "launch-agent.sh" ? Cut(ours, PathsBegin, PathsEnd).Outside : ours;
+        (byte[] ourRest, string ourBlock) = Cut(roomKits);
         (byte[] theirRest, _) = Cut(theirs);
         Assert.Equal(theirRest, ourRest);
         Assert.Equal(Block, ourBlock.Split('\n', StringSplitOptions.RemoveEmptyEntries));
@@ -58,6 +65,170 @@ public sealed partial class ScriptTests
         {
             Assert.Equal(Executable, File.GetUnixFileMode(RepoFiles.PathOf("scripts/" + name)));
         }
+    }
+
+    // --- job 1083, AC-3 and AC-15: launch-agent.sh paths ------------------------------------------
+
+    /// <summary>Each option reaches the installed worker as one argument, and its exit code comes back; per install
+    /// kind.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Paths_HandsEachOptionOn_ToTheInstalledWorker(bool release)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string folder = NewFolder();
+        try
+        {
+            Install install = Arrange(folder, withSettings: false);
+            string worker = Path.Combine(install.Support, "server", "PRWatch.Worker");
+            string log = Path.Combine(folder, "arguments");
+            string standIn = "#!/bin/sh\nfor a in \"$@\"; do printf '%s|' \"$a\"; done > '" + log + "'\nexit 7\n";
+            if (release)
+            {
+                WriteTool(worker, standIn);
+            }
+            else
+            {
+                File.Delete(Path.Combine(install.Support, "installed-release"));
+                File.WriteAllText(worker + ".dll", "");
+                WriteTool(Path.Combine(install.Bin, "dotnet"), standIn);
+            }
+
+            (int code, _, string error) = await RunLaunchAgent(install, "paths", "--claude-root",
+                "/a b/$HOME/\"q\"/it's/$(touch x)`id`;*", "--claude-program=none");
+
+            Assert.Equal("", error);
+            Assert.Equal(7, code);
+            Assert.Equal(
+                (release ? "" : worker + ".dll|")
+                + "paths|--claude-root|/a b/$HOME/\"q\"/it's/$(touch x)`id`;*|--claude-program=none|",
+                File.ReadAllText(log));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("nothing installed")]
+    [InlineData("older release")]
+    [InlineData("linked worker folder")]
+    [InlineData("linked support folder")]
+    [InlineData("no options")]
+    public async Task Paths_WithoutAUsableInstall_StartsNothing(string how)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string folder = NewFolder();
+        try
+        {
+            Install install = Arrange(folder, withSettings: false);
+            string server = Path.Combine(install.Support, "server");
+            string log = Path.Combine(folder, "started");
+            WriteTool(Path.Combine(install.Bin, "dotnet"), "#!/bin/sh\ntouch '" + log + "'\n");
+            if (how != "older release")
+            {
+                WriteTool(Path.Combine(server, "PRWatch.Worker"), "#!/bin/sh\ntouch '" + log + "'\n");
+            }
+
+            string text = "isn't installed";
+            switch (how)
+            {
+                case "nothing installed":
+                    Directory.Delete(install.Support, recursive: true);
+                    break;
+                case "linked worker folder":
+                    Directory.Move(server, Path.Combine(folder, "moved"));
+                    Directory.CreateSymbolicLink(server, Path.Combine(folder, "moved"));
+                    text = "symlink";
+                    break;
+                case "linked support folder":
+                    Directory.Move(install.Support, Path.Combine(folder, "moved"));
+                    Directory.CreateSymbolicLink(install.Support, Path.Combine(folder, "moved"));
+                    text = "symlink";
+                    break;
+                case "no options":
+                    text = "launch-agent.sh paths [--claude-root";
+                    break;
+            }
+
+            string[] arguments = how == "no options" ? ["paths"] : ["paths", "--claude-root", "none"];
+            (int code, string output, string error) = await RunLaunchAgent(install, arguments);
+
+            Assert.NotEqual(0, code);
+            Assert.Contains(text, output + error, StringComparison.Ordinal);
+            Assert.False(File.Exists(log));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>The other commands don't enter the block: it is one <c>if</c> on the word <c>paths</c>, after a longer
+    /// usage text, right before RoomKit's own choice of the command; and it has no <c>eval</c>.</summary>
+    [Fact]
+    public void PathsBlock_IsOnlyForItsOwnCommand()
+    {
+        string text = Encoding.Latin1.GetString(File.ReadAllBytes(RepoFiles.PathOf("scripts/launch-agent.sh")));
+        string block = Cut(Encoding.Latin1.GetBytes(text), PathsBegin, PathsEnd).Inside;
+
+        Assert.Contains(PathsEnd + "case ${1:-} in\n", text, StringComparison.Ordinal);
+        Assert.Equal(text.IndexOf("\ncase ${1:-} in\n", StringComparison.Ordinal) + 1,
+            text.IndexOf(PathsEnd, StringComparison.Ordinal) + PathsEnd.Length);
+        Assert.DoesNotContain("eval", block, StringComparison.Ordinal);
+        string[] outer = [.. block.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => line[0] is not (' ' or '#'))];
+        Assert.Equal(["USAGE=\"$USAGE", "if [ \"${1:-}\" = paths ]; then", "fi"], outer);
+    }
+
+    /// <summary>Runs <c>/bin/sh launch-agent.sh</c> with only <c>HOME</c> and <c>PATH</c> set, both the test's
+    /// own.</summary>
+    private static async Task<(int ExitCode, string Output, string Error)> RunLaunchAgent(Install install,
+        params string[] arguments)
+    {
+        ProcessStartInfo start = new("/bin/sh")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = install.Root,
+        };
+        start.ArgumentList.Add(RepoFiles.PathOf("scripts/launch-agent.sh"));
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.Environment.Clear();
+        start.Environment["HOME"] = install.Home;
+        start.Environment["PATH"] = install.Bin + ":/usr/bin:/bin";
+        using Process process = Process.Start(start)!;
+        process.StandardInput.Close();
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        using CancellationTokenSource timeout = new(ScriptTimeout);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            Assert.Fail("launch-agent.sh did not exit within " + ScriptTimeout.TotalSeconds + " s");
+        }
+
+        return (process.ExitCode, await output, await error);
     }
 
     // --- AC-6: the real updater while PRWatch holds the lock -----------------------------------
@@ -81,7 +252,7 @@ public sealed partial class ScriptTests
 
             Assert.EndsWith(" busy v0.1.0", last, StringComparison.Ordinal);
             Assert.False(File.Exists(install.CurlCalls));
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
             Assert.True(updateLock.Release());
         }
         finally
@@ -109,12 +280,89 @@ public sealed partial class ScriptTests
 
             Assert.EndsWith(" off", last, StringComparison.Ordinal);
             Assert.False(File.Exists(install.CurlCalls));
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
         }
         finally
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    // --- job 856, AC-2: the settings.json form RoomKit 0.1.0 writes for the Updates block --------
+
+    /// <summary>RoomKit 0.1.0's <c>UpdateSettingsStore</c> writes
+    /// <c>{"autoUpdate":B,"channel":"C","updateInterval":N}</c> and one line break (0600); no test may post to
+    /// its route, so the form is a literal. The real updater accepts it: on, it gets as far as the lock (busy, no
+    /// curl call).</summary>
+    [Theory]
+    [InlineData("stable", 30)]
+    [InlineData("stable", 60)]
+    [InlineData("stable", 120)]
+    [InlineData("stable", 360)]
+    [InlineData("stable", 720)]
+    [InlineData("develop", 30)]
+    [InlineData("develop", 60)]
+    [InlineData("develop", 120)]
+    [InlineData("develop", 360)]
+    [InlineData("develop", 720)]
+    public async Task Updater_AcceptsRoomKitsWrittenSettings_AndEndsBusy(string channel, int interval)
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string folder = NewFolder();
+        try
+        {
+            Install install = Arrange(folder, RoomKitSettings(true, channel, interval));
+            UpdateLock updateLock = new(install.Support);
+            Assert.True(updateLock.TryAcquire());
+
+            string last = await RunUpdater(install);
+
+            Assert.EndsWith(" busy v0.1.0", last, StringComparison.Ordinal);
+            Assert.False(File.Exists(install.CurlCalls));
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
+            Assert.True(updateLock.Release());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Updater_WithRoomKitsWrittenSettingsSwitchedOff_EndsOff()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        string folder = NewFolder();
+        try
+        {
+            Install install = Arrange(folder, RoomKitSettings(false, "develop", 120));
+            UpdateLock updateLock = new(install.Support);
+            Assert.True(updateLock.TryAcquire());
+
+            string last = await RunUpdater(install);
+
+            Assert.EndsWith(" off", last, StringComparison.Ordinal);
+            Assert.False(File.Exists(install.CurlCalls));
+            Assert.True(updateLock.Release());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static string RoomKitSettings(bool autoUpdate, string channel, int interval)
+    {
+        return "{\"autoUpdate\":" + (autoUpdate ? "true" : "false") + ",\"channel\":\"" + channel
+            + "\",\"updateInterval\":" + interval.ToString(CultureInfo.InvariantCulture) + "}\n";
     }
 
     // --- helpers ---------------------------------------------------------------------------------
@@ -134,15 +382,20 @@ public sealed partial class ScriptTests
     /// <summary>The file without its one app block (begin and end lines included), and the lines between.</summary>
     private static (byte[] Outside, string Inside) Cut(byte[] file)
     {
+        return Cut(file, BlockBegin, BlockEnd);
+    }
+
+    private static (byte[] Outside, string Inside) Cut(byte[] file, string beginLine, string endLine)
+    {
         string text = Encoding.Latin1.GetString(file);
-        int begin = text.IndexOf(BlockBegin, StringComparison.Ordinal);
-        Assert.True(begin >= 0, "no app-begin line");
-        Assert.Equal(begin, text.LastIndexOf(BlockBegin, StringComparison.Ordinal));
-        int end = text.IndexOf(BlockEnd, begin, StringComparison.Ordinal);
-        Assert.True(end > begin, "no app-end line");
-        Assert.Equal(end, text.LastIndexOf(BlockEnd, StringComparison.Ordinal));
-        string rest = text[..begin] + text[(end + BlockEnd.Length)..];
-        return (Encoding.Latin1.GetBytes(rest), text[(begin + BlockBegin.Length)..end]);
+        int begin = text.IndexOf(beginLine, StringComparison.Ordinal);
+        Assert.True(begin >= 0, "no begin line");
+        Assert.Equal(begin, text.LastIndexOf(beginLine, StringComparison.Ordinal));
+        int end = text.IndexOf(endLine, begin, StringComparison.Ordinal);
+        Assert.True(end > begin, "no end line");
+        Assert.Equal(end, text.LastIndexOf(endLine, StringComparison.Ordinal));
+        string rest = text[..begin] + text[(end + endLine.Length)..];
+        return (Encoding.Latin1.GetBytes(rest), text[(begin + beginLine.Length)..end]);
     }
 
     private static string NewFolder()
@@ -160,13 +413,21 @@ public sealed partial class ScriptTests
     [SupportedOSPlatform("macos")]
     private static Install Arrange(string folder, bool withSettings)
     {
+        return Arrange(folder, withSettings ? "{\"autoUpdate\":true}" : null);
+    }
+
+    /// <summary>As <see cref="Arrange(string, bool)"/>, with <paramref name="settings"/> (when not null) as the
+    /// exact text of <c>settings.json</c> (0600).</summary>
+    [SupportedOSPlatform("macos")]
+    private static Install Arrange(string folder, string? settings)
+    {
         string home = Path.Combine(folder, "home");
         string support = Path.Combine(home, "Library", "Application Support", "PRWatch");
         Directory.CreateDirectory(support);
         File.SetUnixFileMode(support, Private);
-        if (withSettings)
+        if (settings is not null)
         {
-            WritePrivate(Path.Combine(support, "settings.json"), "{\"autoUpdate\":true}");
+            WritePrivate(Path.Combine(support, "settings.json"), settings);
         }
 
         WritePrivate(Path.Combine(support, "installed-release"), "v0.1.0\n");

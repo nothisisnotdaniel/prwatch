@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PRWatch.Link;
 
 namespace PRWatch.Tests;
 
@@ -184,6 +185,20 @@ public sealed partial class WebAppTests
         Assert.True(File.Exists(RepoFiles.PathOf("src/PRWatch/wwwroot/icons/favicon-32.png")));
     }
 
+    /// <summary>Job 1059: the connection block is hidden until the page server says that it serves workers on other
+    /// machines, and a long name wraps on a phone.</summary>
+    [Fact]
+    public void ConnectionBlock_StartsHidden_AndWraps()
+    {
+        string index = RepoFiles.Read("src/PRWatch/wwwroot/index.html");
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+
+        AssertFlat("<section class=\"connection\" id=\"connection\" aria-label=\"Review worker\" hidden>", index);
+        AssertFlat("<div class=\"pairing\" id=\"pairing\" role=\"status\" hidden></div>", index);
+        AssertFlat(".connection[hidden], .pairing[hidden] { display: none; }", css);
+        AssertFlat("max-width: 100%; overflow-wrap: anywhere;", Body(css, ".connection"));
+    }
+
     [Fact]
     public void AppJs_LoadsThePageAfterSignIn_WithFixedTexts()
     {
@@ -213,11 +228,13 @@ public sealed partial class WebAppTests
         Assert.True(form.Success);
         string[] names = [.. new Regex(@"<(?:input|select|textarea)[^>]*\bname=""(?<name>[^""]+)""")
             .Matches(form.Groups["body"].Value).Select(match => match.Groups["name"].Value)];
-        // AC-12: one set of root fields per kind, then the shared fields.
+        // AC-12: one set of root fields per kind, then the shared fields. Job 1083, AC-16: no input for a path.
         string[] expected =
         [
-            .. RootKinds.Names.SelectMany(kind => SettingsRules.RootFieldNames.Select(field => "roots-" + kind + "-" + field)),
-            .. SettingsRules.FieldNames.Where(name => name != "enabled" && name != SettingsRules.RootsKey),
+            .. RootKinds.Names.SelectMany(kind => SettingsRules.RootFieldNames.Where(field => field != "path")
+                .Select(field => "roots-" + kind + "-" + field)),
+            .. SettingsRules.FieldNames.Where(name =>
+                name is not ("enabled" or SettingsRules.RootsKey or SettingsRules.ClaudePathKey)),
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), names.Order(StringComparer.Ordinal));
     }
@@ -269,6 +286,10 @@ public sealed partial class WebAppTests
             ["MergeRoute"] = PrWatchApp.MergeRoute,
             ["CancelRoute"] = PrWatchApp.CancelRoute,
             ["LimitsRoute"] = PrWatchApp.LimitsRoute,
+            ["UpdateRoute"] = "/api/update",
+            ["UpdateSettingsRoute"] = "/api/update/" + "settings",
+            ["UpdateResultRoute"] = PrWatchApp.UpdateResultRoute,
+            ["ConnectionRoute"] = PrWatchApp.ConnectionRoute,
         };
         foreach (KeyValuePair<string, string> route in routes)
         {
@@ -319,6 +340,50 @@ public sealed partial class WebAppTests
         Assert.Contains("const nits = nitsText(pr);\n  if (nits) {\n    row.append(element(\"p\", \"pr-nits\", nits));",
             app, StringComparison.Ordinal);
         Assert.Contains(".pr-nits,", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AppJs_ShowsTheBrakeHint_FromFixedTextsAndTheLocalClockOnly()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        // The fixed texts: the three taps, then the brake's end or the no-time text.
+        Assert.Contains("const BrakeWaits = {\n  review: \"Review\",\n  merge: \"Merge\",\n  cancel: \"Cancel\",\n};",
+            app, StringComparison.Ordinal);
+        Assert.Contains("const BrakeWaitsUntil = \" waits for the brake until \";", app, StringComparison.Ordinal);
+        Assert.Contains("const BrakeWaitsNoTime = \" waits for the brake.\";", app, StringComparison.Ordinal);
+
+        // formatBrakeClock: local zero-padded HH:MM, "" for a missing or invalid value.
+        Assert.Equal(
+            "\n  if (typeof value !== \"string\") {\n    return \"\";\n  }\n"
+            + "  const date = new Date(value);\n"
+            + "  if (Number.isNaN(date.getTime())) {\n    return \"\";\n  }\n"
+            + "  return String(date.getHours()).padStart(2, \"0\") + \":\""
+            + " + String(date.getMinutes()).padStart(2, \"0\");",
+            Body(app, "function formatBrakeClock(value)"));
+
+        // The hint: a known tap name only, the time when formatBrakeClock gives one, else the no-time text.
+        Assert.Equal(
+            "\n  const action = brake && typeof brake === \"object\""
+            + " ? textFor(BrakeWaits, brake.action, \"\") : \"\";\n"
+            + "  if (!action) {\n    return \"\";\n  }\n"
+            + "  const clock = formatBrakeClock(brake.until);\n"
+            + "  return clock ? action + BrakeWaitsUntil + clock : action + BrakeWaitsNoTime;",
+            Body(app, "function brakeWaitText(brake)"));
+
+        // In the row it replaces the "requested, waiting for the next poll" line, through element() (textContent);
+        // the base line of a refused review or merge still comes first, and an unused request shows no hint.
+        string row = Body(app, "function prRow(pr)");
+        Assert.Contains(
+            "const brakeWait = brakeWaitText(pr.brakeWait);\n"
+            + "  if (pr.requestExpired) {\n"
+            + "    row.append(element(\"p\", \"pr-request\", textFor(ExpiredTaps, pr.requestExpired, Fallback)));\n"
+            + "  } else if (pr.request && pr.baseRefused === true && pr.request !== \"cancel\") {\n"
+            + "    // The base line says why this request starts nothing.\n"
+            + "  } else if (pr.request && brakeWait) {\n"
+            + "    row.append(element(\"p\", \"pr-request pr-brake\", brakeWait));\n"
+            + "  } else if (pr.request && pr.requestUnused === true) {",
+            row, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -419,17 +484,12 @@ public sealed partial class WebAppTests
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
         AssertMapHas(app, "RequestErrors", ["invalid_request", "unknown_pr", "stale_request", "base_refused", "write_failed"]);
-        AssertMapHas(app, "SettingsErrors", ["invalid_settings", "save_failed"]);
+        AssertMapHas(app, "SettingsErrors", SettingsErrors.All);
         AssertMapHas(app, "SettingsFieldErrors", [.. SettingsRules.FieldNames, SettingsRules.UnknownKey]);
         Assert.Matches(new Regex(@"const NetworkError = ""[^""]+"";"), app);
         Assert.Matches(new Regex(@"const ErrorFallback = ""[^""]+"";"), app);
-        Assert.Matches(new Regex(@"const FactoryRootFirst = ""Fix this factory root first[^""]*"";"), app);
         Assert.Contains("textFor(RequestErrors, error && error.error, ErrorFallback)", app, StringComparison.Ordinal);
         Assert.Contains("textFor(SettingsErrors, code, ErrorFallback)", app, StringComparison.Ordinal);
-        Assert.Contains(
-            "} else if (target && target.field === \"path\" && !sentRootPath(changed, target.kind)) {\n"
-            + "      showMessage(target.id, FactoryRootFirst);",
-            app, StringComparison.Ordinal);
         // No response text is ever shown: no .text() read, and every error is looked up in a map.
         Assert.DoesNotContain(".text()", app, StringComparison.Ordinal);
         Assert.DoesNotContain(".message", app, StringComparison.Ordinal);
@@ -481,6 +541,32 @@ public sealed partial class WebAppTests
     }
 
     [Fact]
+    public void StatusLineAndRootPollsShareOneRuleForMarginAndFontSize()
+    {
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+        List<(string Sel, string Body)> rules = Regex.Matches(css, @"([^{}]+)\{([^}]*)\}")
+            .Select(m => (Sel: Regex.Replace(m.Groups[1].Value.Trim(), @"\s+", " "), Body: m.Groups[2].Value))
+            .ToList();
+
+        List<(string Sel, string Body)> shared = rules.Where(r => r.Sel == ".status-line, .status-root-polls").ToList();
+        Assert.Single(shared);
+        Assert.Contains("margin: 4px 0;", shared[0].Body);
+        Assert.Contains("font-size: 0.95rem;", shared[0].Body);
+
+        foreach ((string Sel, string Body) r in rules.Where(r => r.Sel is ".status-line" or ".status-root-polls"))
+        {
+            Assert.DoesNotContain("margin:", r.Body);
+            Assert.DoesNotContain("font-size:", r.Body);
+        }
+
+        (string Sel, string Body) polls = rules.Single(r => r.Sel == ".status-root-polls");
+        Assert.Contains("padding: 0;", polls.Body);
+        Assert.Contains("list-style: none;", polls.Body);
+        Assert.DoesNotContain("padding: 0", rules.Single(r => r.Sel == ".status-line.warn").Body.Replace("padding: 4px 8px", ""));
+        Assert.DoesNotContain(rules, r => r.Sel.Contains(".status-line") && r.Body.Contains("list-style"));
+    }
+
+    [Fact]
     public void AppJs_OffersReviewAgain_OnOneTap_WithoutConsent()
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
@@ -528,15 +614,31 @@ public sealed partial class WebAppTests
             "const Waitings = {\n"
             + "  unreachable: \"Waiting: the repository can't be reached. PRWatch tries again at a later poll.\",\n"
             + "  timeout: \"Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.\",\n"
+            + "  login_check_failed: \"Waiting: the GitHub login check failed. Check `gh auth status`. PRWatch tries again"
+            + " at a later poll.\",\n"
+            + "  tag_failed: \"Waiting: the tag on GitHub couldn't be read or set. PRWatch tries again at a later"
+            + " poll.\",\n"
             + "  root_not_ready: \"Reviews of this root start once its permission lists are pinned\",\n"
             + "};",
             app, StringComparison.Ordinal);
-        AssertMapHas(app, "Waitings", PrWaiting.All);
-        Assert.Contains(
-            "  if (pr.waiting) {\n"
-            + "    row.append(element(\"p\", \"pr-waiting\", textFor(Waitings, pr.waiting, Fallback)));\n"
-            + "  }\n",
-            app, StringComparison.Ordinal);
+        AssertMapHas(app, "Waitings", PrWaiting.All.Except([PrWaiting.Tagged, PrWaiting.ReviewedElsewhere]));
+        // The two texts with a machine's name; the page server sends no name that RemoteForms.IsName refuses.
+        AssertFlat("const OtherMachine = \"another machine\";", app);
+        AssertFlat(
+            "const machine = typeof pr.waitingOn === \"string\" && pr.waitingOn ? pr.waitingOn : OtherMachine;"
+            + "if (pr.waiting === \"tagged\") {"
+            + "return `Waiting: ${machine} is working on this pull request.`; }"
+            + "if (pr.waiting === \"reviewed_elsewhere\") {"
+            + "return `Reviewed by ${machine}. Tap Review to review it here too.`; }"
+            + "return textFor(Waitings, pr.waiting, Fallback);",
+            Body(app, "function waitingText(pr)"));
+        AssertFlat("if (showsWaiting(pr)) { row.append(element(\"p\", \"pr-waiting\", waitingText(pr))); }", app);
+        // Not beside an expired tap, and no "Tap Review" once that tap is pending.
+        AssertFlat(
+            "const pending = pr.request && pr.requestUnused !== true;"
+            + "return Boolean(pr.waiting) && !pr.requestExpired"
+            + "&& !(pr.waiting === \"reviewed_elsewhere\" && pending);",
+            Body(app, "function showsWaiting(pr)"));
         Assert.Contains("node.textContent = text;", app, StringComparison.Ordinal);
     }
 
@@ -554,10 +656,14 @@ public sealed partial class WebAppTests
         AssertMapHas(app, "LoginStates", LoginStatus.LoginStates);
         AssertMapHas(app, "SkipReasons", SkipStatus.Reasons);
         AssertMapHas(app, "RunResults", RunStatus.Results);
+        // Also the end of a run that was killed for its tag, while PRWatch goes on.
+        AssertFlat("stopped: \"was stopped before it finished\",", app);
         AssertMapHas(app, "Stages", PrRules.Stages);
         AssertMapHas(app, "TestResults", PrRules.TestResults);
         AssertMapHas(app, "Requests", PrRules.Requests);
-        Assert.Matches(new Regex(@"settings_unreadable: ""[^""]*defaults are in use[^""]*Save the settings[^""]*"""), app);
+        Assert.Matches(new Regex(@"settings_unreadable: ""[^""]*defaults are in use and watching is off[^""]*reconnect it, "
+            + @"or run `scripts/launch-agent\.sh paths` on the worker's machine[^""]*correct the file, or save the settings "
+            + @"below to replace it and then set the paths with that command\."""), app);
         Assert.Matches(new Regex(@"const Fallback = ""[^""]+"";"), app);
         Assert.Contains("brake.holding === true", app, StringComparison.Ordinal);
         Assert.Contains("formatTime(brake.until)", app, StringComparison.Ordinal);
@@ -812,7 +918,12 @@ public sealed partial class WebAppTests
         return [.. QuotedString().Matches(list.Groups["body"].Value).Select(match => match.Groups["value"].Value)];
     }
 
-    private static string Body(string source, string signature)
+    private static void AssertFlat(string expected, string actual) =>
+        Assert.Contains(Squash(expected), Squash(actual), StringComparison.Ordinal);
+
+    private static string Squash(string js) => Regex.Replace(js, "\\s+", "");
+
+    internal static string Body(string source, string signature)
     {
         Match match = new Regex(Regex.Escape(signature) + @" \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(source);
         Assert.True(match.Success, signature);
@@ -839,8 +950,8 @@ public sealed partial class WebAppTests
             Assert.Equal(RootKinds.Find(kind)!.Label + " root", section.Groups["label"].Value);
             foreach (string field in SettingsRules.RootFieldNames)
             {
-                Assert.Contains("id=\"field-roots-" + kind + "-" + field + "\"", section.Groups["body"].Value,
-                    StringComparison.Ordinal);
+                Assert.Contains("id=\"" + (field == "path" ? "value" : "field") + "-roots-" + kind + "-" + field + "\"",
+                    section.Groups["body"].Value, StringComparison.Ordinal);
                 Assert.Contains("id=\"error-roots-" + kind + "-" + field + "\"", section.Groups["body"].Value,
                     StringComparison.Ordinal);
             }
@@ -849,34 +960,140 @@ public sealed partial class WebAppTests
         Assert.Contains("<ul class=\"status-root-errors\" id=\"status-root-errors\"></ul>", html, StringComparison.Ordinal);
     }
 
+    // --- job 1083: the paths are text ---------------------------------------------------------------
+
+    /// <summary>AC-2, AC-16: each path is text beside the command that changes it, on the worker's machine.</summary>
+    [Theory]
+    [InlineData("roots-claude-path", "--claude-root &lt;folder&gt;")]
+    [InlineData("roots-game-path", "--game-root &lt;folder&gt;")]
+    [InlineData("claudePath", "--claude-program &lt;file&gt;")]
+    public async Task Index_ShowsAPathAsText_WithTheCommandThatChangesIt(string name, string options)
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string html = await client.GetStringAsync("/index.html");
+
+        AssertFlat("<div class=\"field\" role=\"group\" aria-labelledby=\"label-" + name + "\">"
+            + "<p class=\"field-label\" id=\"label-" + name + "\">", html);
+        AssertFlat("<p class=\"path-value\" id=\"value-" + name + "\">not set</p>", html);
+        Match command = new Regex("id=\"value-" + name + "\"[^\n]*\\s*<p class=\"field-help\">(?<help>[^<]*)</p>\\s*"
+            + "<p class=\"path-command\"><code>(?<code>[^<]*)</code></p>\\s*<p class=\"field-error\" id=\"error-" + name + "\"")
+            .Match(html);
+        Assert.True(command.Success, name);
+        Assert.Equal("scripts/launch-agent.sh paths " + options, command.Groups["code"].Value);
+        Assert.Contains("on the worker's machine", command.Groups["help"].Value, StringComparison.Ordinal);
+        Assert.Equal(name != "claudePath", command.Groups["help"].Value.Contains(
+            "with none instead of the folder to stop watching this root", StringComparison.Ordinal));
+        Assert.DoesNotContain("id=\"field-" + name + "\"", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>AC-4, AC-16: the page sets the values as text, sends none, and says what to do about each refusal.</summary>
+    [Fact]
+    public void AppJs_NeverSendsAPath_AndNamesTheCommandInstead()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        AssertFlat("function showPath(name, path) { document.getElementById(\"value-\" + name).textContent = "
+            + "typeof path === \"string\" && path !== \"\" ? path : Texts.pathNotSet; }", app);
+        AssertFlat("pathNotSet: \"not set\",", app);
+        AssertFlat("showPath(\"claudePath\", view.claudePath);", app);
+        AssertFlat("showPath(\"roots-\" + kind + \"-path\", root.path);", app);
+        string form = Body(app, "function formValues()");
+        Assert.DoesNotContain("path", form, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("rootField(kind, \"path\")", app, StringComparison.Ordinal);
+        Assert.DoesNotContain("field(\"claudePath\")", app, StringComparison.Ordinal);
+
+        Assert.Matches(new Regex(@"paths_only_on_machine: ""[^""]*`scripts/launch-agent\.sh paths` on the worker's machine"), app);
+        Assert.Matches(new Regex(@"remote_settings: ""[^""]*can only switch watching off[^""]*switching it on again included[^""]*"
+            + @"`\./PRWatch\.Worker disconnect`[^""]*on the worker's machine"), app);
+        foreach (string old in new[] { "Enter the absolute path", "leave it empty", "Check the claude path", "Fix this factory root" })
+        {
+            Assert.DoesNotContain(old, app, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(old, RepoFiles.Read("src/PRWatch/wwwroot/index.html"), StringComparison.OrdinalIgnoreCase);
+        }
+
+        string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
+        AssertFlat(".path-value, .path-command { margin: 0; overflow-wrap: anywhere; }", css);
+    }
+
+    // --- job 882: the last good poll per root ------------------------------------------------------
+
+    /// <summary>AC-2: the status bar has the list of per-root poll lines in place of the single poll line.</summary>
+    [Fact]
+    public async Task Index_HasTheRootPollList_InPlaceOfTheSinglePollLine()
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string html = await client.GetStringAsync("/index.html");
+
+        Assert.Contains("<ul class=\"status-root-polls\" id=\"status-root-polls\"></ul>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"status-poll\"", html, StringComparison.Ordinal);
+        Assert.True(html.IndexOf("id=\"status-login\"", StringComparison.Ordinal)
+            < html.IndexOf("id=\"status-root-polls\"", StringComparison.Ordinal));
+        Assert.True(html.IndexOf("id=\"status-root-polls\"", StringComparison.Ordinal)
+            < html.IndexOf("id=\"status-error\"", StringComparison.Ordinal));
+    }
+
+    /// <summary>AC-2, AC-11: one line per kind with a <c>rootPolls</c> or <c>rootErrors</c> entry, in
+    /// <c>RootKinds</c> order, with the fixed label and the time only through the 24-hour formatter, "none yet" for
+    /// a kind with only an error, and the global line when neither map has an entry; all through
+    /// <c>textContent</c>.</summary>
+    [Fact]
+    public void AppJs_DrawsOneLinePerRootPoll_WithFixedLabels_AndFallsBackToTheGlobalLine()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+        string render = Body(app, "function renderStatus(status)");
+
+        AssertFlat("rootPoll: \" last poll: \",", app);
+        AssertFlat("noRootPoll: \"none yet\",", app);
+        AssertFlat("const rootPolls = document.getElementById(\"status-root-polls\"); rootPolls.replaceChildren();",
+            render);
+        AssertFlat("for (const kind of RootKinds) { const polled = Object.prototype.hasOwnProperty.call(polledRoots, kind);",
+            render);
+        AssertFlat("if (polled || Object.prototype.hasOwnProperty.call(erredRoots, kind)) {", render);
+        AssertFlat("const at = polled ? formatClock(polledRoots[kind]) : \"\";", render);
+        AssertFlat(
+            "rootPolls.append(element(\"li\", \"\", RootLabels[kind] + Texts.rootPoll + (at || Texts.noRootPoll)));",
+            render);
+        AssertFlat("if (!rootPolls.hasChildNodes()) { const poll = formatTime(status && status.lastPoll);"
+            + "rootPolls.append(element(\"li\", \"\", poll ? Texts.lastPoll + poll : Texts.noPoll));",
+            render);
+        Assert.DoesNotContain("status-poll\"", app);
+
+        string clock = Body(app, "function formatClock(value)");
+        AssertFlat("if (typeof value !== \"string\") { return \"\";", clock);
+        AssertFlat("if (Number.isNaN(date.getTime())) { return \"\";", clock);
+        AssertFlat(
+            "return date.toLocaleTimeString([], { hour: \"2-digit\", minute: \"2-digit\", hourCycle: \"h23\" });",
+            clock);
+    }
+
     [Fact]
     public void AppJs_ShowsTheRootLabelAndEachFailedRootsFixedText_ThroughTextContent()
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
-        Assert.Contains("const RootKinds = [\"claude\", \"game\"];", app, StringComparison.Ordinal);
+        AssertFlat("const RootKinds = [\"claude\", \"game\"];", app);
         Assert.Equal(RootKinds.Names, ["claude", "game"]);
-        Assert.Contains("const RootLabels = {\n  claude: \"Claude\",\n  game: \"Game\",\n};", app, StringComparison.Ordinal);
-        Assert.Contains("meta.append(element(\"span\", \"chip chip-root\", rootLabel(pr.root)));", app,
-            StringComparison.Ordinal);
-        Assert.Contains(
+        AssertFlat("const RootLabels = { claude: \"Claude\", game: \"Game\", };", app);
+        AssertFlat("meta.append(element(\"span\", \"chip chip-root\", rootLabel(pr.root)));", app);
+        AssertFlat(
             "return typeof kind === \"string\" && RootKinds.includes(kind) ? RootLabels[kind] : null;",
-            Body(app, "function rootLabel(kind)"), StringComparison.Ordinal);
-        Assert.Contains(
-            "rootErrors.append(element(\"li\", \"\", RootLabels[kind] + Texts.rootError\n"
-            + "        + textFor(StatusErrors, failed.code, ErrorFallback)));",
-            app, StringComparison.Ordinal);
-        Assert.Contains("rootErrors.replaceChildren();", app, StringComparison.Ordinal);
-        Assert.Contains("node.textContent = text;", Body(app, "function element(tag, className, text)"),
-            StringComparison.Ordinal);
+            Body(app, "function rootLabel(kind)"));
+        AssertFlat(
+            "rootErrors.append(element(\"li\", \"\", RootLabels[kind] + Texts.rootError"
+            + "+ textFor(StatusErrors, failed.code, ErrorFallback)));",
+            app);
+        AssertFlat("rootErrors.replaceChildren();", app);
+        AssertFlat("node.textContent = text;", Body(app, "function element(tag, className, text)"));
         AssertMapHas(app, "RequestErrors", ["root_not_ready"]);
-        Assert.Contains(
-            "  root_not_ready: \"PRWatch does not start reviews of this root yet. Nothing was sent.\",\n", app,
-            StringComparison.Ordinal);
-        Assert.DoesNotContain("Game reviews", app, StringComparison.Ordinal);
-        Assert.DoesNotContain("permission lists are pinned", RepoFiles.Read("src/PRWatch/wwwroot/index.html"),
-            StringComparison.Ordinal);
-        Assert.Contains(".chip-root {", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"), StringComparison.Ordinal);
+        AssertFlat(
+            "root_not_ready: \"PRWatch does not start reviews of this root yet. Nothing was sent.\",", app);
+        Assert.DoesNotContain("Game reviews", app);
+        Assert.DoesNotContain("permission lists are pinned", RepoFiles.Read("src/PRWatch/wwwroot/index.html"));
+        AssertFlat(".chip-root {", RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css"));
     }
 
     [Fact]
@@ -1020,7 +1237,7 @@ public sealed partial class WebAppTests
         AssertMapKeys(app, "LimitBrakes", TokenBrake.Reasons);
         AssertMapKeys(app, "LimitUnits", TokenBrake.Reasons);
         AssertMapKeys(app, "SkipReasons", SkipStatus.Reasons);
-        AssertMapKeys(app, "LockHolders", UpdateLock.Holders);
+        AssertMapKeys(app, "LockHolders", LockHolder.All);
         AssertMapKeys(app, "StatusErrors", StatusError.PollCodes);
         Assert.Contains("  ready: \"Ready\",", app, StringComparison.Ordinal);
         Assert.Contains("  brake: \"Held: \",", app, StringComparison.Ordinal);

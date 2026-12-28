@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using PRWatch.Page;
 
 namespace PRWatch.Tests;
 
@@ -89,20 +90,21 @@ public sealed class PrViewTests
         Assert.Equal(
             "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":12,\"title\":\"Title 12\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/12\",\"trusted\":true,\"headSha\":\"" + HeadA + "\","
-            + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"waiting\":null,"
+            + "\"stage\":\"review\",\"request\":null,\"requestUnused\":false,\"requestExpired\":null,\"waiting\":null,\"waitingOn\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
             + "\"round\":{\"k\":2,\"current\":true,\"clean\":true,\"tests\":\"pass\",\"mergeable\":true,\"nitsOnly\":false,"
             + "\"lowNitsOnly\":false,\"nits\":null,\"reuse\":null},"
             + "\"run\":{\"startedAt\":\"2026-11-26T09:50:00.000Z\",\"endedAt\":\"2026-11-26T09:58:00.000Z\","
             + "\"result\":\"ok\",\"costUsd\":0.42,\"current\":true,\"failed\":false,\"retried\":false,"
-            + "\"willRetry\":false,\"reason\":null},\"mergesAlone\":false,\"actions\":[\"merge\",\"cancel\"]}",
+            + "\"willRetry\":false,\"reason\":null},\"mergesAlone\":false,\"actions\":[\"merge\",\"cancel\"],"
+            + "\"brakeWait\":null}",
             prs[1].GetRawText());
         Assert.Equal(
             "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":2,\"title\":\"Title 2\",\"author\":\"someone\","
             + "\"url\":\"https://github.com/owner/repo/pull/2\",\"trusted\":false,\"headSha\":\"" + HeadA + "\","
-            + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"waiting\":null,"
+            + "\"stage\":null,\"request\":\"review\",\"requestUnused\":false,\"requestExpired\":null,\"waiting\":null,\"waitingOn\":null,"
             + "\"baseRefused\":false,\"job\":null,\"release\":false,\"rework\":null,"
-            + "\"round\":null,\"run\":null,\"mergesAlone\":false,\"actions\":[]}",
+            + "\"round\":null,\"run\":null,\"mergesAlone\":false,\"actions\":[],\"brakeWait\":null}",
             prs[0].GetRawText());
         Assert.Equal("[\"consent\"]", prs[2].GetProperty("actions").GetRawText());
     }
@@ -122,7 +124,7 @@ public sealed class PrViewTests
             }),
         };
 
-        JsonObject view = PrWatchApp.PrsView(status, new Settings());
+        JsonObject view = PrsView.Build(status, new Settings());
 
         JsonNode pr = Assert.Single(view["prs"]!.AsArray())!;
         Assert.Null(pr["run"]);
@@ -146,12 +148,13 @@ public sealed class PrViewTests
         Assert.Equal("[]", pr.GetProperty("actions").GetRawText());
     }
 
-    // trusted, request, round (none | current-clean | current-dirty | old | current-clean-notests), stage,
+    // trusted, request, round (none | current-clean | current-dirty | old | current-clean-notests | current-clean-none), stage,
     // autoMergeTrusted → expected taps
     [Theory]
     [InlineData(false, null, "none", null, false, "consent")]
     [InlineData(false, null, "old", null, false, "consent")]
-    [InlineData(false, null, "current-clean-notests", null, false, "consent,merge")]
+    [InlineData(false, null, "current-clean-notests", null, false, "consent")]
+    [InlineData(false, null, "current-clean-none", null, true, "merge")]
     [InlineData(false, null, "current-clean", null, false, "merge")]
     [InlineData(false, null, "current-clean", null, true, "merge")]
     [InlineData(false, null, "current-dirty", null, false, "")]
@@ -162,11 +165,13 @@ public sealed class PrViewTests
     [InlineData(false, "cancel", "old", "review", false, "")]
     [InlineData(true, null, "none", null, false, "review")]
     [InlineData(true, null, "old", null, false, "review")]
-    [InlineData(true, null, "current-clean-notests", null, false, "merge")]
+    [InlineData(true, null, "current-clean-notests", null, false, "")]
+    [InlineData(true, null, "current-clean-none", null, false, "merge")]
+    [InlineData(true, null, "current-clean-none", null, true, "")]
     [InlineData(true, null, "current-clean", null, false, "merge")]
     [InlineData(true, null, "current-clean", null, true, "")]
     [InlineData(true, null, "current-clean", "review", true, "cancel")]
-    [InlineData(true, null, "current-dirty", "merged", false, "")]
+    [InlineData(true, null, "current-dirty", "merged", false, "review")]
     [InlineData(true, null, "old", "closed", false, "review")]
     [InlineData(true, null, "old", "review", false, "review,cancel")]
     [InlineData(true, "review", "current-clean", "review", false, "")]
@@ -179,6 +184,7 @@ public sealed class PrViewTests
             "current-clean" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Tests = "pass", Commented = true },
             "current-dirty" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = false, Tests = "fail", Commented = true },
             "current-clean-notests" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true },
+            "current-clean-none" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Tests = "none", Commented = true },
             _ => new RoundStatus { K = 1, HeadSha = HeadB, Current = false, Clean = true, Tests = "pass" },
         };
         PrStatus pr = Pr("Alpha", 1, trusted, rounds) with { Request = request, Stage = stage };
@@ -252,6 +258,7 @@ public sealed class PrViewTests
     [Theory]
     [InlineData("unreachable")]
     [InlineData("timeout")]
+    [InlineData("login_check_failed")]
     [InlineData("from-a-newer-version")]
     public async Task Get_ShowsWaiting_AndTheSameTaps(string waiting)
     {
@@ -267,6 +274,22 @@ public sealed class PrViewTests
         Assert.Equal("[\"consent\",\"cancel\"]", prs[0].GetProperty("actions").GetRawText());
         Assert.Equal(JsonValueKind.Null, prs[1].GetProperty("waiting").ValueKind);
         Assert.Equal("[\"consent\",\"cancel\"]", prs[1].GetProperty("actions").GetRawText());
+    }
+
+    /// <summary>Job 1078: the name of the other machine comes from GitHub, so only a plain name reaches the page.</summary>
+    [Theory]
+    [InlineData("my pi", "my pi")]
+    [InlineData("<b>pi</b>", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void PrsView_ShowsTheOtherMachine_OnlyByAPlainName(string? name, string? expected)
+    {
+        PrStatus pr = Pr("Alpha", 1) with { Waiting = PrWaiting.Tagged, WaitingOn = name };
+
+        JsonNode view = PrsView.Build(new Status { Prs = [pr] }, new Settings())["prs"]![0]!;
+
+        Assert.Equal("tagged", (string?)view["waiting"]);
+        Assert.Equal(expected, (string?)view["waitingOn"]);
     }
 
     // --- job 504: failed runs, Review again, refused bases --------------------------------------
@@ -336,7 +359,7 @@ public sealed class PrViewTests
             }),
         };
 
-        JsonNode run = PrWatchApp.PrsView(status, new Settings { Roots = new() { Claude = new() { AutoReviewTrusted = state != "auto-off" } } })["prs"]![0]!["run"]!;
+        JsonNode run = PrsView.Build(status, new Settings { Roots = new() { Claude = new() { AutoReviewTrusted = state != "auto-off" } } })["prs"]![0]!["run"]!;
 
         Assert.Equal(failed, (bool)run["failed"]!);
         Assert.Equal(willRetry, (bool)run["willRetry"]!);
@@ -361,7 +384,16 @@ public sealed class PrViewTests
     [InlineData(false, true, true, "current-clean", "")]
     [InlineData(false, true, false, "current-clean", "merge")]
     [InlineData(false, false, true, "current-clean", "merge")]
-    public void For_ReleasePr_AlwaysOffersMergeOnACurrentCleanRound(bool release, bool trusted, bool autoMerge,
+    [InlineData(true, true, true, "current-clean-fail", "review")]
+    [InlineData(true, true, false, "current-clean-fail", "review")]
+    [InlineData(true, true, true, "current-clean-notests", "")]
+    [InlineData(true, true, false, "current-clean-notests", "")]
+    [InlineData(true, true, true, "current-clean-none", "merge")]
+    [InlineData(true, true, false, "current-clean-none", "merge")]
+    [InlineData(true, false, true, "current-clean-fail", "")]
+    [InlineData(true, false, true, "current-clean-notests", "consent")]
+    [InlineData(true, false, true, "current-clean-none", "merge")]
+    public void For_ReleasePr_OffersMergeOnACurrentCleanRoundWithPassedTests(bool release, bool trusted, bool autoMerge,
         string round, string expected)
     {
         RoundStatus? status = round switch
@@ -375,6 +407,9 @@ public sealed class PrViewTests
             {
                 K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, Tests = "pass",
             },
+            "current-clean-fail" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "fail" },
+            "current-clean-notests" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true },
+            "current-clean-none" => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "none" },
             _ => new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass" },
         };
         PrStatus pr = Pr("Alpha", 1, trusted, status) with { Release = release };
@@ -431,6 +466,64 @@ public sealed class PrViewTests
         Assert.Equal("[]", prs[1].GetProperty("actions").GetRawText());
     }
 
+    // --- job 877: Merge is offered only on a tests verdict of pass or none ----------------------------
+
+    // kind (clean | nits | release), tests verdict → merge offered
+    [Theory]
+    [InlineData("clean", "pass", true)]
+    [InlineData("clean", "none", true)]
+    [InlineData("clean", "fail", false)]
+    [InlineData("clean", null, false)]
+    [InlineData("clean", "PASS", false)]
+    [InlineData("clean", "", false)]
+    [InlineData("clean", "other", false)]
+    [InlineData("nits", "pass", true)]
+    [InlineData("nits", "none", true)]
+    [InlineData("nits", "fail", false)]
+    [InlineData("nits", null, false)]
+    [InlineData("nits", "PASS", false)]
+    [InlineData("nits", "", false)]
+    [InlineData("nits", "other", false)]
+    [InlineData("release", "pass", true)]
+    [InlineData("release", "none", true)]
+    [InlineData("release", "fail", false)]
+    [InlineData("release", null, false)]
+    [InlineData("release", "PASS", false)]
+    [InlineData("release", "", false)]
+    [InlineData("release", "other", false)]
+    public void For_MergeOffer_NeedsPassOrNoneTests(string kind, string? tests, bool merge)
+    {
+        RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = tests };
+        if (kind == "nits")
+        {
+            round = round with { Clean = false, NitsOnly = true, Nits = 2 };
+        }
+
+        PrStatus pr = Pr("Alpha", 1, trusted: false, round) with { Release = kind == "release" };
+
+        IReadOnlyList<string> actions = PrActions.For(pr, new Settings());
+
+        Assert.Equal(merge, actions.Contains(PrActions.Merge));
+        Assert.Equal(tests is null, actions.Contains(PrActions.Consent));
+    }
+
+    [Fact]
+    public async Task Get_OffersNoMergeOnACurrentCleanRoundWithoutATestsVerdict()
+    {
+        using PrWatchFactory factory = new();
+        WriteStatus(factory, new Status
+        {
+            Prs = [Pr("Alpha", 1, trusted: false, round: new RoundStatus { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true })],
+        });
+        using HttpClient client = await Start(factory);
+
+        using JsonDocument document = JsonDocument.Parse(await client.GetStringAsync(Route));
+
+        JsonElement pr = Assert.Single(document.RootElement.GetProperty("prs").EnumerateArray());
+        Assert.Equal("[\"consent\"]", pr.GetProperty("actions").GetRawText());
+        Assert.Equal(JsonValueKind.Null, pr.GetProperty("round").GetProperty("tests").ValueKind);
+    }
+
     // --- job 572: a nit-only round offers Merge, never auto-merge ---------------------------------------
 
     // trusted, autoMerge, round, request, unused, refused, stage → expected taps
@@ -440,7 +533,7 @@ public sealed class PrViewTests
     [InlineData(true, false, "nits", null, false, false, null, "merge")]
     [InlineData(true, true, "nits", null, false, false, null, "merge")]
     [InlineData(true, true, "nits", null, false, false, "review", "merge,cancel")]
-    [InlineData(false, false, "nits-no-tests", null, false, false, null, "consent,merge")]
+    [InlineData(false, false, "nits-no-tests", null, false, false, null, "consent")]
     [InlineData(true, true, "nits-not-current", null, false, false, null, "review")]
     [InlineData(false, true, "nits-not-current", null, false, false, null, "consent")]
     [InlineData(true, true, "problem", null, false, false, null, "")]
@@ -501,7 +594,7 @@ public sealed class PrViewTests
         PrStatus pr = Pr("Alpha", 1, trusted, round) with { Release = release };
 
         Assert.Contains(PrActions.Merge, PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } }));
-        Assert.Equal(release, (bool)PrWatchApp.PrsView(new Status { Prs = [pr] },
+        Assert.Equal(release, (bool)PrsView.Build(new Status { Prs = [pr] },
             new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } })["prs"]![0]!["release"]!);
     }
 
@@ -545,7 +638,7 @@ public sealed class PrViewTests
     {
         RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, NitsOnly = true };
 
-        JsonNode view = PrWatchApp.PrsView(new Status { Prs = [Pr("Alpha", 1, round: round)] }, new Settings())["prs"]![0]!;
+        JsonNode view = PrsView.Build(new Status { Prs = [Pr("Alpha", 1, round: round)] }, new Settings())["prs"]![0]!;
 
         Assert.False((bool)view["round"]!["nitsOnly"]!);
         Assert.Null(view["round"]!["nits"]);
@@ -613,7 +706,7 @@ public sealed class PrViewTests
 
         Assert.Equal(mergesAlone, PrRules.MergesAlone(pr, settings));
         Assert.Equal(offersMerge, PrActions.For(pr, settings).Contains(PrActions.Merge));
-        JsonNode view = PrWatchApp.PrsView(new Status { Prs = [pr] }, settings)["prs"]![0]!;
+        JsonNode view = PrsView.Build(new Status { Prs = [pr] }, settings)["prs"]![0]!;
         Assert.Equal(mergesAlone, (bool)view["mergesAlone"]!);
         Assert.Equal(roundKind == "low", (bool)view["round"]!["lowNitsOnly"]!);
     }
@@ -647,7 +740,7 @@ public sealed class PrViewTests
         Status status = new() { Prs = [pr with { Root = RootKinds.Game }, pr with { Root = RootKinds.Claude }] };
         Settings settings = new();
 
-        JsonArray prs = PrWatchApp.PrsView(status, settings)["prs"]!.AsArray();
+        JsonArray prs = PrsView.Build(status, settings)["prs"]!.AsArray();
 
         JsonObject claude = prs[0]!.AsObject();
         JsonObject game = prs[1]!.AsObject();
@@ -655,6 +748,123 @@ public sealed class PrViewTests
         Assert.Equal(claude["actions"]!.ToJsonString(), game["actions"]!.ToJsonString());
         Assert.Equal(claude["waiting"]?.ToJsonString(), game["waiting"]?.ToJsonString());
         Assert.NotEqual(PrWaiting.RootNotReady, game["waiting"]?.GetValue<string>());
+    }
+
+    // --- job 874: the brake hint (brakeWait) ---------------------------------------------------------------
+
+    private static readonly DateTimeOffset BrakeUntil = new(2026, 11, 26, 11, 5, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public void BrakeWait_WhileTheBrakeHolds_NamesTheTapAndTheBrakeEnd(string request)
+    {
+        BrakeStatus brake = new() { Holding = true, Reason = TokenBrake.RunsPerHour, Until = BrakeUntil };
+
+        JsonNode? wait = BrakeWaitOf(BrakeTapped(request), brake);
+
+        Assert.Equal("{\"action\":\"" + request + "\",\"until\":\"2026-11-26T11:05:00.000Z\"}",
+            wait!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public void BrakeWait_WithoutBrakeUntil_HasNoTime(string request)
+    {
+        BrakeStatus brake = new() { Holding = true, Reason = TokenBrake.RunsPerHour };
+
+        JsonNode? wait = BrakeWaitOf(BrakeTapped(request), brake);
+
+        Assert.Equal("{\"action\":\"" + request + "\",\"until\":null}", wait!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public void BrakeWait_IsGone_OnceTheBrakeLifts(string request)
+    {
+        Assert.Null(BrakeWaitOf(BrakeTapped(request), new BrakeStatus { Holding = false, Until = BrakeUntil }));
+    }
+
+    [Theory]
+    [InlineData("review")]
+    [InlineData("merge")]
+    [InlineData("cancel")]
+    public void BrakeWait_IsGone_OnceTheRunStarted(string request)
+    {
+        Status tapped = BrakeTapped(request);
+        Status started = tapped with
+        {
+            Runs = tapped.Runs.SetItem("claude/Alpha-4", new RunStatus
+            {
+                HeadSha = HeadA, StartedAt = Now.AddMinutes(-5), Request = request,
+            }),
+        };
+
+        Assert.Null(BrakeWaitOf(started, new BrakeStatus { Holding = true, Until = BrakeUntil }));
+    }
+
+    [Fact]
+    public void BrakeWait_StaysForARunThatStartedBeforeTheTap()
+    {
+        Status tapped = BrakeTapped("merge");
+        Status older = tapped with
+        {
+            Runs = tapped.Runs.SetItem("claude/Alpha-4", new RunStatus
+            {
+                HeadSha = HeadA, StartedAt = Now.AddMinutes(-20), EndedAt = Now.AddMinutes(-15), Request = "review",
+            }),
+        };
+
+        Assert.NotNull(BrakeWaitOf(older, new BrakeStatus { Holding = true, Until = BrakeUntil }));
+    }
+
+    [Fact]
+    public void BrakeWait_IsNull_WithoutARequest_OrForAnUnusedOrStaleOne()
+    {
+        BrakeStatus holding = new() { Holding = true, Until = BrakeUntil };
+        Status tapped = BrakeTapped("review");
+
+        Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { Request = null }] }, holding));
+        Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { RequestUnused = true }] }, holding));
+        Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { HeadSha = HeadB }] }, holding));
+        Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { Request = "consent" }] }, holding));
+    }
+
+    [Theory]
+    [InlineData("review", false)]
+    [InlineData("merge", false)]
+    [InlineData("cancel", true)]
+    public void BrakeWait_OnABaseRefusedPr_OnlyForCancel(string request, bool shown)
+    {
+        Status tapped = BrakeTapped(request);
+        Status refused = tapped with { Prs = [tapped.Prs[0] with { BaseRefused = true }] };
+
+        JsonNode? wait = BrakeWaitOf(refused, new BrakeStatus { Holding = true, Until = BrakeUntil });
+
+        Assert.Equal(shown, wait is not null);
+    }
+
+    /// <summary>A status with PR claude/Alpha-4 tapped <paramref name="request"/> for its head 10 min ago.</summary>
+    private static Status BrakeTapped(string request)
+    {
+        return new Status
+        {
+            Prs = [Pr("Alpha", 4, trusted: false) with { Request = request }],
+            Taps = ImmutableSortedDictionary.CreateRange(StringComparer.Ordinal, new Dictionary<string, TapStatus>
+            {
+                ["claude/Alpha-4"] = new() { Action = request, HeadSha = HeadA, At = Now.AddMinutes(-10) },
+            }),
+        };
+    }
+
+    private static JsonNode? BrakeWaitOf(Status status, BrakeStatus brake)
+    {
+        return PrsView.Build(status with { Brake = brake }, new Settings())["prs"]![0]!["brakeWait"];
     }
 
     private static PrStatus Pr(string project, int number, bool trusted = true, RoundStatus? round = null)

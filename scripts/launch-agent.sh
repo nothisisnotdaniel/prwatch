@@ -178,6 +178,43 @@ valid_tag() {
         | LC_ALL=C grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
 }
 
+# prwatch:paths-begin
+# PRWatch's own command, not in RoomKit's copy: hands its options, each as one argument, to the installed worker, which
+# checks the paths, asks and saves (docs/settings-paths.md).
+USAGE="$USAGE
+       scripts/launch-agent.sh paths [--claude-root <folder>|none] [--game-root <folder>|none] [--claude-program <file>|none]"
+if [ "${1:-}" = paths ]; then
+    shift
+    if [ $# -eq 0 ]; then
+        usage
+    fi
+    case ${HOME:-} in
+        /*) ;;
+        *) fail "HOME must be an absolute path." ;;
+    esac
+    check_text "$HOME" "HOME contains a control character."
+    PATHS_SUPPORT="$HOME/Library/Application Support/$SUPPORT_FOLDER"
+    PATHS_WORKER="$PATHS_SUPPORT/server/PRWatch.Worker"
+    PATHS_NONE="$APP_NAME isn't installed, or its version has no worker. Run scripts/launch-agent.sh install first."
+    for PATHS_FOLDER in "$PATHS_SUPPORT" "$PATHS_SUPPORT/server"; do
+        if [ -L "$PATHS_FOLDER" ]; then
+            fail "Refusing to use a folder that is a symlink: $PATHS_FOLDER"
+        fi
+    done
+    if [ -e "$PATHS_SUPPORT/installed-release" ]; then
+        if [ ! -f "$PATHS_WORKER" ] || [ ! -x "$PATHS_WORKER" ]; then
+            fail "$PATHS_NONE"
+        fi
+        exec "$PATHS_WORKER" paths "$@"
+    fi
+    if [ ! -f "$PATHS_WORKER.dll" ]; then
+        fail "$PATHS_NONE"
+    fi
+    command -v dotnet >/dev/null || fail "dotnet not found on PATH."
+    exec dotnet "$PATHS_WORKER.dll" paths "$@"
+fi
+# prwatch:paths-end
+
 case ${1:-} in
     install | uninstall | status) ;;
     *) usage ;;

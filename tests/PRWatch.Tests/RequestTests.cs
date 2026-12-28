@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PRWatch.Page;
 
 namespace PRWatch.Tests;
 
@@ -13,7 +14,7 @@ namespace PRWatch.Tests;
 /// write of <c>factory/prs/&lt;repo&gt;-&lt;n&gt;/request.json</c>. Each test has its own temp folder, factory root,
 /// fake <c>job.py</c>, fake runner and clock.</summary>
 [Collection("RequestWriter")]
-public sealed class RequestTests
+public sealed partial class RequestTests
 {
     private const string Sha = WatcherRig.ShaA;
 
@@ -591,7 +592,8 @@ public sealed class RequestTests
         using Rig rig = await Rig.Start(enabled: true);
         await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(rig.CallsFile).Count == 1), "the first poll");
         await WatcherRig.WaitFor(
-            () => Task.FromResult(rig.Status.Current.LastPoll == rig.Factory.Clock.GetUtcNow()), "the first poll's status");
+            () => Task.FromResult(rig.Status.Current.RootPolls.TryGetValue(RootKinds.Claude, out DateTimeOffset at)
+                && at == rig.Factory.Clock.GetUtcNow()), "the first poll's status");
         Assert.Single(rig.Status.Current.Prs);
 
         using HttpResponseMessage response = await rig.Post("merge", Body("merge", "Alpha", 1, Sha, false));
@@ -738,7 +740,7 @@ public sealed class RequestTests
         };
         using Rig rig = await Rig.Start(enabled: true, settings: settings,
             poll: Release(Sha, WatcherRig.Round(1, Sha, current: true, clean: true, commented: true), null));
-        await WatcherRig.WaitFor(() => Task.FromResult(rig.Status.Current.LastPoll is not null), "the first poll");
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Status.Current.RootPolls.ContainsKey(RootKinds.Claude)), "the first poll");
         Assert.Equal(["merge"], TapsOf(await rig.Client.GetStringAsync("/api/prs")));
 
         // The author pushes B; the next poll shows B with the merge request of the tap for A still in the folder.
@@ -795,7 +797,7 @@ public sealed class RequestTests
         };
         using Rig rig = await Rig.Start(enabled: true, settings: settings, poll: WatcherRig.Pr("Alpha", 1,
             round: WatcherRig.Round(1, Sha, current: true, commented: true, nits: 3, nitsOnly: true, lowNitsOnly: low)));
-        await WatcherRig.WaitFor(() => Task.FromResult(rig.Status.Current.LastPoll is not null), "the first poll");
+        await WatcherRig.WaitFor(() => Task.FromResult(rig.Status.Current.RootPolls.ContainsKey(RootKinds.Claude)), "the first poll");
 
         using JsonDocument document = JsonDocument.Parse(await rig.Client.GetStringAsync("/api/prs"));
 
@@ -945,7 +947,7 @@ public sealed class RequestTests
         };
         Settings settings = new();
 
-        JsonObject view = PrWatchApp.PrsView(status, settings);
+        JsonObject view = PrsView.Build(status, settings);
 
         JsonArray prs = view["prs"]!.AsArray();
         JsonObject claude = prs[0]!.AsObject();
@@ -1083,7 +1085,7 @@ public sealed class RequestTests
         }
 
         /// <summary>Sets <c>roots.game.path</c> to a new game root (projects Gamma and Alpha) and returns it.</summary>
-        public async Task<string> AddGame()
+        public Task<string> AddGame()
         {
             string game = TestFactoryRoot.CreateGame(Factory.TempFolder);
             FakeJobPy.Write(game, Path.Combine(Factory.TempFolder, "game-calls.jsonl"));
@@ -1091,10 +1093,10 @@ public sealed class RequestTests
             {
                 ["roots"] = new JsonObject { ["game"] = new JsonObject { ["path"] = game } },
             };
-            using StringContent content = new(change.ToJsonString(), Encoding.UTF8, "application/json");
-            using HttpResponseMessage response = await Client.PostAsync("/api/settings", content);
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            return game;
+            // No page may name a path, so this goes to the store itself.
+            using JsonDocument body = JsonDocument.Parse(change.ToJsonString());
+            Assert.NotNull(Factory.Services.GetRequiredService<SettingsStore>().Change(body.RootElement).Saved);
+            return Task.FromResult(game);
         }
 
         public Task<HttpResponseMessage> Post(string action, string body)

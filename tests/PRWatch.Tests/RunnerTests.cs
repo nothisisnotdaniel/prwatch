@@ -617,7 +617,7 @@ public sealed class RunnerTests
 
             await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Started(root)), "the held poll");
             StatusStore status = factory.Services.GetRequiredService<StatusStore>();
-            Assert.Null(status.Current.LastPoll);
+            Assert.Empty(status.Current.RootPolls);
             Assert.True(factory.Services.GetRequiredService<IReviewRunner>().TryStart(Alpha1));
             await WatcherRig.WaitFor(() => Task.FromResult(
                 status.Current.Runs.TryGetValue("claude/Alpha-1", out RunStatus? run) && run.EndedAt is not null), "the run's end");
@@ -1113,7 +1113,8 @@ public sealed class RunnerTests
         }
 
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Watch.Tag, rig.Runner,
+            rig.Watch.Ledger, rig.Watch.Clock);
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
         await watcher.PollOnceAsync(CancellationToken.None);
         await rig.WaitForEnd("claude/Alpha-1");
@@ -1154,7 +1155,8 @@ public sealed class RunnerTests
         string before = rig.Watch.Status.Current.Login.State;
 
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Watch.Tag, rig.Runner,
+            rig.Watch.Ledger, rig.Watch.Clock);
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1)]);
         await watcher.PollOnceAsync(CancellationToken.None);
         await WatcherRig.WaitFor(() => Task.FromResult(rig.Watch.Status.Current.PlanUsage is not null),
@@ -1411,7 +1413,8 @@ public sealed class RunnerTests
         rig.Watch.Output([WatcherRig.Pr("Alpha", 1, request: "review")]);
         rig.Watch.Check.Answer = _ => PrWaiting.Unreachable;
         using Watcher watcher = new(rig.Watch.Settings, rig.Watch.Status,
-            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Runner, rig.Watch.Ledger, rig.Watch.Clock);
+            new PollRunner(TimeSpan.FromSeconds(60)), rig.Watch.Check, rig.Watch.Tag, rig.Runner,
+            rig.Watch.Ledger, rig.Watch.Clock);
 
         await watcher.PollOnceAsync(CancellationToken.None);
 
@@ -1439,7 +1442,7 @@ public sealed class RunnerTests
 
         Assert.True(Directory.Exists(rig.Lock.Path));
         Assert.True(File.Exists(rig.Lock.MarkerPath));
-        Assert.Equal(UpdateLock.Run, rig.Watch.Status.Current.UpdateLock);
+        Assert.Equal(LockHolder.Run, rig.Watch.Status.Current.UpdateLock);
         if (!OperatingSystem.IsWindows())
         {
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
@@ -1468,7 +1471,7 @@ public sealed class RunnerTests
 
         Assert.Empty(rig.Calls());
         Assert.False(rig.Runner.IsBusy);
-        Assert.Equal(UpdateLock.Updater, rig.Watch.Status.Current.UpdateLock);
+        Assert.Equal(LockHolder.Updater, rig.Watch.Status.Current.UpdateLock);
         Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-1"));
         Assert.Empty(rig.Watch.Ledger.Entries);
         Assert.Equal(["updater-file"], Directory.GetFileSystemEntries(rig.Lock.Path).Select(Path.GetFileName));
@@ -1536,12 +1539,12 @@ public sealed class RunnerTests
                 break;
         }
 
-        Assert.Equal(UpdateLock.Updater, rig.Lock.Holder());
+        Assert.Equal(LockHolder.Updater, rig.Lock.Holder());
         Assert.False(rig.Lock.Release());
         Assert.False(rig.Runner.TryStart(Alpha1));
 
         Assert.Empty(rig.Calls());
-        Assert.Equal(UpdateLock.Updater, rig.Watch.Status.Current.UpdateLock);
+        Assert.Equal(LockHolder.Updater, rig.Watch.Status.Current.UpdateLock);
         if (how == "file")
         {
             Assert.Equal("a file", File.ReadAllText(rig.Lock.Path));
@@ -1579,7 +1582,7 @@ public sealed class RunnerTests
         Assert.False(rig.Runner.IsBusy);
         Assert.Null(rig.Lock.Holder());
         Assert.False(Directory.Exists(rig.Lock.Path));
-        Assert.NotEqual(UpdateLock.Run, rig.Watch.Status.Current.UpdateLock);
+        Assert.NotEqual(LockHolder.Run, rig.Watch.Status.Current.UpdateLock);
         Assert.Equal(StatusError.RunFailed, rig.Watch.Status.Current.LastError?.Code);
         Assert.False(rig.Watch.Status.Current.Runs.ContainsKey("claude/Alpha-1"));
         Assert.Empty(rig.Watch.Ledger.Entries);

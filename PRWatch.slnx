@@ -1,6 +1,8 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/PRWatch/PRWatch.csproj" />
+    <Project Path="src/PRWatch.Link/PRWatch.Link.csproj" />
+    <Project Path="src/PRWatch.Worker/PRWatch.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PRWatch.Tests/PRWatch.Tests.csproj" />

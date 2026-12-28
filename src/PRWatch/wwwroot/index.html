@@ -26,6 +26,10 @@
   </header>
   <nav class="nav tab-bar" aria-label="Sections" hidden></nav>
   <main id="home">
+    <section class="connection" id="connection" aria-label="Review worker" hidden>
+      <p class="connection-line" id="connection-line" role="status"></p>
+      <div class="pairing" id="pairing" role="status" hidden></div>
+    </section>
     <section class="limits" id="limits" aria-label="Limits">
       <h2 class="limits-title">Limits</h2>
       <p class="limits-headline" id="limits-headline" role="status">Loading…</p>
@@ -35,7 +39,7 @@
     <section class="status-bar" id="status-bar" aria-label="Status">
       <p class="status-line" id="status-brake"></p>
       <p class="status-line" id="status-login"></p>
-      <p class="status-line" id="status-poll"></p>
+      <ul class="status-root-polls" id="status-root-polls"></ul>
       <p class="status-line" id="status-error"></p>
       <ul class="status-root-errors" id="status-root-errors"></ul>
       <ul class="status-skipped" id="status-skipped"></ul>
@@ -54,10 +58,11 @@
       <p class="field-error" id="error-roots" role="alert" hidden></p>
       <fieldset class="root-settings" id="root-claude">
         <legend>Claude root</legend>
-        <div class="field">
-          <label for="field-roots-claude-path">Factory root</label>
-          <input id="field-roots-claude-path" name="roots-claude-path" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <p class="field-help">The folder that holds factory/tools/job.py, for example /Users/you/Claude. Leave it empty to stop watching this root.</p>
+        <div class="field" role="group" aria-labelledby="label-roots-claude-path">
+          <p class="field-label" id="label-roots-claude-path">Factory root</p>
+          <p class="path-value" id="value-roots-claude-path">not set</p>
+          <p class="field-help">The folder that holds factory/tools/job.py. To change it, run this command in PRWatch's repo folder on the worker's machine, with none instead of the folder to stop watching this root:</p>
+          <p class="path-command"><code>scripts/launch-agent.sh paths --claude-root &lt;folder&gt;</code></p>
           <p class="field-error" id="error-roots-claude-path" role="alert" hidden></p>
         </div>
         <div class="field">
@@ -74,6 +79,7 @@
         <div class="field field-check">
           <input id="field-roots-claude-autoMergeTrusted" name="roots-claude-autoMergeTrusted" type="checkbox">
           <label for="field-roots-claude-autoMergeTrusted">Merge clean and low-nit rounds of trusted authors on their own</label>
+          <p class="field-help">A new folder turns this off again.</p>
           <p class="field-error" id="error-roots-claude-autoMergeTrusted" role="alert" hidden></p>
         </div>
         <div class="field">
@@ -85,10 +91,11 @@
       </fieldset>
       <fieldset class="root-settings" id="root-game">
         <legend>Game root</legend>
-        <div class="field">
-          <label for="field-roots-game-path">Factory root</label>
-          <input id="field-roots-game-path" name="roots-game-path" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <p class="field-help">The GameFactory folder that holds factory/tools/job.py. Leave it empty to stop watching this root.</p>
+        <div class="field" role="group" aria-labelledby="label-roots-game-path">
+          <p class="field-label" id="label-roots-game-path">Factory root</p>
+          <p class="path-value" id="value-roots-game-path">not set</p>
+          <p class="field-help">The GameFactory folder that holds factory/tools/job.py. To change it, run this command in PRWatch's repo folder on the worker's machine, with none instead of the folder to stop watching this root:</p>
+          <p class="path-command"><code>scripts/launch-agent.sh paths --game-root &lt;folder&gt;</code></p>
           <p class="field-error" id="error-roots-game-path" role="alert" hidden></p>
         </div>
         <div class="field">
@@ -105,7 +112,7 @@
         <div class="field field-check">
           <input id="field-roots-game-autoMergeTrusted" name="roots-game-autoMergeTrusted" type="checkbox">
           <label for="field-roots-game-autoMergeTrusted">Merge clean and low-nit rounds of trusted authors on their own</label>
-          <p class="field-help">Turn this on in a later save, after the game root is saved.</p>
+          <p class="field-help">A new folder turns this off again.</p>
           <p class="field-error" id="error-roots-game-autoMergeTrusted" role="alert" hidden></p>
         </div>
         <div class="field">
@@ -155,16 +162,51 @@
         <input id="field-brakeRunsPerHour" name="brakeRunsPerHour" type="number" inputmode="decimal" min="1" max="60" step="1">
         <p class="field-error" id="error-brakeRunsPerHour" role="alert" hidden></p>
       </div>
-      <div class="field">
-        <label for="field-claudePath">claude path</label>
-        <input id="field-claudePath" name="claudePath" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <p class="field-help">The absolute path of the claude program, for example /Users/you/.local/bin/claude.</p>
+      <div class="field" role="group" aria-labelledby="label-claudePath">
+        <p class="field-label" id="label-claudePath">Claude program</p>
+        <p class="path-value" id="value-claudePath">not set</p>
+        <p class="field-help">The program that runs the reviews. To change it, run this command in PRWatch's repo folder on the worker's machine:</p>
+        <p class="path-command"><code>scripts/launch-agent.sh paths --claude-program &lt;file&gt;</code></p>
         <p class="field-error" id="error-claudePath" role="alert" hidden></p>
       </div>
         <p class="error" id="settings-error" role="alert" hidden></p>
         <p class="status" id="settings-status" role="status"></p>
         <button class="primary" type="submit">Save settings</button>
       </form>
+      <section class="updates" id="updates" aria-labelledby="updates-title">
+        <h2 class="updates-title" id="updates-title">Updates</h2>
+        <p class="updates-line" id="updates-installed">Loading…</p>
+        <p class="error" id="updates-error" role="alert" hidden></p>
+        <div class="updates-controls" id="updates-controls" hidden>
+          <div class="switch-row">
+            <input class="switch" id="auto-update" type="checkbox" role="switch">
+            <label for="auto-update">Install updates automatically</label>
+          </div>
+          <p class="error" id="auto-update-error" role="alert" hidden></p>
+          <div class="field">
+            <label for="update-channel">Update channel</label>
+            <select id="update-channel" name="update-channel">
+              <option value="stable">Stable</option>
+              <option value="develop">Develop (prereleases)</option>
+            </select>
+            <p class="field-error" id="update-channel-error" role="alert" hidden></p>
+          </div>
+          <div class="field">
+            <label for="update-interval">Check for updates</label>
+            <select id="update-interval" name="update-interval">
+              <option value="30">Every 30 minutes</option>
+              <option value="60">Every hour</option>
+              <option value="120">Every 2 hours</option>
+              <option value="360">Every 6 hours</option>
+              <option value="720">Every 12 hours</option>
+            </select>
+            <p class="field-error" id="update-interval-error" role="alert" hidden></p>
+          </div>
+        </div>
+        <p class="updates-line" id="updates-last-check"></p>
+        <p class="updates-line" id="updates-next-check"></p>
+        <p class="updates-line" id="updates-result"></p>
+      </section>
     </details>
   </main>
   <main id="token" hidden>

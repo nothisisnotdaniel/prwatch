@@ -1,7 +1,8 @@
 "use strict";
 
-// PRWatch's page: the Limits panel, the status bar, the on/off switch, the open PRs per root and project with their
-// taps, and the settings (the shared ones and a section per root kind).
+// PRWatch's page: the worker's connection when it runs on another machine, the Limits panel, the status bar, the on/off
+// switch, the open PRs per root and project with their taps, the settings (the shared ones and a section per root kind)
+// and the Updates block.
 // Every message is a fixed text from the maps below: never server, PR or exception text. PR text is set through
 // textContent only.
 
@@ -12,6 +13,13 @@ const ReviewRoute = "/api/prs/review";
 const MergeRoute = "/api/prs/merge";
 const CancelRoute = "/api/prs/cancel";
 const LimitsRoute = "/api/limits";
+// RoomKit's update routes (GET the settings, POST a change; RoomKit alone writes settings.json) and PRWatch's
+// read-only route for the updater's last result and last check.
+const UpdateRoute = "/api/update";
+const UpdateSettingsRoute = "/api/update/settings";
+const UpdateResultRoute = "/api/update-result";
+// Whether a worker on another machine is connected, and the pairing that runs.
+const ConnectionRoute = "/api/connection";
 
 // Status and PRs reload this often while the page is visible.
 const RefreshSeconds = 30;
@@ -31,6 +39,10 @@ const JobId = /^[0-9]{3,}-[a-z0-9]+(?:-[a-z0-9]+){0,4}(?:\.[0-9a-f]{12}4[0-9a-f]
 const MaxReuseReasons = 5;
 const MaxNits = 20;
 
+// The fixed forms of a worker's name and a pairing code (RemoteForms on the server); nothing else is shown.
+const WorkerName = /^[A-Za-z0-9._ -]{1,40}$/;
+const PairingCode = /^[0-9]{8}$/;
+
 // The root kinds of PRWatch's fixed table, in its order, with the label each PR row and settings section shows.
 const RootKinds = ["claude", "game"];
 const RootLabels = {
@@ -40,8 +52,11 @@ const RootLabels = {
 
 const Texts = {
   sent: "Sent",
+  pathNotSet: "not set",
   loading: "Loading…",
   unreachable: "Can't reach PRWatch.",
+  workerNotRunning: "The review worker isn't running. PRWatch is starting it again.",
+  noWorkerData: "No data until a worker connects.",
   noPrs: "No open pull requests.",
   brakeOff: "Brake: off, reviews can start.",
   brakeHolding: "Brake holding: ",
@@ -92,6 +107,8 @@ const Texts = {
   defaultMode: "Default mode",
   effectiveMode: "Reviews run in mode ",
   rootError: " root: ",
+  rootPoll: " last poll: ",
+  noRootPoll: "none yet",
   job: "job ",
   release: "release",
   needsRework: "needs rework",
@@ -102,6 +119,65 @@ const Texts = {
   copyFailed: "Copy failed",
 };
 
+// The Updates block's fixed texts.
+const UpdateTexts = {
+  installed: "Installed: PRWatch ",
+  installedDev: "Installed: a development build of PRWatch (not a release).",
+  installedUnknown: "Installed: unknown version.",
+  loadFailed: "Can't load the update settings. Try again later.",
+  settingsUnreadable: "Can't read the update setting.",
+  autoUpdateFailed: "Can't change the update setting. Try again.",
+  channelFailed: "Can't change the update channel. Try again.",
+  intervalFailed: "Can't change the update interval. Try again.",
+  lastChecked: "Last checked ",
+  notChecked: "Not checked yet",
+  lastCheckFailed: "Can't load when the updater last checked.",
+  nextCheck: "Next check due about ",
+  nextCheckUnknown: "Next check due at the updater's next wake-up.",
+  wakeNote: " The updater wakes every 15 minutes, so a check can come up to 15 minutes later.",
+  resultMissing: "Last update: none yet.",
+  resultRefused: "Can't read the last update result.",
+  resultFolderNotPrivate: "Can't read the last update result: the data folder must be private (mode 0700). Run: chmod 700 ",
+  resultFolderNotPrivateUnknown: "Can't read the last update result: the data folder must be private (mode 0700). Run chmod 700 on PRWatch's data folder.",
+  resultLoadFailed: "Can't load the last update result.",
+  updated: "Last update: installed ",
+  updatedFrom: " (was ",
+  updatedEnd: ")",
+  failed: "Last update: ",
+  failedTo: " failed",
+  on: " on ",
+};
+
+// The fixed text of each update_failed reason; any other code shows UpdateFailedFallback.
+const UpdateFailedReasons = {
+  check: ": the download did not pass its checks.",
+  no_answer: ": the new version did not answer, so the old one was put back.",
+  swap: ": the new version could not be put in place.",
+  bootstrap_failed: ": the new version could not be started.",
+  rollback_failed: ": putting the old version back failed. Check PRWatch on the Mac.",
+};
+const UpdateFailedFallback = ".";
+
+// The update interval choices in minutes, in the order the select shows them.
+const UpdateIntervals = [30, 60, 120, 360, 720];
+
+// A version as the updater writes it, and a UTC time as RoomKit and PRWatch send it (whole seconds).
+const UpdateVersion = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
+const UpdateTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+
+// A tap or settings change while no review worker is connected: PRWatch drops it and never sends it later.
+const WorkerNotRunning = "Not sent: the review worker isn't running. Try again in a moment.";
+
+// The same for a worker on another machine: PRWatch starts none, and it may run and only be cut off.
+const WorkerAway = "Not sent: the review worker isn't connected.";
+
+// True once the page server has said that its worker is on another machine.
+let remoteWorker = false;
+
+function refusalText(text) {
+  return remoteWorker && text === WorkerNotRunning ? WorkerAway : text;
+}
+
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
 const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory roots in the settings.",
@@ -110,17 +186,26 @@ const RequestErrors = {
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
   base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
   write_failed: "PRWatch could not save the request. Try again.",
+  remote_tap: "Not sent: the review worker runs on another machine and can't check yet that a Merge or Consent tap comes from you. To tap, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
+  key_not_private: "Not sent: the Game Factory's signing key or its folder has the wrong owner or permissions. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
+  key_invalid: "Not sent: the Game Factory's signing key couldn't be read or isn't valid. Tap again. If that doesn't help, remove the key file (if it or its folder is a link, remove that link), run `python3 factory/tools/job.py pr key` in the Game Factory, then tap again.",
+  worker_not_running: WorkerNotRunning,
+  worker_no_answer: "The review worker didn't answer. Check the pull request before you tap again.",
 };
 
 // The fixed texts of the settings route's error codes.
 const SettingsErrors = {
   invalid_settings: "Some settings are not valid. See the marked fields.",
   save_failed: "PRWatch could not save the settings. Try again.",
+  paths_only_on_machine: "Not saved: folders and the Claude program can't be changed on this page. Run `scripts/launch-agent.sh paths` on the worker's machine. If you didn't try that, reload the page.",
+  remote_settings: "Not saved: the review worker runs on another machine, so this page can only switch watching off. For everything else, switching it on again included, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
+  worker_not_running: WorkerNotRunning,
+  worker_no_answer: "The review worker didn't answer. Check the settings before you save again.",
 };
 
 // The fixed text for each shared field invalid_settings can name; "roots" is a root section of the wrong shape.
 const SettingsFieldErrors = {
-  enabled: "Watching needs at least one factory root and a claude path in the settings.",
+  enabled: "Watching needs at least one factory root and the Claude program. Set them with the commands in Settings, on the worker's machine.",
   roots: "PRWatch does not know one of the root settings. Reload the page.",
   pollMinutes: "Enter whole minutes from 1 to 60.",
   quietMinutes: "Enter whole minutes from 0 to 120.",
@@ -130,34 +215,31 @@ const SettingsFieldErrors = {
   brakeFiveHourUsd: "Enter an amount from 0.5 to 500.",
   brakeSevenDayUsd: "Enter an amount from 0.5 to 500.",
   brakeRunsPerHour: "Enter a whole number from 1 to 60.",
-  claudePath: "Enter the absolute path of an executable claude program.",
+  claudePath: "The stored program isn't valid, so no setting but switching off can be saved. Reconnect it, or change it with the command above, then try again.",
   _unknown: "PRWatch does not know one of the settings. Reload the page.",
 };
 
 // The fixed text for each field of a root that invalid_settings can name as roots.<kind>.<field>.
 const RootFieldErrors = {
-  path: "Enter the absolute path of a folder with factory/tools/job.py and factory/modes.json, or leave it empty.",
+  path: "The stored folder isn't valid, so no setting but switching off can be saved. Reconnect it, or change it with the command above, then try again.",
   projects: "Choose projects this root knows, or none for every project.",
   reviewerMode: "Choose a mode from this root's factory/modes.json.",
   autoReviewTrusted: "Turn this on or off.",
-  autoMergeTrusted: "Save the new root first, then turn this on in a later save.",
+  autoMergeTrusted: "Turn this on or off.",
 };
-
-// Shown next to a root's path when a change of another field fails because the stored path is invalid.
-const FactoryRootFirst = "Fix this factory root first: the stored one is not valid, so no other setting can be saved.";
 
 const NetworkError = "Can't reach PRWatch. Check the connection and try again.";
 const ErrorFallback = "Something went wrong. Try again.";
 
 // The fixed texts of the status file's lastError codes.
 const StatusErrors = {
-  settings_unreadable: "The settings file can't be read, so the defaults are in use and watching is off. Save the settings below to replace it.",
+  settings_unreadable: "The settings file can't be used, so the defaults are in use and watching is off. If a folder or the Claude program moved or isn't connected, reconnect it, or run `scripts/launch-agent.sh paths` on the worker's machine. For any other fault, correct the file, or save the settings below to replace it and then set the paths with that command.",
   status_write_failed: "PRWatch could not save its status file.",
   python_missing: "python3 was not found, so PRWatch can't poll.",
   poll_timeout: "The last poll took too long and was stopped.",
   poll_failed: "The last poll failed.",
   poll_output_invalid: "The last poll printed something PRWatch can't read.",
-  claude_not_found: "claude not found. Check the claude path in the settings.",
+  claude_not_found: "claude not found. Change its path with the command in Settings, on the worker's machine.",
   model_unknown: "The reviewer mode has no model. Check the reviewer mode in the settings.",
   run_failed: "The last review run could not start.",
   ledger_write_failed: "PRWatch could not save its usage ledger.",
@@ -194,7 +276,7 @@ const RunResults = {
   timeout: "took too long and was stopped",
   output_too_large: "printed too much and was stopped",
   auth: "needs a Claude login",
-  stopped: "stopped when PRWatch stopped",
+  stopped: "was stopped before it finished",
   no_round: "ended without a finished review",
 };
 
@@ -216,15 +298,37 @@ const Requests = {
   cancel: "Cancel requested, waiting for the next poll.",
 };
 
+// Shown instead of Requests while the token brake holds a request that has not run yet (brakeWait): the tap's
+// name, then the brake's end as local HH:MM, or the no-time text when brake.until is unset.
+const BrakeWaits = {
+  review: "Review",
+  merge: "Merge",
+  cancel: "Cancel",
+};
+const BrakeWaitsUntil = " waits for the brake until ";
+const BrakeWaitsNoTime = " waits for the brake.";
+
 // Shown for a request the last run already used (requestUnused): only a new tap sends it again.
 const RequestUnused = "The last run did not use this request. Tap again to send it once more.";
 
-// Why a PR waits for its review (waiting): the check before the run failed, or its root starts no runs yet.
+// Shown for a signed tap that expired before a run used it (requestExpired), by the tap's name.
+const ExpiredTaps = {
+  merge: "Your Merge tap expired after 24 hours. Tap again if you still want it.",
+  consent: "Your Consent tap expired after 24 hours. Tap again if you still want it.",
+};
+
+// Why a PR waits for its review (waiting): the check before the run failed, it could not be tagged on GitHub, or its root
+// starts no runs yet.
 const Waitings = {
   unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
   timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
+  login_check_failed: "Waiting: the GitHub login check failed. Check `gh auth status`. PRWatch tries again at a later poll.",
+  tag_failed: "Waiting: the tag on GitHub couldn't be read or set. PRWatch tries again at a later poll.",
   root_not_ready: "Reviews of this root start once its permission lists are pinned",
 };
+
+// Shown instead of a machine name that PRWatch does not pass on.
+const OtherMachine = "another machine";
 
 // Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.
 const BaseRefusedProject = "PRWatch reviews only pull requests into develop here. Change the base branch on GitHub.";
@@ -279,7 +383,7 @@ const LimitTexts = {
 const LimitBlockers = {
   off: "Watching is off.",
   needs_login: "Claude needs a login.",
-  claude_not_found: "claude not found. Check the claude path in the settings.",
+  claude_not_found: "claude not found. Change its path with the command in Settings, on the worker's machine.",
   model_unknown: "The reviewer mode has no model. Check the reviewer mode in the settings.",
   update_lock: "Update lock: ",
   root_error: " root: ",
@@ -296,7 +400,6 @@ const NumberFields = [
   "pollMinutes", "quietMinutes", "maxBudgetUsd", "brakeFiveHourPercent", "brakeSevenDayPercent",
   "brakeFiveHourUsd", "brakeSevenDayUsd", "brakeRunsPerHour",
 ];
-const TextFields = ["claudePath"];
 // The fields of each root section, by kind of input.
 const RootCheckFields = ["autoReviewTrusted", "autoMergeTrusted"];
 
@@ -307,6 +410,10 @@ let armed = null;
 let armedButton = null;
 let armTimer = null;
 let loadedSettings = null;
+// The updater's last check (a UTC time string, or null) as last loaded, for the next-due line.
+let updateLastCheck = null;
+// True while the update settings failed to load: the last-check and next-due lines then stay empty.
+let updateSettingsFailed = false;
 
 // The label of a known root kind, else null.
 function rootLabel(kind) {
@@ -316,6 +423,25 @@ function rootLabel(kind) {
 // A fixed text from map for code, else fallback; never the code itself.
 function textFor(map, code, fallback) {
   return typeof code === "string" && Object.prototype.hasOwnProperty.call(map, code) ? map[code] : fallback;
+}
+
+// True while pr's row shows why it waits: an expired tap has its own line, and "Tap Review" is no help once a tap is
+// pending.
+function showsWaiting(pr) {
+  const pending = pr.request && pr.requestUnused !== true;
+  return Boolean(pr.waiting) && !pr.requestExpired && !(pr.waiting === "reviewed_elsewhere" && pending);
+}
+
+// Why pr waits. Two of the codes name the other machine (waitingOn).
+function waitingText(pr) {
+  const machine = typeof pr.waitingOn === "string" && pr.waitingOn ? pr.waitingOn : OtherMachine;
+  if (pr.waiting === "tagged") {
+    return `Waiting: ${machine} is working on this pull request.`;
+  }
+  if (pr.waiting === "reviewed_elsewhere") {
+    return `Reviewed by ${machine}. Tap Review to review it here too.`;
+  }
+  return textFor(Waitings, pr.waiting, Fallback);
 }
 
 function element(tag, className, text) {
@@ -338,6 +464,40 @@ function formatTime(value) {
     return "";
   }
   return date.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+}
+
+// A time as 24-hour HH:MM, or "" for a non-string or an invalid date.
+function formatClock(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
+// Local HH:MM (both parts zero-padded) of an ISO time, or "" for a missing or invalid value.
+function formatBrakeClock(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
+}
+
+// The brake hint of a PR row (fixed texts and the formatted time only), or "" when it has none.
+function brakeWaitText(brake) {
+  const action = brake && typeof brake === "object" ? textFor(BrakeWaits, brake.action, "") : "";
+  if (!action) {
+    return "";
+  }
+  const clock = formatBrakeClock(brake.until);
+  return clock ? action + BrakeWaitsUntil + clock : action + BrakeWaitsNoTime;
 }
 
 function capped(value, max) {
@@ -384,8 +544,23 @@ function renderStatus(status) {
   document.getElementById("status-login").classList.toggle("warn",
     login.state === "needs_login" || login.expiresSoon === true);
 
-  const poll = formatTime(status && status.lastPoll);
-  showMessage("status-poll", poll ? Texts.lastPoll + poll : Texts.noPoll);
+  // One line per root kind with a good or failed poll, a fixed label and the time only through formatClock;
+  // with neither, the global line.
+  const rootPolls = document.getElementById("status-root-polls");
+  rootPolls.replaceChildren();
+  const polledRoots = status && status.rootPolls && typeof status.rootPolls === "object" ? status.rootPolls : {};
+  const erredRoots = status && status.rootErrors && typeof status.rootErrors === "object" ? status.rootErrors : {};
+  for (const kind of RootKinds) {
+    const polled = Object.prototype.hasOwnProperty.call(polledRoots, kind);
+    if (polled || Object.prototype.hasOwnProperty.call(erredRoots, kind)) {
+      const at = polled ? formatClock(polledRoots[kind]) : "";
+      rootPolls.append(element("li", "", RootLabels[kind] + Texts.rootPoll + (at || Texts.noRootPoll)));
+    }
+  }
+  if (!rootPolls.hasChildNodes()) {
+    const poll = formatTime(status && status.lastPoll);
+    rootPolls.append(element("li", "", poll ? Texts.lastPoll + poll : Texts.noPoll));
+  }
 
   const error = status && status.lastError;
   const errorLine = document.getElementById("status-error");
@@ -418,6 +593,90 @@ function renderStatus(status) {
     skipped.append(element("li", "", Texts.skipped + (label ? label + " · " : "") + capped(skip.project, 64) + ": " +
       textFor(SkipReasons, skip.reason, Fallback)));
   }
+}
+
+// --- Connection to a worker on another machine ---
+
+const ConnectionTexts = {
+  connected: " is connected.",
+  away: " isn't connected.",
+  lastConnected: " Last connected ",
+  lastState: " This is the last known state.",
+  noState: " There is no data until it connects.",
+  noWorker: "No data yet. The page fills in when a worker connects.",
+  pairing: " wants to pair",
+  code: "Code: ",
+  compare: "Compare the name and the code with the terminal on that machine. Answer y there only if both are the same.",
+  confirm: "Then run the command 'confirm' on a machine that is paired already.",
+  notYours: "You didn't start this? Then do nothing. The code ends by itself after 10 minutes.",
+};
+
+function connectionLine(data) {
+  if (typeof data.name !== "string" || !WorkerName.test(data.name)) {
+    return ConnectionTexts.noWorker;
+  }
+  if (data.connected === true) {
+    return data.name + ConnectionTexts.connected;
+  }
+  const last = formatTime(data.lastConnectedAt);
+  return data.name + ConnectionTexts.away
+    + (last === "" ? "" : ConnectionTexts.lastConnected + last + ".")
+    + (data.hasState === true ? ConnectionTexts.lastState : ConnectionTexts.noState);
+}
+
+function renderPairing(pairing) {
+  const block = document.getElementById("pairing");
+  if (!pairing || typeof pairing.name !== "string" || !WorkerName.test(pairing.name)
+      || typeof pairing.code !== "string" || !PairingCode.test(pairing.code)) {
+    block.replaceChildren();
+    block.hidden = true;
+    block.shown = "";
+    return;
+  }
+  // Written only on a change: a screen reader reads this region again each time.
+  const shown = [pairing.name, pairing.code, pairing.needsConfirm === true].join("\n");
+  if (block.shown === shown) {
+    return;
+  }
+  block.shown = shown;
+  const lines = [
+    element("h2", "pairing-title", pairing.name + ConnectionTexts.pairing),
+    element("p", "pairing-code", ConnectionTexts.code + pairing.code),
+    element("p", "pairing-help", ConnectionTexts.compare),
+  ];
+  if (pairing.needsConfirm === true) {
+    lines.push(element("p", "pairing-help", ConnectionTexts.confirm));
+  }
+  lines.push(element("p", "pairing-help", ConnectionTexts.notYours));
+  block.replaceChildren(...lines);
+  block.hidden = false;
+}
+
+// True when this page server serves workers on other machines. A page that can't be loaded keeps its line, but never a
+// code.
+async function loadConnection() {
+  let data = null;
+  try {
+    const response = await authFetch(ConnectionRoute, { cache: "no-store" });
+    data = response.ok ? await readJson(response) : null;
+  } catch {
+    data = null;
+  }
+  if (!data) {
+    renderPairing(null);
+    return false;
+  }
+  const remote = data.remote === true;
+  remoteWorker = remote;
+  const line = document.getElementById("connection-line");
+  document.getElementById("connection").hidden = !remote;
+  const text = remote ? connectionLine(data) : "";
+  if (line.textContent !== text) {
+    line.textContent = text;
+  }
+  line.classList.toggle("warn", remote && data.connected !== true);
+  renderPairing(remote ? data.pairing : null);
+  return remote;
 }
 
 // --- Limits panel ---
@@ -563,6 +822,16 @@ function renderLimits(limits) {
   renderLimitsBlockers(limits && limits.blockers);
 }
 
+// True when a load of the running refresh was refused because no review worker is connected.
+let workerMissing = false;
+
+async function noteRefusal(response) {
+  const error = await readJson(response);
+  if (error && error.error === "worker_not_running") {
+    workerMissing = true;
+  }
+}
+
 async function loadLimits() {
   let response;
   try {
@@ -572,6 +841,7 @@ async function loadLimits() {
     return false;
   }
   if (!response.ok) {
+    await noteRefusal(response);
     renderLimitsFailed();
     return false;
   }
@@ -587,6 +857,7 @@ async function loadStatus() {
     return false;
   }
   if (!response.ok) {
+    await noteRefusal(response);
     return false;
   }
   renderStatus(await readJson(response));
@@ -712,7 +983,7 @@ async function tap(action, pr) {
   }
   if (!response.ok) {
     const error = await readJson(response);
-    showMessage("request-error", textFor(RequestErrors, error && error.error, ErrorFallback));
+    showMessage("request-error", refusalText(textFor(RequestErrors, error && error.error, ErrorFallback)));
   } else {
     sent = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };
   }
@@ -885,7 +1156,7 @@ function outcomeNodes(pr) {
 
 // What happens after a failed review: nothing to say while a request waits or the base is refused.
 function failedNext(pr) {
-  if (pr.baseRefused === true || (pr.request && pr.requestUnused !== true)) {
+  if (pr.baseRefused === true || (pr.request && pr.requestUnused !== true && !pr.requestExpired)) {
     return "";
   }
   return pr.run.willRetry === true ? Texts.retries : Texts.waitsForTap;
@@ -958,11 +1229,16 @@ function prRow(pr) {
   if (pr.baseRefused === true) {
     row.append(element("p", "pr-base", baseRefusedText(pr)));
   }
-  if (pr.waiting) {
-    row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
+  if (showsWaiting(pr)) {
+    row.append(element("p", "pr-waiting", waitingText(pr)));
   }
-  if (pr.request && pr.baseRefused === true && pr.request !== "cancel") {
+  const brakeWait = brakeWaitText(pr.brakeWait);
+  if (pr.requestExpired) {
+    row.append(element("p", "pr-request", textFor(ExpiredTaps, pr.requestExpired, Fallback)));
+  } else if (pr.request && pr.baseRefused === true && pr.request !== "cancel") {
     // The base line says why this request starts nothing.
+  } else if (pr.request && brakeWait) {
+    row.append(element("p", "pr-request pr-brake", brakeWait));
   } else if (pr.request && pr.requestUnused === true) {
     row.append(element("p", "pr-request", RequestUnused));
   } else if (pr.request) {
@@ -1020,6 +1296,7 @@ async function loadPrs() {
     return false;
   }
   if (!response.ok) {
+    await noteRefusal(response);
     return false;
   }
   renderPrs(await readJson(response));
@@ -1071,19 +1348,23 @@ function fillOptions(select, names, selected, emptyLabel) {
   }
 }
 
+// Shows a path as text: only the command on the worker's machine changes one.
+function showPath(name, path) {
+  document.getElementById("value-" + name).textContent =
+    typeof path === "string" && path !== "" ? path : Texts.pathNotSet;
+}
+
 function fillSettings(view) {
   loadedSettings = view;
   document.getElementById("enabled").checked = view.enabled === true;
-  for (const name of TextFields) {
-    field(name).value = typeof view[name] === "string" ? view[name] : "";
-  }
+  showPath("claudePath", view.claudePath);
   for (const name of NumberFields) {
     field(name).value = typeof view[name] === "number" ? String(view[name]) : "";
   }
   const roots = view.roots && typeof view.roots === "object" ? view.roots : {};
   for (const kind of RootKinds) {
     const root = Object.prototype.hasOwnProperty.call(roots, kind) && roots[kind] ? roots[kind] : {};
-    rootField(kind, "path").value = typeof root.path === "string" ? root.path : "";
+    showPath("roots-" + kind + "-path", root.path);
     for (const name of RootCheckFields) {
       rootField(kind, name).checked = root[name] === true;
     }
@@ -1098,10 +1379,6 @@ function fillSettings(view) {
 function formValues() {
   const values = {};
   let valid = true;
-  for (const name of TextFields) {
-    const text = field(name).value.trim();
-    values[name] = text === "" ? null : text;
-  }
   for (const name of NumberFields) {
     const text = field(name).value.trim();
     const number = Number(text);
@@ -1114,8 +1391,6 @@ function formValues() {
   values.roots = {};
   for (const kind of RootKinds) {
     const root = {};
-    const path = rootField(kind, "path").value.trim();
-    root.path = path === "" ? null : path;
     const projects = Array.from(rootField(kind, "projects").selectedOptions, option => option.value);
     root.projects = projects.length === 0 ? null : projects;
     const mode = rootField(kind, "reviewerMode").value;
@@ -1156,18 +1431,17 @@ function errorFor(name) {
   const parts = name.split(".");
   if (parts.length === 3 && parts[0] === "roots" && RootKinds.includes(parts[1])
     && Object.prototype.hasOwnProperty.call(RootFieldErrors, parts[2])) {
-    return { id: "error-roots-" + parts[1] + "-" + parts[2], text: RootFieldErrors[parts[2]], kind: parts[1],
-      field: parts[2] };
+    return { id: "error-roots-" + parts[1] + "-" + parts[2], text: RootFieldErrors[parts[2]] };
   }
   return null;
 }
 
-// Shows the fixed texts of a failed settings POST; changed holds the fields the POST sent.
-async function showSettingsError(response, changed, messageId) {
+// Shows the fixed texts of a failed settings POST.
+async function showSettingsError(response, messageId) {
   const error = await readJson(response);
   const code = error && error.error;
   const fields = error && Array.isArray(error.fields) ? error.fields : [];
-  showMessage(messageId, textFor(SettingsErrors, code, ErrorFallback));
+  showMessage(messageId, refusalText(textFor(SettingsErrors, code, ErrorFallback)));
   if (code !== "invalid_settings") {
     return;
   }
@@ -1175,19 +1449,10 @@ async function showSettingsError(response, changed, messageId) {
     const target = errorFor(name);
     if (name === "enabled" && messageId === "switch-error") {
       showMessage("switch-error", SettingsFieldErrors.enabled);
-    } else if (target && target.field === "path" && !sentRootPath(changed, target.kind)) {
-      showMessage(target.id, FactoryRootFirst);
     } else if (target) {
       showMessage(target.id, target.text);
     }
   }
-}
-
-// True when the POST sent a path for the root of kind.
-function sentRootPath(changed, kind) {
-  const roots = changed && changed.roots;
-  return Boolean(roots && Object.prototype.hasOwnProperty.call(roots, kind)
-    && Object.prototype.hasOwnProperty.call(roots[kind], "path"));
 }
 
 function postSettings(changes) {
@@ -1204,7 +1469,7 @@ async function saveSettings(event) {
   clearFieldErrors();
   showMessage("settings-status", "");
   if (loadedSettings === null) {
-    showMessage("settings-error", NetworkError);
+    showMessage("settings-error", settingsFailure || NetworkError);
     return;
   }
   const values = formValues();
@@ -1240,7 +1505,7 @@ async function saveSettings(event) {
     return;
   }
   if (!response.ok) {
-    await showSettingsError(response, changes, "settings-error");
+    await showSettingsError(response, "settings-error");
     return;
   }
   const view = await readJson(response);
@@ -1271,7 +1536,7 @@ async function toggleEnabled() {
   box.disabled = false;
   if (!response.ok) {
     box.checked = !enabled;
-    await showSettingsError(response, { enabled: enabled }, "switch-error");
+    await showSettingsError(response, "switch-error");
     return;
   }
   const view = await readJson(response);
@@ -1281,18 +1546,304 @@ async function toggleEnabled() {
   await loadStatus();
 }
 
+// Why the settings are not loaded yet ("" otherwise): the next good refresh then loads them.
+let settingsFailure = "";
+
 async function loadSettings() {
   let response;
   try {
     response = await authFetch(SettingsRoute, { cache: "no-store" });
   } catch {
+    settingsFailure = NetworkError;
     return;
   }
-  if (response.ok) {
-    const view = await readJson(response);
-    if (view) {
-      fillSettings(view);
+  const view = await readJson(response);
+  if (response.ok && view) {
+    settingsFailure = "";
+    fillSettings(view);
+    // A Save or switch tap refused for the missing worker no longer applies.
+    for (const id of ["settings-error", "switch-error"]) {
+      if ([WorkerNotRunning, WorkerAway].includes(document.getElementById(id).textContent)) {
+        showMessage(id, "");
+      }
     }
+  } else {
+    settingsFailure = textFor(SettingsErrors, view && view.error, NetworkError);
+  }
+}
+
+// --- Updates block ---
+
+// A UTC time string of the given pattern, else null.
+function updateTime(value) {
+  return typeof value === "string" && UpdateTime.test(value) ? value : null;
+}
+
+function updateVersion(value) {
+  return typeof value === "string" && UpdateVersion.test(value) ? value : null;
+}
+
+// The data folder path of a folder_not_private answer: an absolute path of at most 1024 characters with no control
+// or format character, else null.
+function updateFolder(value) {
+  return typeof value === "string" && value.startsWith("/") && value.length <= 1024
+    && !/[\p{Cc}\p{Cf}]/u.test(value) ? value : null;
+}
+
+// The value in single quotes for a POSIX shell, each ' written as '\''.
+function shellQuote(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function renderInstalled(current) {
+  const node = document.getElementById("updates-installed");
+  if (current === "dev") {
+    node.textContent = UpdateTexts.installedDev;
+  } else if (updateVersion(current) !== null) {
+    node.textContent = UpdateTexts.installed + current;
+  } else {
+    node.textContent = UpdateTexts.installedUnknown;
+  }
+}
+
+// The three controls with the stored values; a refused settings.json (any value null) shows a fixed text and no
+// controls.
+function renderUpdateControls(autoUpdate, channel, interval) {
+  const controls = document.getElementById("updates-controls");
+  if (autoUpdate === null || channel === null || interval === null) {
+    controls.hidden = true;
+    showMessage("updates-error", UpdateTexts.settingsUnreadable);
+    return;
+  }
+  showMessage("updates-error", "");
+  const box = document.getElementById("auto-update");
+  box.checked = autoUpdate;
+  box.dataset.saved = String(autoUpdate);
+  const channelSelect = document.getElementById("update-channel");
+  channelSelect.value = channel;
+  channelSelect.dataset.saved = channel;
+  const intervalSelect = document.getElementById("update-interval");
+  intervalSelect.value = String(interval);
+  intervalSelect.dataset.saved = String(interval);
+  controls.hidden = false;
+}
+
+// "Last checked" and the next check due (last check plus the chosen interval, with the note on the updater's
+// 15-minute wake-ups), in the device's time zone.
+function renderUpdateChecks(lastCheck) {
+  const last = document.getElementById("updates-last-check");
+  const next = document.getElementById("updates-next-check");
+  const checkedAt = lastCheck === null ? null : new Date(lastCheck);
+  if (checkedAt === null || Number.isNaN(checkedAt.getTime())) {
+    last.textContent = UpdateTexts.notChecked;
+    next.textContent = UpdateTexts.nextCheckUnknown + UpdateTexts.wakeNote;
+    return;
+  }
+  last.textContent = UpdateTexts.lastChecked + formatTime(lastCheck);
+  const minutes = Number(document.getElementById("update-interval").dataset.saved);
+  if (!UpdateIntervals.includes(minutes)) {
+    next.textContent = UpdateTexts.nextCheckUnknown + UpdateTexts.wakeNote;
+    return;
+  }
+  const due = new Date(checkedAt.getTime() + minutes * 60 * 1000);
+  next.textContent = UpdateTexts.nextCheck + formatTime(due.toISOString()) + "." + UpdateTexts.wakeNote;
+}
+
+// The last result as a fixed text per result and reason, with the versions only after the pattern check.
+function updateResultText(data) {
+  if (!data || data.state === "missing") {
+    return data ? UpdateTexts.resultMissing : UpdateTexts.resultLoadFailed;
+  }
+  if (data.state === "folder_not_private") {
+    const folder = updateFolder(data.folder);
+    return folder !== null
+      ? UpdateTexts.resultFolderNotPrivate + shellQuote(folder)
+      : UpdateTexts.resultFolderNotPrivateUnknown;
+  }
+  if (data.state !== "ok") {
+    return UpdateTexts.resultRefused;
+  }
+  const version = updateVersion(data.version);
+  const run = updateTime(data.run);
+  if (version === null || run === null) {
+    return UpdateTexts.resultRefused;
+  }
+  const when = UpdateTexts.on + formatTime(run);
+  if (data.result === "updated") {
+    const previous = updateVersion(data.previous);
+    if (previous === null) {
+      return UpdateTexts.resultRefused;
+    }
+    return UpdateTexts.updated + version + UpdateTexts.updatedFrom + previous + UpdateTexts.updatedEnd + when + ".";
+  }
+  if (data.result === "update_failed") {
+    return UpdateTexts.failed + version + UpdateTexts.failedTo + when
+      + textFor(UpdateFailedReasons, data.reason, UpdateFailedFallback);
+  }
+  return UpdateTexts.resultRefused;
+}
+
+async function loadUpdateSettings() {
+  let response;
+  try {
+    response = await authFetch(UpdateRoute, { cache: "no-store" });
+  } catch {
+    document.getElementById("updates-controls").hidden = true;
+    renderInstalled(null);
+    updateSettingsFailed = true;
+    showMessage("updates-error", UpdateTexts.loadFailed);
+    return;
+  }
+  const data = response.ok ? await readJson(response) : null;
+  if (!data) {
+    document.getElementById("updates-controls").hidden = true;
+    renderInstalled(null);
+    updateSettingsFailed = true;
+    showMessage("updates-error", UpdateTexts.loadFailed);
+    return;
+  }
+  updateSettingsFailed = false;
+  renderInstalled(data.current);
+  renderUpdateControls(
+    typeof data.autoUpdate === "boolean" ? data.autoUpdate : null,
+    data.channel === "stable" || data.channel === "develop" ? data.channel : null,
+    UpdateIntervals.includes(data.updateInterval) ? data.updateInterval : null);
+}
+
+async function loadUpdateResult() {
+  let data = null;
+  try {
+    const response = await authFetch(UpdateResultRoute, { cache: "no-store" });
+    data = response.ok ? await readJson(response) : null;
+  } catch {
+    data = null;
+  }
+  const result = document.getElementById("updates-result");
+  const lastCheckLine = document.getElementById("updates-last-check");
+  const nextCheckLine = document.getElementById("updates-next-check");
+  if (!data) {
+    updateLastCheck = null;
+    if (updateSettingsFailed) {
+      lastCheckLine.textContent = "";
+      nextCheckLine.textContent = "";
+    } else {
+      lastCheckLine.textContent = UpdateTexts.lastCheckFailed;
+      nextCheckLine.textContent = "";
+    }
+    result.textContent = UpdateTexts.resultLoadFailed;
+    return;
+  }
+  updateLastCheck = updateTime(data.lastCheck);
+  if (updateSettingsFailed) {
+    lastCheckLine.textContent = "";
+    nextCheckLine.textContent = "";
+  } else {
+    renderUpdateChecks(updateLastCheck);
+  }
+  result.textContent = updateResultText(data);
+}
+
+// The settings first, so the next-due line knows the interval.
+async function loadUpdates() {
+  await loadUpdateSettings();
+  await loadUpdateResult();
+}
+
+function postUpdateSettings(change) {
+  return authFetch(UpdateSettingsRoute, {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+}
+
+// Sends only {"autoUpdate": <bool>}; on any error the switch goes back to the saved state with a fixed text.
+async function setAutoUpdate() {
+  const input = document.getElementById("auto-update");
+  const wanted = input.checked;
+  const saved = input.dataset.saved === "true";
+  input.disabled = true;
+  showMessage("auto-update-error", "");
+  try {
+    const response = await postUpdateSettings({ autoUpdate: wanted });
+    if (!response.ok) {
+      throw new Error("status");
+    }
+    const data = await readJson(response);
+    if (!data || data.autoUpdate !== wanted) {
+      throw new Error("data");
+    }
+    input.dataset.saved = String(wanted);
+  } catch {
+    input.checked = saved;
+    if (!tokenViewShown()) {
+      const note = document.getElementById("auto-update-error");
+      note.textContent = UpdateTexts.autoUpdateFailed;
+      note.hidden = false;
+    }
+  } finally {
+    input.disabled = false;
+  }
+}
+
+// Sends only {"channel": "stable"|"develop"}; on any error the choice goes back to the saved one with a fixed text.
+async function setUpdateChannel() {
+  const select = document.getElementById("update-channel");
+  const wanted = select.value;
+  const saved = select.dataset.saved;
+  select.disabled = true;
+  showMessage("update-channel-error", "");
+  try {
+    const response = await postUpdateSettings({ channel: wanted });
+    if (!response.ok) {
+      throw new Error("status");
+    }
+    const data = await readJson(response);
+    if (!data || data.channel !== wanted) {
+      throw new Error("data");
+    }
+    select.dataset.saved = wanted;
+  } catch {
+    select.value = saved;
+    if (!tokenViewShown()) {
+      const note = document.getElementById("update-channel-error");
+      note.textContent = UpdateTexts.channelFailed;
+      note.hidden = false;
+    }
+  } finally {
+    select.disabled = false;
+  }
+}
+
+// Sends only {"updateInterval": <minutes>}; on any error the choice goes back to the saved one with a fixed text.
+// A saved interval moves the next-due line.
+async function setUpdateInterval() {
+  const select = document.getElementById("update-interval");
+  const wanted = Number(select.value);
+  const saved = select.dataset.saved;
+  select.disabled = true;
+  showMessage("update-interval-error", "");
+  try {
+    const response = await postUpdateSettings({ updateInterval: wanted });
+    if (!response.ok) {
+      throw new Error("status");
+    }
+    const data = await readJson(response);
+    if (!data || data.updateInterval !== wanted) {
+      throw new Error("data");
+    }
+    select.dataset.saved = String(wanted);
+    renderUpdateChecks(updateLastCheck);
+  } catch {
+    select.value = saved;
+    if (!tokenViewShown()) {
+      const note = document.getElementById("update-interval-error");
+      note.textContent = UpdateTexts.intervalFailed;
+      note.hidden = false;
+    }
+  } finally {
+    select.disabled = false;
   }
 }
 
@@ -1302,12 +1853,24 @@ async function refresh() {
   if (!hasToken() || tokenViewShown()) {
     return;
   }
+  workerMissing = false;
+  const connection = loadConnection();
   const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);
-  if (results.every(ok => ok)) {
+  const remote = await connection;
+  const allLoaded = results.every(ok => ok);
+  if (allLoaded) {
     showMessage("home-status", "");
   } else if (!tokenViewShown()) {
-    showMessage("home-status", Texts.unreachable);
+    showMessage("home-status", !workerMissing ? Texts.unreachable
+      : remote ? Texts.noWorkerData : Texts.workerNotRunning);
   }
+  if (!hasToken() || tokenViewShown()) {
+    return;
+  }
+  if (allLoaded && settingsFailure !== "") {
+    await loadSettings();
+  }
+  await loadUpdateResult();
 }
 
 function stopRefresh() {
@@ -1332,7 +1895,7 @@ async function loadHome() {
   }
   showHome();
   showMessage("home-status", Texts.loading);
-  await Promise.all([refresh(), loadSettings()]);
+  await Promise.all([refresh(), loadSettings(), loadUpdates()]);
   startRefresh();
 }
 
@@ -1355,6 +1918,9 @@ function registerServiceWorker() {
 
 document.getElementById("enabled").addEventListener("change", toggleEnabled);
 document.getElementById("settings-form").addEventListener("submit", saveSettings);
+document.getElementById("auto-update").addEventListener("change", setAutoUpdate);
+document.getElementById("update-channel").addEventListener("change", setUpdateChannel);
+document.getElementById("update-interval").addEventListener("change", setUpdateInterval);
 document.addEventListener("visibilitychange", onVisibilityChange);
 onTokenSaved(loadHome);
 registerServiceWorker();

@@ -25,10 +25,13 @@ internal sealed class WatcherRig : IDisposable
     /// <param name="readVariable">The poll runner's environment reader (<see cref="PollRunner.ReadVariable"/>);
     /// <c>null</c> keeps the real process environment.</param>
     /// <param name="beforeKill">The poll runner's kill hook (<see cref="PollRunner.BeforeKill"/>).</param>
+    /// <param name="listJobs">The watcher's job-folder lister; <c>null</c> keeps
+    /// <see cref="DirectoryInfo.EnumerateDirectories()"/>.</param>
     public WatcherRig(TimeSpan? timeout = null, string? searchPath = null, bool open = true, bool pollOnClock = false,
         Func<WatcherRig, CancellationToken, Task>? afterExit = null, Func<string, string?>? readVariable = null,
-        Action? beforeKill = null)
+        Action? beforeKill = null, Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs = null)
     {
+        ListJobs = listJobs;
         BeforeKill = beforeKill;
         PollOnClock = pollOnClock;
         ReadVariable = readVariable;
@@ -83,12 +86,24 @@ internal sealed class WatcherRig : IDisposable
     /// <summary>The poll runner's environment reader, or <c>null</c> for the real process environment.</summary>
     public Func<string, string?>? ReadVariable { get; }
 
+    /// <summary>The watcher's job-folder lister, or <c>null</c> for the default one.</summary>
+    public Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? ListJobs { get; }
+
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
 
     /// <summary>The repository check; passes unless a test sets <see cref="FakeRepositoryCheck.Answer"/>.</summary>
     public FakeRepositoryCheck Check { get; } = new();
 
+    /// <summary>The claims; each is given at once unless a test sets <see cref="FakeReviewTag.Answer"/>.</summary>
+    public FakeReviewTag Tag { get; } = new();
+
+    /// <summary>Makes the watcher's tag in <see cref="Open"/> in the place of <see cref="Tag"/>.</summary>
+    public Func<WatcherRig, IReviewTag>? MakeTag { get; set; }
+
     public FakeReviewRunner Runner { get; } = new();
+
+    /// <summary>Makes the watcher's runner in <see cref="Open"/> in the place of <see cref="Runner"/>.</summary>
+    public Func<WatcherRig, IReviewRunner>? MakeRunner { get; set; }
 
     public StatusStore Status { get; private set; } = null!;
 
@@ -104,11 +119,12 @@ internal sealed class WatcherRig : IDisposable
     {
         Watcher?.Dispose();
         Status = new StatusStore(DataFolder, Clock);
-        Settings = new SettingsStore(DataFolder, Root, Status);
+        Settings = new SettingsStore(DataFolder, Root, Status, Clock);
         Runner.Status = Status;
         Runner.Clock = Clock;
         Ledger = new UsageLedger(DataFolder, Status, Clock);
-        Watcher = new Watcher(Settings, Status, Poller(), Check, Runner, Ledger, Clock);
+        Watcher = new Watcher(Settings, Status, Poller(), Check, MakeTag?.Invoke(this) ?? Tag,
+            MakeRunner?.Invoke(this) ?? Runner, Ledger, Clock, ListJobs);
     }
 
     /// <summary>A poll runner with the rig's timeout, search path, clock choice, hooks and environment reader.</summary>
@@ -186,6 +202,12 @@ internal sealed class WatcherRig : IDisposable
         return FakeJobPy.Calls(CallsFile);
     }
 
+    /// <summary>The address of PR <paramref name="number"/> as <see cref="Pr"/> gives it.</summary>
+    public static string Url(int number)
+    {
+        return "https://github.com/owner/repo/pull/" + number;
+    }
+
     /// <summary>A PR as <c>job.py pr poll</c> prints it.</summary>
     public static JsonObject Pr(string project, int number, string head = ShaA, bool trusted = true,
         string? request = null, JsonObject? round = null)
@@ -196,7 +218,7 @@ internal sealed class WatcherRig : IDisposable
             ["number"] = number,
             ["title"] = "PR " + number,
             ["author"] = "someone",
-            ["url"] = "https://github.com/owner/repo/pull/" + number,
+            ["url"] = Url(number),
             ["base"] = project == "factory" ? "main" : "develop",
             ["headSha"] = head,
             ["trusted"] = trusted,
@@ -254,14 +276,15 @@ internal sealed class WatcherRig : IDisposable
         }
     }
 
-    /// <summary>Waits until <paramref name="condition"/> holds, checking every 50 ms within <see cref="Bound"/>;
-    /// fails with <paramref name="what"/> after that.</summary>
-    public static async Task WaitFor(Func<Task<bool>> condition, string what)
+    /// <summary>Waits until <paramref name="condition"/> holds, checking every 50 ms within <paramref name="bound"/>
+    /// (<see cref="Bound"/> without one); fails with <paramref name="what"/> after that.</summary>
+    public static async Task WaitFor(Func<Task<bool>> condition, string what, TimeSpan? bound = null)
     {
+        TimeSpan limit = bound ?? Bound;
         Stopwatch watch = Stopwatch.StartNew();
         while (!await condition())
         {
-            Assert.True(watch.Elapsed < Bound, "timed out waiting for " + what);
+            Assert.True(watch.Elapsed < limit, "timed out waiting for " + what);
             await Task.Delay(50);
         }
     }

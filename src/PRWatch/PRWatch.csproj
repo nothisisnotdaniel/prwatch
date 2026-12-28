@@ -26,6 +26,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The worker is referenced plainly, so that a build and a publish put it beside the page server. The page server's
+         code uses none of its types (PageBoundaryTests). -->
+    <ProjectReference Include="..\PRWatch.Link\PRWatch.Link.csproj" />
+    <ProjectReference Include="..\PRWatch.Worker\PRWatch.Worker.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="RoomKit" />
   </ItemGroup>
 

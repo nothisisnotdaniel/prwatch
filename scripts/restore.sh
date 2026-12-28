@@ -23,9 +23,10 @@
 # not match is removed from the NuGet packages folder (rm -rf of roomkit/<v>, never followed through a symlink), so
 # no build imports the build/*.props of a tampered download. Like CI, it hashes only the nupkg, not the files NuGet
 # extracted next to it.
-# Exit codes: 1 no token found or the keychain did not hand it out (prompt denied or cancelled; the token file is
-# then not tried), 2 the token file or a value is refused, 4 the RoomKit check failed (no pin, package missing or
-# not matching roomkit.sha256), else dotnet's (a failed restore is passed on without the check).
+# Exit codes: 1 no token found or the keychain did not hand it out (prompt denied or cancelled, keychain locked, or
+# no GUI session such as over SSH; the token file is then not tried), 2 the token file or a value is refused,
+# 4 the RoomKit check failed (no pin, package missing or not matching roomkit.sha256), else dotnet's (a failed
+# restore is passed on without the check).
 
 set -u
 SERVICE="prwatch-github-packages"
@@ -41,8 +42,10 @@ user=""
 token=""
 if command -v security >/dev/null 2>&1 && security find-generic-password -s "$SERVICE" >/dev/null 2>&1; then
     user=$(security find-generic-password -s "$SERVICE" 2>/dev/null | sed -n 's/^ *"acct"<blob>="\(.*\)"$/\1/p')
-    if ! token=$(security find-generic-password -s "$SERVICE" -w 2>/dev/null); then
-        echo "The keychain did not hand out the token (prompt denied?)." >&2
+    token=$(security find-generic-password -s "$SERVICE" -w 2>/dev/null)
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        echo "The keychain did not hand out the token (prompt denied or cancelled, keychain locked, or no GUI session such as over SSH; security exit $status)." >&2
         exit 1
     fi
 elif [ -e "$TOKEN_FILE" ] || [ -L "$TOKEN_FILE" ]; then

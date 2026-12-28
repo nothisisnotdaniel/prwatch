@@ -155,6 +155,8 @@ public sealed class WatcherTests
         Assert.Equal(code, after.LastError?.Code);
         Assert.Equal(rig.Clock.GetUtcNow(), after.LastError?.At);
         Assert.Equal(before.LastPoll, after.LastPoll);
+        Assert.Equal(before.RootPolls, after.RootPolls);
+        Assert.Equal(before.LastPoll, after.RootPolls[RootKinds.Claude]);
         Assert.Equal(before.Prs, after.Prs);
         Assert.Null(after.Pick);
         Assert.Single(rig.Runner.Calls);
@@ -173,6 +175,7 @@ public sealed class WatcherTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30));
         Assert.Equal(StatusError.PollTimeout, rig.Status.Current.LastError?.Code);
         Assert.Null(rig.Status.Current.LastPoll);
+        Assert.Empty(rig.Status.Current.RootPolls);
         int pid = Assert.Single(rig.Calls()).GetProperty("pid").GetInt32();
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the poll to exit");
     }
@@ -393,14 +396,10 @@ public sealed class WatcherTests
         rig.Job("2-b", "{\"project\":\"Beta\",\"stage\":\"done\"}");
         rig.Job("3-c", "{\"project\":\"Beta\",\"stage\":");
         rig.Job("4-d", "{\"project\":\"factory\",\"stage\":\"approve\"}");
-        rig.Job("5-e", "{\"project\":\"Beta\",\"stage\":\"review\",\"pad\":\"" + new string('x', 70 * 1024) + "\"}");
         rig.Job("6-f", "{\"project\":\"Gamma\",\"stage\":\"spec\"}");
         rig.Job("7-g", "[\"Beta\",\"spec\"]");
-        string outside = Path.Combine(rig.Folder, "outside-job");
-        Directory.CreateDirectory(outside);
-        File.WriteAllText(Path.Combine(outside, "state.json"), "{\"project\":\"Beta\",\"stage\":\"build\"}");
-        Directory.CreateSymbolicLink(Path.Combine(rig.Root, "factory", "jobs", "8-link"), outside);
 
+        // The too-large (5-e) and linked (8-link) jobs of story 898 now fail closed (ActiveJobsNoFollowTests).
         await rig.Poll();
 
         Assert.Equal(
@@ -541,7 +540,7 @@ public sealed class WatcherTests
         await rig.Poll();
 
         ReviewPick call = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 5, Sha, true, null), call);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 5, Sha, true, null, Url: WatcherRig.Url(5)), call);
         Assert.Equal(["claude/Alpha-5"], rig.Status.Current.Runs.Keys);
     }
 
@@ -656,6 +655,38 @@ public sealed class WatcherTests
         }
     }
 
+    // --- job 874: the brake hint changes no rule: a Merge tap still waits for the runs-per-hour brake ---
+
+    [Fact]
+    public void Choose_AMergeTapForTheHead_StillWaitsWhileTheRunsPerHourBrakeHolds()
+    {
+        DateTimeOffset now = FakeClock.DefaultNow;
+        PrStatus pr = new()
+        {
+            Project = "Alpha",
+            Number = 4,
+            Title = "t",
+            Author = "a",
+            HeadSha = Sha,
+            HeadSeenAt = now.AddMinutes(-30),
+            Trusted = false,
+            Request = "merge",
+            Round = new RoundStatus { K = 1, HeadSha = Sha, Current = true, Clean = true },
+        };
+        Status status = new()
+        {
+            Prs = [pr],
+            Taps = Status.Initial.Taps.SetItem("claude/Alpha-4",
+                new TapStatus { Action = "merge", HeadSha = Sha, At = now.AddMinutes(-1) }),
+            Brake = new BrakeStatus { Holding = true, Reason = TokenBrake.RunsPerHour, Until = now.AddMinutes(40) },
+        };
+
+        HashSet<string> active = [];
+
+        Assert.Null(Watcher.Choose(status, new Settings(), active, now));
+        Assert.NotNull(Watcher.Choose(status with { Brake = new() }, new Settings(), active, now));
+    }
+
     // --- job 449: each tap starts at most one run ---------------------------------------------------
 
     // state: what the runs and taps say about the PR's "review" request; condition: why the ordinary rules alone
@@ -746,7 +777,7 @@ public sealed class WatcherTests
 
         ReviewPick? pick = Watcher.Choose(status, settings, new HashSet<string>(), now);
 
-        Assert.Equal(!picked, Watcher.IsRequestUsed(status, pr));
+        Assert.Equal(!picked, PrRules.IsRequestUsed(status, pr));
         if (picked)
         {
             Assert.Equal(new ReviewPick("claude", "Alpha", 4, Sha, condition != "untrusted", "review"), pick);
@@ -802,7 +833,7 @@ public sealed class WatcherTests
         await rig.Poll();
 
         ReviewPick first = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Sha, false, "review"), first);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Sha, false, "review", Url: WatcherRig.Url(1)), first);
         Assert.Equal("review", rig.Status.Current.Runs["claude/Alpha-1"].Request);
         EndRun(rig, "claude/Alpha-1");
         for (int poll = 0; poll < 3; poll++)
@@ -861,7 +892,8 @@ public sealed class WatcherTests
         await rig.Poll();
 
         Assert.Equal(2, rig.Runner.Calls.Count);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaB, false, "review"), rig.Runner.Calls[1]);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaB, false, "review", Url: WatcherRig.Url(1)),
+            rig.Runner.Calls[1]);
     }
 
     [Fact]
@@ -971,7 +1003,7 @@ public sealed class WatcherTests
         using PrWatchFactory factory = Host(out string root, out string calls, out string claude);
         WriteSettings(factory, root, claude);
         using HttpClient client = factory.CreateTokenClient();
-        await WaitForLastPoll(client, factory.Clock.GetUtcNow());
+        await WaitForRootPoll(client, RootKinds.Claude, factory.Clock.GetUtcNow());
         await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(calls).Count == 1), "the first poll");
 
         factory.Services.GetRequiredService<Watcher>().PollSoon();
@@ -991,16 +1023,16 @@ public sealed class WatcherTests
         using HttpClient client = factory.CreateTokenClient();
         DateTimeOffset start = factory.Clock.GetUtcNow();
 
-        await WaitForLastPoll(client, start);
+        await WaitForRootPoll(client, RootKinds.Claude, start);
         factory.Clock.Advance(TimeSpan.FromMinutes(5));
-        await WaitForLastPoll(client, start.AddMinutes(5));
+        await WaitForRootPoll(client, RootKinds.Claude, start.AddMinutes(5));
         using (HttpResponseMessage posted = await PostSettings(client, "{\"pollMinutes\":1}"))
         {
             Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
         }
 
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
-        await WaitForLastPoll(client, start.AddMinutes(6));
+        await WaitForRootPoll(client, RootKinds.Claude, start.AddMinutes(6));
 
         Assert.True(FakeJobPy.Calls(calls).Count >= 3);
         Assert.Equal(hash, TestFactoryRoot.Hash(root));
@@ -1021,7 +1053,7 @@ public sealed class WatcherTests
         };
         using HttpClient client = factory.CreateTokenClient();
 
-        await WaitForLastPoll(client, FakeClock.DefaultNow.AddMinutes(5));
+        await WaitForRootPoll(client, RootKinds.Claude, FakeClock.DefaultNow.AddMinutes(5));
 
         Assert.Equal(1, Volatile.Read(ref moved));
     }
@@ -1031,17 +1063,18 @@ public sealed class WatcherTests
     {
         using PrWatchFactory factory = Host(out string root, out string calls, out string claude);
         string hash = TestFactoryRoot.Hash(root);
+        File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName),
+            new JsonObject { ["factoryRoot"] = root, ["claudePath"] = claude }.ToJsonString());
         using HttpClient client = factory.CreateTokenClient();
         using JsonDocument first = JsonDocument.Parse(await client.GetStringAsync("/api/status"));
         Assert.Equal(JsonValueKind.Null, first.RootElement.GetProperty("lastPoll").ValueKind);
         Assert.False(File.Exists(calls));
 
-        using HttpResponseMessage posted = await PostSettings(
-            client, "{\"enabled\":true,\"claudePath\":" + JsonSerializer.Serialize(claude) + "}");
+        using HttpResponseMessage posted = await PostSettings(client, "{\"enabled\":true}");
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
 
         await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(calls).Count >= 1), "the first poll");
-        await WaitForLastPoll(client, factory.Clock.GetUtcNow());
+        await WaitForRootPoll(client, RootKinds.Claude, factory.Clock.GetUtcNow());
         Assert.Equal(hash, TestFactoryRoot.Hash(root));
     }
 
@@ -2133,15 +2166,18 @@ public sealed class WatcherTests
         return client.PostAsync("/api/settings", new StringContent(json, Encoding.UTF8, "application/json"));
     }
 
-    private static Task WaitForLastPoll(HttpClient client, DateTimeOffset at)
+    /// <summary>Waits until <c>/api/status</c> shows <paramref name="at"/> as root <paramref name="kind"/>'s own last
+    /// good poll (<c>rootPolls.&lt;kind&gt;</c>).</summary>
+    private static Task WaitForRootPoll(HttpClient client, string kind, DateTimeOffset at)
     {
         string expected = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
         return WatcherRig.WaitFor(async () =>
         {
             using JsonDocument status = JsonDocument.Parse(await client.GetStringAsync("/api/status"));
-            JsonElement lastPoll = status.RootElement.GetProperty("lastPoll");
-            return lastPoll.ValueKind == JsonValueKind.String && lastPoll.GetString() == expected;
-        }, "lastPoll " + expected);
+            return status.RootElement.GetProperty("rootPolls").TryGetProperty(kind, out JsonElement poll)
+                && poll.ValueKind == JsonValueKind.String
+                && poll.GetString() == expected;
+        }, "rootPolls." + kind + " " + expected);
     }
 
     /// <summary>An environment reader over <paramref name="variables"/>; every other name reads as unset.</summary>
@@ -2284,7 +2320,9 @@ public sealed class WatcherTests
 
     // The rig's root must keep its real factory folder (the poll runs its job.py), so the linked folder is
     // checked on the game root: its factory folder is moved aside and replaced by a link to a copy that has a
-    // pr row for factory and the active job.
+    // pr row for factory and a job. Every component below the root is opened no-follow, so neither file behind
+    // the link is read: the gate fails closed (story 095) and factory is local, so it is skipped as job_active
+    // and the game PR does not start.
     private static async Task AssertLinkedFactoryFolderIsLocal(WatcherRig rig)
     {
         rig.AddGame();
@@ -2295,7 +2333,7 @@ public sealed class WatcherTests
         File.WriteAllText(Path.Combine(real, "projects.json"), "{\"factory\":{\"merge\":\"pr\"}}");
         Directory.CreateDirectory(Path.Combine(real, "jobs", "1-g"));
         File.WriteAllText(Path.Combine(real, "jobs", "1-g", "state.json"),
-            "{\"project\":\"factory\",\"stage\":\"build\"}");
+            "{\"project\":\"factory\",\"stage\":\"done\"}");
         Directory.CreateSymbolicLink(factory, real);
 
         await rig.Poll();
@@ -2303,7 +2341,6 @@ public sealed class WatcherTests
         Assert.Empty(rig.Status.Current.RootErrors);
         Assert.Contains(new SkipStatus { Root = "game", Project = "factory", Reason = SkipStatus.JobActive },
             rig.Status.Current.Skipped);
-        Assert.Contains(rig.Status.Current.Prs, pr => pr.Root == "game" && pr.Project == "factory");
         Assert.DoesNotContain(rig.Runner.Calls, call => call.Root == "game");
     }
 
