@@ -28,7 +28,8 @@ const RemoveWorkerRoute = "/api/workers/remove";
 // Status and PRs reload this often while the page is visible.
 const RefreshSeconds = 30;
 
-// An armed Consent, Merge, Remove or "Turn all off" button stays armed this long after the first tap; a refresh does not reset it.
+// An armed Consent, Merge, Remove or "Turn all off" button stays armed this long after the first tap; a refresh does
+// not reset it.
 const ArmSeconds = 5;
 
 const PullUrl = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[0-9]+$/;
@@ -223,6 +224,9 @@ const SettingsErrors = {
   unknown_worker: UnknownWorker,
   worker_no_answer: "The review worker didn't answer. Check the settings before you save again.",
 };
+
+// For settings refused as not valid once the form shows another machine: no field is marked then.
+const InvalidElsewhere = "The settings weren't saved: some of them are not valid.";
 
 // The fixed text for each shared field invalid_settings can name; "roots" is a root section of the wrong shape.
 const SettingsFieldErrors = {
@@ -439,6 +443,8 @@ let chosen = machines[0];
 let loadedSettings = null;
 // How often the connection was asked for: an answer that a newer question overtook is dropped.
 let connectionAsks = 0;
+// The ids of the machines in the list with Remove, as last drawn.
+let pairedIds = [];
 // How many blocks were made, for the ids that tie each switch to its label.
 let blockCount = 0;
 // The updater's last check (a UTC time string, or null) as last loaded, for the next-due line.
@@ -658,6 +664,7 @@ function renderStatus(machine, status) {
 // --- Connection to a worker on another machine ---
 
 const ConnectionTexts = {
+  region: "Review worker",
   connected: " is connected.",
   away: " isn't connected.",
   lastConnected: " Last connected ",
@@ -785,7 +792,10 @@ async function loadConnection() {
     text = connectionLine(data);
     machines[0].noData = text === ConnectionTexts.noWorker || (data.connected !== true && data.hasState !== true);
   }
-  document.getElementById("connection").classList.toggle("connection-filled", remote);
+  const region = document.getElementById("connection");
+  region.classList.toggle("connection-filled", remote);
+  // Named only while it can have a text, so that a screen reader finds no empty region on a page with its own worker.
+  region.ariaLabel = remote ? ConnectionTexts.region : null;
   const line = document.getElementById("connection-line");
   setLine(line, text);
   line.classList.toggle("warn", remote && (several() ? connected < workers.length : data.connected !== true));
@@ -835,6 +845,9 @@ const RemoveErrors = {
 // The page's own elements that each of several machines gets a copy of, in this order.
 const BlockParts = ["limits", "status-bar", "switch-row", "switch-error", "request-error", "prs"];
 
+// The level of the headings inside a block: one below the machine's name.
+const InnerLevel = "3";
+
 // Gives machine a block of its own, not yet on the page: a copy of the page's elements without their ids.
 function makeBlock(machine) {
   const nodes = new Map();
@@ -855,6 +868,12 @@ function makeBlock(machine) {
   // Only the page's own lines are live regions: several headlines would be read one after the other.
   nodes.get("limits-headline").removeAttribute("role");
   blockCount += 1;
+  block.ariaLabelledByElements = [nodes.get("machine-name")];
+  for (const heading of block.querySelectorAll("h2")) {
+    if (heading !== nodes.get("machine-name")) {
+      heading.ariaLevel = InnerLevel;
+    }
+  }
   nodes.get("enabled").id = "enabled-" + String(blockCount);
   nodes.get("enabled-label").htmlFor = nodes.get("enabled").id;
   nodes.get("enabled").addEventListener("change", () => toggleEnabled(machine));
@@ -950,6 +969,7 @@ function showMachines(workers, names) {
     list.replaceChildren(...blocks);
   }
   document.getElementById("all-off").hidden = !several();
+  document.getElementById("updates-scope").hidden = !several();
   if (!machines.includes(chosen)) {
     choose(machines[0]);
   }
@@ -975,11 +995,13 @@ function fillMachineChoice() {
   showSaveLabel();
 }
 
-// The paired machines in Settings, each with its Remove; written only on a change, so an armed button stays.
+// The paired machines in Settings, each with its Remove; written only on a change, so an armed button stays. The answer
+// to a Remove stays readable without a machine, until the list gains one.
 function renderPaired(listed) {
   const paired = listed ? machines.filter(machine => machine.id !== null) : [];
   document.getElementById("paired").hidden = paired.length === 0
-    && document.getElementById("paired-note").textContent === "";
+    && document.getElementById("paired-note").textContent === ""
+    && document.getElementById("paired-error").textContent === "";
   const list = document.getElementById("paired-list");
   const shown = JSON.stringify(paired.map(machine => [machine.id, machine.name]));
   if (list.dataset.shown === shown) {
@@ -989,6 +1011,11 @@ function renderPaired(listed) {
   if (armedControl !== null && armedControl.note.id === "paired-note") {
     disarm();
   }
+  if (paired.some(machine => !pairedIds.includes(machine.id))) {
+    document.getElementById("paired-note").replaceChildren();
+    showMessage("paired-error", "");
+  }
+  pairedIds = paired.map(machine => machine.id);
   list.replaceChildren(...paired.map(machine => {
     const item = element("li", "paired-machine");
     item.append(element("span", "paired-name", machine.name));
@@ -1015,6 +1042,7 @@ async function removeMachine(machine, button) {
   const note = document.getElementById("paired-note");
   showMessage("paired-error", "");
   showMessage("machines-error", "");
+  const focused = document.activeElement === button;
   button.disabled = true;
   let response;
   try {
@@ -1029,6 +1057,10 @@ async function removeMachine(machine, button) {
   button.disabled = false;
   if (response.ok) {
     note.replaceChildren(element("p", "", machine.name + MachineTexts.removed));
+    // The button goes with its machine: the focus stays in this list, unless the user moved it meanwhile.
+    if (focused && [null, document.body, button].includes(document.activeElement)) {
+      document.getElementById("paired-title").focus();
+    }
   } else {
     const error = await readJson(response);
     showMessage("paired-error", textFor(RemoveErrors, error && error.error, ErrorFallback));
@@ -1715,7 +1747,11 @@ function renderPrs(machine, body) {
       root = pr.root;
       project = pr.project;
       const section = element("section", "pr-project");
-      section.append(element("h2", "", rootLabel(root) + " · " + capped(project, 64)));
+      const heading = element("h2", "", rootLabel(root) + " · " + capped(project, 64));
+      if (machine.nodes !== null) {
+        heading.ariaLevel = InnerLevel;
+      }
+      section.append(heading);
       group = element("ul", "pr-list");
       section.append(group);
       list.append(section);
@@ -1915,8 +1951,9 @@ async function showSettingsError(machine, response, messageId) {
   const error = await readJson(response);
   const code = error && error.error;
   const fields = error && Array.isArray(error.fields) ? error.fields : [];
-  const text = refusalText(textFor(SettingsErrors, code, ErrorFallback));
   const inForm = machine === chosen;
+  const text = code === "invalid_settings" && messageId === "settings-error" && !inForm
+    ? InvalidElsewhere : refusalText(textFor(SettingsErrors, code, ErrorFallback));
   if (inForm && messageId === "settings-error") {
     showMessage("settings-error", text);
   } else {

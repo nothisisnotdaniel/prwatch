@@ -70,7 +70,8 @@ the next one to pair needs no confirmation.
 ## The page
 
 - With one paired machine the main page looks as it does without `--RemoteWorkers`, plus the connection line. With
-  several, each has a block with its name, connection line, switch, limits, status, errors and pull requests.
+  several, each has a block with its name, connection line, switch, limits, status, errors and pull requests. A block is
+  a region named by its machine, and its headings are one level below that name.
 - The page sends the id whenever it knows one. A `/api/connection` without `workers` (an older page server) counts as one
   machine without an id. A page from before this works with one paired machine and gets `worker_required` with several.
 - After `worker_required` or `unknown_worker` the page says that nothing was sent and loads the list of machines again.
@@ -79,7 +80,8 @@ the next one to pair needs no confirmation.
 - Over plain HTTP on the page's own machine a browser opens at most 6 connections at once, so 6 silent machines can hold up
   the others for up to 10 s.
 - Settings has a choice of machine, and Save names it. An answer that arrives after the choice changed never fills the
-  form. The list of machines with Remove is there too.
+  form. The list of machines with Remove is there too. The answer to a Remove stays until the list gains a machine. With
+  several machines the Updates block says that it is for the machine that serves the page.
 - "Turn all off" shows only with several machines. It and Remove say what they do and need a second tap within 5 s.
 - `connection-line`, `other-version` and `pairing` are `role="status"` regions that are never hidden, because a screen
   reader reads a text only in a region that was there before it. Empty, they take no space. They are written only when the

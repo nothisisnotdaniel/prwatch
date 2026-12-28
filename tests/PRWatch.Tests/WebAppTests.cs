@@ -193,7 +193,7 @@ public sealed partial class WebAppTests
         string index = RepoFiles.Read("src/PRWatch/wwwroot/index.html");
         string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
 
-        AssertFlat("<main id=\"home\"> <section class=\"connection\" id=\"connection\" aria-label=\"Review worker\">"
+        AssertFlat("<main id=\"home\"> <section class=\"connection\" id=\"connection\">"
             + "<p class=\"connection-line\" id=\"connection-line\" role=\"status\"></p>"
             + "<p class=\"other-version\" id=\"other-version\" role=\"status\"></p>"
             + "<div class=\"pairing\" id=\"pairing\" role=\"status\"></div> </section>", index);

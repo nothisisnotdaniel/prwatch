@@ -26,7 +26,7 @@
   </header>
   <nav class="nav tab-bar" aria-label="Sections" hidden></nav>
   <main id="home">
-    <section class="connection" id="connection" aria-label="Review worker">
+    <section class="connection" id="connection">
       <p class="connection-line" id="connection-line" role="status"></p>
       <p class="other-version" id="other-version" role="status"></p>
       <div class="pairing" id="pairing" role="status"></div>
@@ -185,13 +185,14 @@
         <button class="primary" id="settings-save" type="submit">Save settings</button>
       </form>
       <section class="paired" id="paired" aria-labelledby="paired-title" hidden>
-        <h2 class="paired-title" id="paired-title">Paired machines</h2>
+        <h2 class="paired-title" id="paired-title" tabindex="-1">Paired machines</h2>
         <ul class="paired-list" id="paired-list"></ul>
         <div class="note" id="paired-note" role="status"></div>
         <p class="error" id="paired-error" role="alert" hidden></p>
       </section>
       <section class="updates" id="updates" aria-labelledby="updates-title">
         <h2 class="updates-title" id="updates-title">Updates</h2>
+        <p class="updates-line" id="updates-scope" hidden>These updates are for the machine that serves this page.</p>
         <p class="updates-line" id="updates-installed">Loading…</p>
         <p class="error" id="updates-error" role="alert" hidden></p>
         <div class="updates-controls" id="updates-controls" hidden>

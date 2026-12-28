@@ -294,6 +294,10 @@ public sealed partial class RemoteWorkerTests
         await WatcherRig.WaitFor(
             () => Task.FromResult(!answers.Changes.IsEmpty && !silent.Changes.IsEmpty && !fails.Changes.IsEmpty),
             "the change at each connected machine");
+        // A machine has its change before the page server has the answer: only the silent one's wait may be left, or the
+        // clock would end the others' too.
+        await WatcherRig.WaitFor(() => Task.FromResult(factory.Clock.TimersIn(WorkerConnection.AnswerTimeout) == 1),
+            "the answers of the machines that aren't silent");
         Assert.False(turning.IsCompleted);
         factory.Clock.Advance(TimeSpan.FromSeconds(10));
         (HttpStatusCode status, string body) = await turning.WaitAsync(WatcherRig.Bound);
@@ -377,6 +381,9 @@ public sealed partial class RemoteWorkerTests
         Task<(HttpStatusCode Status, string Body)> tap =
             SendAsync(HttpMethod.Post, For(PrWatchApp.MergeRoute, key), Tap);
         await WatcherRig.WaitFor(() => Task.FromResult(!studio.Taps.IsEmpty), "the tap");
+        RemoteMachine before = ((RemoteWorkers)factory.Services.GetService(typeof(RemoteWorkers))!)
+            .Of(RemoteKeys.PublicText(key));
+        Assert.True(before.View.HasState);
 
         Assert.Equal(HttpStatusCode.OK, (await RemoveAsync(key)).Status);
 
@@ -384,9 +391,9 @@ public sealed partial class RemoteWorkerTests
             await tap.WaitAsync(WatcherRig.Bound));
         gate.SetResult();
         Assert.Null(await Machine(key));
-        // A question that was asked for before the removal finds neither the connection nor the last state.
-        RemoteWorkers workers = (RemoteWorkers)factory.Services.GetService(typeof(RemoteWorkers))!;
-        Assert.False(workers.Of(RemoteKeys.PublicText(key)).View.HasState);
+        // A request that chose the machine before the removal finds neither the connection nor the last state.
+        Assert.Equal((false, false), (before.View.Connected, before.View.HasState));
+        await Assert.ThrowsAsync<WorkerLinkException>(before.GetStateAsync);
     }
 
     /// <summary>AC-11: a state answer held at its machine while that is removed.</summary>

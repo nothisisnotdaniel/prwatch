@@ -51,6 +51,10 @@ public sealed partial class UpdatesWebAppTests
               own: ["limits", "status-bar", "switch-row", "prs"].map(id => shown($(id))).join(""),
               roles: blocks().flatMap(block => block.all()).filter(node => node.getAttribute("role") === "status").length,
               ids: root.all().map(node => node.id).filter((id, index, all) => id !== "" && all.indexOf(id) !== index),
+              regions: blocks().map(block => block.ariaLabelledByElements.map(node => node.textContent).join()),
+              levels: blocks().map(block => block.querySelectorAll("h2")
+                .map(heading => heading.ariaLevel || "2").join("")),
+              scope: shown($("updates-scope")),
               labels: blocks().map(block => {
                 const label = block.querySelector("label");
                 return label.textContent + (block.contains($(label.htmlFor)) ? " (its own)" : "");
@@ -73,6 +77,10 @@ public sealed partial class UpdatesWebAppTests
         Assert.Equal("", Text(seen, "home") + Text(seen, "own"));
         Assert.Equal(0, seen.GetProperty("roles").GetInt32());
         Assert.Empty(Lines(seen, "ids"));
+        Assert.Equal(["Laptop", "Studio"], Lines(seen, "regions"));
+        // The machine's name, then "Limits" and the project one level below it.
+        Assert.Equal(["233", "233"], Lines(seen, "levels"));
+        Assert.Equal("These updates are for the machine that serves this page.", Text(seen, "scope"));
         Assert.Equal(["Watch pull requests on Laptop (its own)", "Watch pull requests on Studio (its own)"],
             Lines(seen, "labels"));
         Assert.Equal(["laptop", "studio"], Lines(seen, "loads"));
@@ -271,12 +279,14 @@ public sealed partial class UpdatesWebAppTests
     {
         JsonElement seen = await OnThePage(One + "mode = \"" + mode + "\";", """
             await loaded();
-            const hidden = ["machines", "all-off", "settings-choice"].filter(id => !$(id).hidden);
+            const hidden = ["machines", "all-off", "settings-choice", "updates-scope"].filter(id => !$(id).hidden);
             const list = shown($("prs")), paired = !$("paired").hidden, line = shown($("connection-line"));
             await click(button($("prs"), "Review now"));
             await flip($("enabled"), false);
             await loaded();
-            return { hidden, list, paired, line, save: $("settings-save").textContent, posts: posts(),
+            return { hidden, list, paired, line, region: $("connection").ariaLabel || "",
+              levels: $("home").querySelectorAll("h2").filter(heading => heading.ariaLevel !== null).length,
+              save: $("settings-save").textContent, posts: posts(),
               switched: $("enabled").checked === false,
               queries: [...new Set(calls.filter(call => !/connection|update/.test(call.path))
                 .map(call => call.path.split("?")[1] || ""))] };
@@ -285,6 +295,8 @@ public sealed partial class UpdatesWebAppTests
         Assert.Empty(Lines(seen, "hidden"));
         Assert.Contains("Title of Anvil", Text(seen, "list"), StringComparison.Ordinal);
         Assert.Equal(mode == "local" ? "" : "Laptop is connected.", Text(seen, "line"));
+        Assert.Equal(mode == "local" ? "" : "Review worker", Text(seen, "region"));
+        Assert.Equal(0, seen.GetProperty("levels").GetInt32());
         Assert.Equal("Save settings", Text(seen, "save"));
         Assert.Equal(named, seen.GetProperty("paired").GetBoolean());
         Assert.True(seen.GetProperty("switched").GetBoolean());
@@ -404,6 +416,15 @@ public sealed partial class UpdatesWebAppTests
             seen.form = shown($("settings-error")) + poll.value;
             seen.blocks = blocks().map(block => shown(block).includes("Not saved: the review worker runs on another")).join();
             seen.posts = posts();
+            fleet[1].refuse["POST /api/settings"] = [400, "invalid_settings", { fields: ["pollMinutes"] }];
+            await pick($("settings-machine"), Studio);
+            poll.value = "31";
+            await use($("settings-form"), "submit");
+            await pick($("settings-machine"), Laptop);
+            held[0].go();
+            await loaded();
+            seen.invalid = shown(blocks()[1]);
+            seen.unmarked = shown($("settings-error")) + shown($("error-pollMinutes"));
             return seen;
             """);
 
@@ -419,6 +440,47 @@ public sealed partial class UpdatesWebAppTests
         Assert.Equal("11", Text(seen, "form"));
         Assert.Equal("false,true", Text(seen, "blocks"));
         Assert.Equal([Change, Change], Lines(seen, "posts"));
+        Assert.Contains("The settings weren't saved: some of them are not valid.", Text(seen, "invalid"),
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("marked fields", Text(seen, "invalid"), StringComparison.Ordinal);
+        Assert.Equal("", Text(seen, "unmarked"));
+    }
+
+    /// <summary>The answer to a Remove: the focus stays in the list, a refusal is readable without any machine left, and
+    /// both answers go when the list gains a machine.</summary>
+    [Fact]
+    public async Task TheAnswerToARemove_StaysReadable_UntilTheListGainsAMachine()
+    {
+        JsonElement seen = await OnThePage(Two, """
+            await loaded();
+            const seen = {}, studio = fleet[1];
+            await click(button($("paired-list"), "Remove Studio"));
+            await click(button($("paired-list"), "Tap again"));
+            await loaded();
+            seen.focus = document.activeElement.id;
+            await pass(30);
+            seen.removed = shown($("paired-note"));
+            fleet.push(studio);
+            await pass(30);
+            seen.back = shown($("paired-note"));
+            fleet = [fleet[0]];
+            await pass(30);
+            await click(button($("paired-list"), "Remove Laptop"));
+            fleet = [];
+            await click(button($("paired-list"), "Tap again"));
+            await loaded();
+            seen.gone = shown($("paired"));
+            fleet = [studio];
+            await pass(30);
+            seen.gained = shown($("paired"));
+            return seen;
+            """);
+
+        Assert.Equal("paired-title", Text(seen, "focus"));
+        Assert.Equal("Studio was removed.", Text(seen, "removed"));
+        Assert.Equal("", Text(seen, "back"));
+        Assert.Equal("Paired machines|This machine isn't paired any more.", Text(seen, "gone"));
+        Assert.Equal("Paired machines|Studio|Remove Studio", Text(seen, "gained"));
     }
 
     /// <summary>AC-17: Remove asks first, with the warning, and the last machine's says what the next pairing needs. The

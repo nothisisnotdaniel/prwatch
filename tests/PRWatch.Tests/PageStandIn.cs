@@ -32,6 +32,7 @@ internal static class PageStandIn
         // Every write into a live region: its id, its text afterwards and whether the region was shown at that moment.
         const writes = [];
         let listening = false;
+        let focused = null;
 
         class Text {
           constructor(text) { this.text = text; this.parent = null; }
@@ -60,6 +61,13 @@ internal static class PageStandIn
           get hidden() { return this.attributes.has("hidden"); }
           set hidden(value) {
             if (value) { this.attributes.set("hidden", ""); } else { this.attributes.delete("hidden"); }
+          }
+          get ariaLabel() { return this.getAttribute("aria-label"); }
+          set ariaLabel(value) { this.reflect("aria-label", value); }
+          get ariaLevel() { return this.getAttribute("aria-level"); }
+          set ariaLevel(value) { this.reflect("aria-level", value); }
+          reflect(name, value) {
+            if (value === null) { this.removeAttribute(name); } else { this.setAttribute(name, value); }
           }
           get classList() {
             const names = () => this.className.split(" ").filter(name => name !== "");
@@ -154,7 +162,7 @@ internal static class PageStandIn
               this.attributes.set("value", String(value));
             }
           }
-          focus() {}
+          focus() { focused = this; }
           addEventListener(type, listener) { this.listeners.push({ type, listener }); }
           fire(type) {
             const event = { type, target: this, preventDefault() {} };
@@ -215,6 +223,10 @@ internal static class PageStandIn
             querySelectorAll: (selector) => root.querySelectorAll(selector),
             addEventListener() {},
             get body() { return root.querySelector("body"); },
+            // As in a browser, an element that is gone or disabled has lost the focus.
+            get activeElement() {
+              return focused !== null && focused.isConnected && !focused.disabled ? focused : this.body;
+            },
           },
           navigator: {},
           localStorage: {
@@ -345,6 +357,7 @@ internal static class PageStandIn
         };
         const use = async (node, type) => {
           if (!isShown(node) || node.disabled) { throw new Error("Nobody can use " + (node.id || node.textContent)); }
+          node.focus();
           node.fire(type);
           await settle();
         };

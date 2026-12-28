@@ -14,7 +14,7 @@ using PRWatch.Page;
 namespace PRWatch.Tests;
 
 /// <summary>The page server's end of the connection to a worker on another machine (<c>docs/remote-worker.md</c>), in
-/// memory: who may open <c>/worker</c>, the proof, pairing, the one place for a connected worker and what the page sees of
+/// memory: who may open <c>/worker</c>, the proof, pairing, the place of each paired worker and what the page sees of
 /// it. The clock and the random values are fakes; no test opens a port.</summary>
 public sealed partial class RemoteWorkerTests : IDisposable
 {
