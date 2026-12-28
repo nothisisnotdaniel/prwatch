@@ -276,14 +276,15 @@ internal sealed class WatcherRig : IDisposable
         }
     }
 
-    /// <summary>Waits until <paramref name="condition"/> holds, checking every 50 ms within <see cref="Bound"/>;
-    /// fails with <paramref name="what"/> after that.</summary>
-    public static async Task WaitFor(Func<Task<bool>> condition, string what)
+    /// <summary>Waits until <paramref name="condition"/> holds, checking every 50 ms within <paramref name="bound"/>
+    /// (<see cref="Bound"/> without one); fails with <paramref name="what"/> after that.</summary>
+    public static async Task WaitFor(Func<Task<bool>> condition, string what, TimeSpan? bound = null)
     {
+        TimeSpan limit = bound ?? Bound;
         Stopwatch watch = Stopwatch.StartNew();
         while (!await condition())
         {
-            Assert.True(watch.Elapsed < Bound, "timed out waiting for " + what);
+            Assert.True(watch.Elapsed < limit, "timed out waiting for " + what);
             await Task.Delay(50);
         }
     }

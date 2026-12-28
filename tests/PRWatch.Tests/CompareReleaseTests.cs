@@ -14,7 +14,10 @@ public sealed class CompareReleaseTests : IDisposable
     private const string Endpoints = Top + "/PRWatch.staticwebassets.endpoints.json";
     private const UnixFileMode FileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
     private const UnixFileMode ExecMode = FileMode | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
-    private static readonly TimeSpan ProcessLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>Only ends a script that hangs: it takes about 0.1 s, but a loaded machine can hold up its start for
+    /// seconds.</summary>
+    private static readonly TimeSpan ProcessLimit = TimeSpan.FromSeconds(60);
 
     private readonly string folder = Directory.CreateTempSubdirectory("prwatch-compare-").FullName;
 
