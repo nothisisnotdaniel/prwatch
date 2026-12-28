@@ -14,6 +14,9 @@ internal sealed class FakeReviewRunner : IReviewRunner
 
     public bool Result { get; set; } = true;
 
+    /// <summary>The answer of <see cref="CanStart"/>.</summary>
+    public bool Ready { get; set; } = true;
+
     public StatusStore? Status { get; set; }
 
     public TimeProvider Clock { get; set; } = TimeProvider.System;
@@ -30,6 +33,11 @@ internal sealed class FakeReviewRunner : IReviewRunner
                 return [.. calls];
             }
         }
+    }
+
+    public bool CanStart(ReviewPick pick)
+    {
+        return Ready;
     }
 
     public bool TryStart(ReviewPick pick, ITagClaim? claim)

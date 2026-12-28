@@ -276,7 +276,7 @@ const RunResults = {
   timeout: "took too long and was stopped",
   output_too_large: "printed too much and was stopped",
   auth: "needs a Claude login",
-  stopped: "stopped when PRWatch stopped",
+  stopped: "was stopped before it finished",
   no_round: "ended without a finished review",
 };
 
@@ -424,6 +424,13 @@ function rootLabel(kind) {
 // A fixed text from map for code, else fallback; never the code itself.
 function textFor(map, code, fallback) {
   return typeof code === "string" && Object.prototype.hasOwnProperty.call(map, code) ? map[code] : fallback;
+}
+
+// True while pr's row shows why it waits: an expired tap has its own line, and "Tap Review" is no help once a tap is
+// pending.
+function showsWaiting(pr) {
+  const pending = pr.request && pr.requestUnused !== true;
+  return Boolean(pr.waiting) && !pr.requestExpired && !(pr.waiting === "reviewed_elsewhere" && pending);
 }
 
 // Why pr waits. Two of the codes name the other machine (waitingOn).
@@ -1223,7 +1230,7 @@ function prRow(pr) {
   if (pr.baseRefused === true) {
     row.append(element("p", "pr-base", baseRefusedText(pr)));
   }
-  if (pr.waiting && !pr.requestExpired) {
+  if (showsWaiting(pr)) {
     row.append(element("p", "pr-waiting", waitingText(pr)));
   }
   const brakeWait = brakeWaitText(pr.brakeWait);

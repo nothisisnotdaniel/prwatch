@@ -379,6 +379,13 @@ internal sealed class Watcher : BackgroundService
                 return;
             }
 
+            // A refusal that lasts (no claude, no model, the updater's lock) must not set and remove the label at
+            // every poll.
+            if (!runner.CanStart(pick))
+            {
+                return;
+            }
+
             TagAnswer answer = await tag.ClaimAsync(pick, candidateRoot, cancellationToken);
             if (answer.Claim is not { } claim)
             {

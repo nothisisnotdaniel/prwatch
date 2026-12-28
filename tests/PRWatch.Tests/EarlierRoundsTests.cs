@@ -199,6 +199,19 @@ public sealed class EarlierRoundsTests : IDisposable
     }
 
     [Fact]
+    public void Save_DropsInvisibleFormatCharacters_AndKeepsOtherText()
+    {
+        // Zero width, a direction override and two tag characters beyond the 16-bit range.
+        string body = "a\u200Bb\u202Ec" + char.ConvertFromUtf32(0xE0041) + char.ConvertFromUtf32(0xE007F) + "d \u00E9 "
+            + char.ConvertFromUtf32(0x1F600);
+
+        Assert.True(EarlierRounds.Save(folder, "Alpha", 1, [Round(1, body)]));
+
+        Assert.EndsWith("\n```\nabcd \u00E9 " + char.ConvertFromUtf32(0x1F600) + "\n```\n",
+            System.IO.File.ReadAllText(RoundsFile), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Save_ShowsNoNameThatIsNoName()
     {
         Assert.True(EarlierRounds.Save(folder, "Alpha", 1, [Round(1, Review) with { Label = "prwatch: <b> 11111111" }]));

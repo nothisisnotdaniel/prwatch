@@ -168,45 +168,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Settings now = settings.Current;
-            if (!now.Enabled
-                || !RootKinds.IsReady(pick.Root)
-                || now.Root(pick.Root) is not { Path: { } root } rootSettings
-                || !SettingsRules.IsFactoryRoot(root)
-                || !PrRules.IsNumber(pick.Number)
-                || !PrRules.IsSha(pick.HeadSha)
-                || PrsDir(root) is not { } prs)
+            if (PlanStart(pick) is not { } plan)
             {
-                return false;
-            }
-
-            IReadOnlyList<LedgerEntry> entries = ledger.Entries;
-            DateTimeOffset checkedAt = time.GetUtcNow();
-            BrakeStatus brake = TokenBrake.Evaluate(status.Current.PlanUsage, entries, now, checkedAt);
-            if (brake.Holding)
-            {
-                status.Update(previous => previous with { Brake = brake });
-                return false;
-            }
-
-            FactoryInfo info = FactoryInfoReader.Read(root);
-            if (!info.Projects.Contains(pick.Project, StringComparer.Ordinal))
-            {
-                return false;
-            }
-
-            string? mode = rootSettings.ReviewerMode ?? info.DefaultMode;
-            string? model = mode is not null && info.ReviewerModels.TryGetValue(mode, out string? found) ? found : null;
-            if (model is null || !ClaudeArgs.IsModel(model))
-            {
-                status.RecordError(StatusError.ModelUnknown);
-                return false;
-            }
-
-            string? claude = now.ClaudePath is null ? null : SettingsRules.ResolveExecutable(now.ClaudePath);
-            if (claude is null)
-            {
-                status.RecordError(StatusError.ClaudeNotFound);
                 return false;
             }
 
@@ -217,14 +180,14 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             bool release = pick.Release || stored.Any(pr => pr.Release);
             bool ciPasses = PrRules.MayAutoMerge(pick.Root, pick.Ci)
                 && stored.All(pr => PrRules.MayAutoMerge(pr.Root, pr.Ci));
-            bool autoMerge = rootSettings.AutoMergeTrusted && !release && ciPasses;
+            bool autoMerge = plan.RootSettings.AutoMergeTrusted && !release && ciPasses;
             IReadOnlyList<string>? argv;
             try
             {
                 TapStatus? tap = status.Current.Taps.GetValueOrDefault(
                     PrRules.RunKey(pick.Root, pick.Project, pick.Number));
-                argv = BuildArgv(pick, claude, model, now.MaxBudgetUsd, prs, autoMerge, tap,
-                    claim is { HasEarlierRounds: true });
+                argv = BuildArgv(pick, plan.Claude, plan.Model, plan.Settings.MaxBudgetUsd, plan.Prs,
+                    autoMerge, tap, claim is { HasEarlierRounds: true });
             }
             catch (ArgumentException)
             {
@@ -258,7 +221,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Process? process = Start(argv, root, prs, git, autoMerge);
+            Process? process = Start(argv, plan.Root, plan.Prs, git, autoMerge);
             if (process is null)
             {
                 updateLock.Release();
@@ -319,6 +282,79 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
         }
+    }
+
+    /// <summary>False when <see cref="TryStart"/> would refuse <paramref name="pick"/> whatever its claim says, with
+    /// the same codes in the status. The watcher asks before each claim, so a refusal that lasts sets no label at every
+    /// poll.</summary>
+    public bool CanStart(ReviewPick pick)
+    {
+        ArgumentNullException.ThrowIfNull(pick);
+        lock (gate)
+        {
+            if (current is not null || stopping || PlanStart(pick) is null || GitAccess.Variables(SearchPath) is null)
+            {
+                return false;
+            }
+
+            if (updateLock.Holder() is { } holder)
+            {
+                status.Update(previous => previous with { UpdateLock = holder });
+                return false;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>What a start of <paramref name="pick"/> needs from the settings, the root and the brake, or <c>null</c>
+    /// when they refuse it (the brake, <c>model_unknown</c> and <c>claude_not_found</c> are written to the status then).
+    /// Called under the gate.</summary>
+    private StartPlan? PlanStart(ReviewPick pick)
+    {
+        Settings now = settings.Current;
+        if (!now.Enabled
+            || !RootKinds.IsReady(pick.Root)
+            || now.Root(pick.Root) is not { Path: { } root } rootSettings
+            || !SettingsRules.IsFactoryRoot(root)
+            || !PrRules.IsNumber(pick.Number)
+            || !PrRules.IsSha(pick.HeadSha)
+            || PrsDir(root) is not { } prs)
+        {
+            return null;
+        }
+
+        IReadOnlyList<LedgerEntry> entries = ledger.Entries;
+        DateTimeOffset checkedAt = time.GetUtcNow();
+        BrakeStatus brake = TokenBrake.Evaluate(status.Current.PlanUsage, entries, now, checkedAt);
+        if (brake.Holding)
+        {
+            status.Update(previous => previous with { Brake = brake });
+            return null;
+        }
+
+        FactoryInfo info = FactoryInfoReader.Read(root);
+        if (!info.Projects.Contains(pick.Project, StringComparer.Ordinal))
+        {
+            return null;
+        }
+
+        string? mode = rootSettings.ReviewerMode ?? info.DefaultMode;
+        string? model = mode is not null && info.ReviewerModels.TryGetValue(mode, out string? found) ? found : null;
+        if (model is null || !ClaudeArgs.IsModel(model))
+        {
+            status.RecordError(StatusError.ModelUnknown);
+            return null;
+        }
+
+        string? claude = now.ClaudePath is null ? null : SettingsRules.ResolveExecutable(now.ClaudePath);
+        if (claude is null)
+        {
+            status.RecordError(StatusError.ClaudeNotFound);
+            return null;
+        }
+
+        return new StartPlan(now, rootSettings, root, prs, model, claude);
     }
 
     /// <summary>The argv of the pick's kind, never another kind's: <see cref="ClaudeArgs.Argv"/> for <c>claude</c>
@@ -1128,4 +1164,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
         public DateTimeOffset? CredentialExpiresAt { get; set; }
     }
+
+    private sealed record StartPlan(Settings Settings, RootSettings RootSettings, string Root, string Prs, string Model,
+        string Claude);
 }

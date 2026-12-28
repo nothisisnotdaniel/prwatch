@@ -46,7 +46,24 @@ next due PR can start in the same poll, and a later poll tries again.
 
 `<name>` (`waitingOn` in the status and `/api/prs`) is the name in the other label, shown only when `RemoteForms.IsName`
 accepts it, else "another machine". The line about an expired tap ([Signed requests](signed-requests.md)) replaces a
-waiting line.
+waiting line, and the `reviewed_elsewhere` line goes while a tap is pending.
+
+Before the claim the watcher asks the runner whether it could start at all (`CanStart`: the settings, the brake, the
+model, `claude`, `gh`, the update lock). If not, no label is set and the PR gets no code: the status shows the reason.
+
+### If a row stays on `tag_failed`
+
+PRWatch tries again at every poll, but these causes don't go away by themselves. Check them on the machine that runs
+the worker; its data folder is `~/Library/Application Support/PRWatch/`:
+
+- `gh auth status` shows no login, or the login has no write access to the repository, so it can't create or set
+  labels: sign in again, or give the login write access.
+- The data folder is open to others: `chmod 700` it.
+- `machine-id` is damaged or can't be read, or the own label on GitHub holds another GUID: delete `machine-id`.
+  The next claim makes a new one, and with it a new label; the old label can be deleted on GitHub.
+- `factory/prs/<repo>-<n>/earlier-rounds.md`, or a folder on the way to it, is a link or can't be written: remove the
+  link or fix its permissions.
+- The PR's history is too long to read (see "Known limits"): run its review by hand.
 
 ## Renewals and the 25 minutes
 
@@ -55,8 +72,10 @@ waiting line.
 - A claim holds for 25 minutes (`RunTime`), counted from before its first read, then from before the read of the last
   answered renewal, with this machine's clock, which counts sleep. A negative span counts as over. It is checked right
   before a start, right after it and then every 10 s.
-- When the claim is over or the own label is gone, the run is killed with its tree and recorded as `stopped`; PRWatch
-  does not retry it by itself.
+- When the claim is over or the own label is gone, the run is killed with its tree and recorded as `stopped`. The next
+  poll judges it like any other run (`RunJudge`): a review without a finished round failed, and for a trusted PR with
+  auto-review on PRWatch starts it once more, through a new claim. After that only a Review tap or a push starts one.
+  A merge run is never tried again by itself. So taking the label off by hand doesn't stop a review for good.
 
 ## Taking the label off
 
@@ -91,9 +110,9 @@ Blocking` and `## Nits`, posted between the `labeled` and `unlabeled` events of 
 
 Before a review run PRWatch writes the rounds to `factory/prs/<repo>-<n>/earlier-rounds.md` of the root, through
 no-follow folder handles: the newest 10, the oldest first, at most 64 KiB each and 256 KiB in all, without control
-characters, each in a fence longer than any in its text, below a line that says they are data. Only then the run's
-`--append-system-prompt` ends with one more fixed sentence (`EarlierRounds.Sentence`). Without rounds, and for a merge,
-an old file is deleted and the arguments are the ones without the feature.
+characters and invisible format characters, each in a fence longer than any in its text, below a line that says they
+are data. Only then the run's `--append-system-prompt` ends with one more fixed sentence (`EarlierRounds.Sentence`).
+Without rounds, and for a merge, an old file is deleted and the arguments are the ones without the feature.
 
 ## Known limits
 
@@ -103,6 +122,8 @@ an old file is deleted and the arguments are the ones without the feature.
 - A machine that wakes after the 25 minutes can have its run for up to 10 s more.
 - A removal that lands more than 15 s after its call was killed can take off the tag of a later claim. The next renewal
   finds that and ends the run.
+- At most 1000 events and 1000 comments of a PR can be read (10 pages of 100, 100 pages of 10). A PR with more waits as
+  `tag_failed`. Each claim adds two events.
 - After a machine gets another name, its old label counts as another machine's.
 - Two machines with the same name and the same first 8 digits (1 in 4 billion): the second one starts nothing in that
   repository until its `machine-id` is deleted. A copied data folder counts as one machine: never run two workers on

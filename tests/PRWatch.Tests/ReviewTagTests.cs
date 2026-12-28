@@ -385,6 +385,66 @@ public sealed class ReviewTagTests : IDisposable
     }
 
     [Fact]
+    public async Task ARunKilledForItsTag_IsRetriedOnce_ThroughANewClaim()
+    {
+        using TagMachine machine = new(gitHub, "studio");
+        await StartRun(machine);
+        await KillByUntagging(machine);
+        Assert.False(machine.Rig.Status.Current.Runs[RunKey].Retried);
+
+        await machine.Poll();
+        await WaitForTimer(machine, ClaudeReviewRunner.TagRenewInterval);
+
+        RunStatus retry = machine.Rig.Status.Current.Runs[RunKey];
+        Assert.True(retry.Retried);
+        Assert.Null(retry.EndedAt);
+        Assert.Equal([machine.Label], gitHub.LabelsOn(1));
+
+        await KillByUntagging(machine);
+        await machine.Poll();
+
+        RunStatus last = machine.Rig.Status.Current.Runs[RunKey];
+        Assert.Equal((retry.StartedAt, RunStatus.Stopped, true), (last.StartedAt, last.Result, last.Failed));
+        Assert.False(machine.Runner.IsBusy);
+        Assert.Empty(gitHub.LabelsOn(1));
+    }
+
+    [Theory]
+    [InlineData("claude")]
+    [InlineData("lock")]
+    public async Task ARefusalThatLasts_SetsNoLabel(string what)
+    {
+        using TagMachine machine = new(gitHub, "studio");
+        string updater = Path.Combine(machine.Rig.DataFolder, UpdateLock.FolderName);
+        if (what == "claude")
+        {
+            File.Delete(machine.Claude);
+        }
+        else
+        {
+            Directory.CreateDirectory(updater);
+        }
+
+        machine.Rig.Output([WatcherRig.Pr("Alpha", 1)]);
+
+        await machine.Poll();
+
+        Assert.Empty(machine.Calls.Calls);
+        Assert.Empty(machine.Rig.Status.Current.Runs);
+        if (what == "claude")
+        {
+            Assert.Equal(StatusError.ClaudeNotFound, machine.Rig.Status.Current.LastError?.Code);
+        }
+        else
+        {
+            Assert.Equal(LockHolder.Updater, machine.Rig.Status.Current.UpdateLock);
+            Directory.Delete(updater);
+            await machine.Poll();
+            Assert.Contains("AddLabel", machine.Calls.Calls);
+        }
+    }
+
+    [Fact]
     public async Task OneFailedRenewal_EndsNothing_AndTheNextOneCounts()
     {
         using TagMachine machine = new(gitHub, "studio");
@@ -605,6 +665,14 @@ public sealed class ReviewTagTests : IDisposable
             Runs = previous.Runs.ToImmutableSortedDictionary(run => run.Key,
                 run => run.Value with { EndedAt = rig.Clock.GetUtcNow(), Result = RunStatus.Ok }),
         });
+    }
+
+    /// <summary>Takes the machine's label off by hand and waits until its next renewal has ended the run.</summary>
+    private static async Task KillByUntagging(TagMachine machine)
+    {
+        machine.GitHub.Untag(1, machine.Label);
+        machine.Advance(ClaudeReviewRunner.TagRenewInterval);
+        await machine.WaitForEnd();
     }
 
     /// <summary>Starts a run whose <c>claude</c> waits, and gives its pid once its tag is looked after.</summary>

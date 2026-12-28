@@ -113,11 +113,12 @@ internal static class EarlierRounds
             + fence + "\n" + body + "\n" + fence + "\n";
     }
 
-    /// <summary>The text with plain line ends and without any other control character.</summary>
+    /// <summary>The text with plain line ends, without any other control character and without format characters
+    /// (zero width, direction, tags), which can hide text from a person who reads the comment on GitHub.</summary>
     private static string Clean(string text)
     {
-        return string.Concat(text.ReplaceLineEndings("\n").Where(character => character == '\n'
-            || !char.IsControl(character)));
+        return string.Concat(text.ReplaceLineEndings("\n").EnumerateRunes().Where(rune => rune.Value == '\n'
+            || Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format)));
     }
 
     /// <summary>The start of the text, at most <see cref="MaxRoundBytes"/>, never ending inside a character.</summary>
