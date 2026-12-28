@@ -15,3 +15,5 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [009](009-sign-only-proven-taps.md) | Sign Game Factory requests only for a tap proven to be the user's | accepted | #125 |
 | [010](010-waiting-taps.md) | Taps wait at most 24 hours and run at most once | accepted | #122 |
 | [011](011-paths-only-on-the-mac.md) | Paths change only on the Mac | accepted | #114 |
+| [012](012-register-devices-per-machine.md) | Register Face ID devices on each machine | accepted | #134 |
+| [013](013-allow-synced-passkeys.md) | Allow passkeys that are synced through iCloud | accepted | #134 |
