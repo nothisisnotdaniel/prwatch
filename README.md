@@ -18,6 +18,14 @@ for the logged-in user) that the GitHub CLI's login works; until both pass, the 
 next poll tries again. The check and the review's git reach GitHub over HTTPS with the login of the GitHub CLI, not
 over SSH: `gh` must be installed and logged in (`gh auth status`).
 
+Several machines can watch the same repositories. Before a review or merge PRWatch puts its own label on the pull
+request, for example `prwatch: pi 3f2a91bc`, and takes it off afterwards, so only one machine works on it at a time.
+The login of the GitHub CLI must be allowed to create and set labels. A pull request that another machine reviewed is
+not reviewed again until you push or tap Review, and a later review gets the other machine's findings. Don't set or
+remove these labels by hand: a review whose label is gone stops, and for a trusted author PRWatch then tries once
+more. If a row keeps saying that the tag couldn't be read or set, see "If a row stays on `tag_failed`" in
+`docs/review-tag.md`.
+
 A review run that ends without a finished review shows as failed, with a short reason. For a trusted author PRWatch
 tries once more on its own; after that, Review again in the PR's row starts another run. PRWatch reviews only pull
 requests into `develop` (and releases into `main`); on any other the row says so and nothing is started.

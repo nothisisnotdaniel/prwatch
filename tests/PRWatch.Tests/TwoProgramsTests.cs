@@ -231,7 +231,7 @@ public sealed class TwoProgramsTests : IAsyncLifetime
             """.ReplaceLineEndings("\n") + File.ReadAllText(script));
         claude = FakeClaude.Write(Path.Combine(folder, "claude-bin"), ClaudeCalls);
         FakeGit.Write(Path.Combine(folder, "tools"));
-        FakeGit.Write(Path.Combine(folder, "tools"), "gh");
+        WriteGh();
         foreach (string project in new[] { "Alpha", "Beta" })
         {
             // A .git file is enough for the repository check: the fake git doesn't read it.
@@ -254,6 +254,70 @@ public sealed class TwoProgramsTests : IAsyncLifetime
             ["quietMinutes"] = 0,
         };
         File.WriteAllText(Path.Combine(DataFolder, SettingsStore.FileName), settings.ToJsonString());
+    }
+
+    /// <summary>A <c>gh</c> that knows one repository with PR 1, its labels and their events, and accepts every other
+    /// call.</summary>
+    private void WriteGh()
+    {
+        string python = PollRunner.FindPython() ?? throw new InvalidOperationException("no python3");
+        FakeGit.WriteGh(Path.Combine(folder, "tools"), $$"""
+            #!{{python}}
+            import json, os, sys, urllib.parse
+            from datetime import datetime, timezone
+            from email.utils import format_datetime
+            STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gh-state.json")
+            HEAD = "{{WatcherRig.ShaA}}"
+            args = sys.argv[1:]
+            sys.stdin.read()
+            if args[:2] != ["api", "--include"]:
+                sys.exit(0)
+            method, path = args[5], args[6].split("?")[0].replace("repos/{owner}/{repo}/", "")
+            fields = dict(item.split("=", 1) for item in args[8::2])
+            state = {"labels": {}, "on": [], "events": []}
+            if os.path.exists(STATE):
+                with open(STATE, encoding="utf-8") as f:
+                    state = json.load(f)
+            now = datetime.now(timezone.utc)
+            name = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+            status, body = 200, {}
+            def event(kind, label):
+                state["events"].append({"id": len(state["events"]) + 1, "event": kind, "label": {"name": label},
+                    "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")})
+            if path == "pulls/1":
+                body = {"html_url": "https://github.com/owner/repo/pull/1", "head": {"sha": HEAD} }
+            elif path == "issues/1/events":
+                body = state["events"]
+            elif path == "issues/1/labels":
+                if method == "POST":
+                    label = fields["labels[]"]
+                    if label not in state["on"]:
+                        state["on"].append(label)
+                        event("labeled", label)
+                body = [{"name": item, "description": state["labels"][item]} for item in state["on"]]
+            elif path.startswith("issues/1/labels/"):
+                if name in state["on"]:
+                    state["on"].remove(name)
+                    event("unlabeled", name)
+                else:
+                    status = 404
+            elif path == "labels":
+                state["labels"][fields["name"]] = fields["description"]
+            elif path.startswith("labels/") and name in state["labels"]:
+                if method == "PATCH":
+                    state["labels"][name] = fields["description"]
+                body = {"name": name, "description": state["labels"][name]}
+            else:
+                status = 404
+            with open(STATE + ".new", "w", encoding="utf-8") as f:
+                json.dump(state, f)
+            os.replace(STATE + ".new", STATE)
+            print("HTTP/2.0 %d Text" % status)
+            print("Date: " + format_datetime(now, usegmt=True))
+            print()
+            print(json.dumps(body))
+            sys.exit(0 if status == 200 else 1)
+            """);
     }
 
     private void StartPage()

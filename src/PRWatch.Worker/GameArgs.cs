@@ -86,9 +86,10 @@ internal static partial class GameArgs
     /// <summary>The argv for PR <paramref name="number"/> of <paramref name="project"/>, in
     /// <see cref="ClaudeArgs.Argv"/>'s flag order; the budget is written with the invariant culture. Throws for a
     /// model <see cref="ClaudeArgs.IsModel"/> refuses, for an unsafe project or number, and if an element were a
-    /// <see cref="ClaudeArgs.ForbiddenFlags"/> flag.</summary>
+    /// <see cref="ClaudeArgs.ForbiddenFlags"/> flag. <paramref name="earlierRounds"/> adds only
+    /// <see cref="EarlierRounds.Sentence"/> to the system prompt.</summary>
     public static IReadOnlyList<string> Argv(string claude, string project, int number, string model, double budget,
-        string prsDir, bool mayMerge)
+        string prsDir, bool mayMerge, bool earlierRounds = false)
     {
         ArgumentNullException.ThrowIfNull(claude);
         ArgumentNullException.ThrowIfNull(prsDir);
@@ -102,7 +103,8 @@ internal static partial class GameArgs
         [
             claude, "-p", Prompt(project, number), "--model", model, "--output-format", "stream-json", "--verbose",
             "--no-session-persistence", "--permission-mode", "dontAsk", "--permission-prompts", "none",
-            "--max-budget-usd", budget.ToString(CultureInfo.InvariantCulture), "--append-system-prompt", Headless,
+            "--max-budget-usd", budget.ToString(CultureInfo.InvariantCulture), "--append-system-prompt",
+            ClaudeArgs.SystemPrompt(Headless, earlierRounds),
             "--add-dir", prsDir, "--allowedTools", .. allowed, "--disallowedTools", .. DisallowedTools(mayMerge),
         ];
         if (argv.Any(item => ClaudeArgs.ForbiddenFlags.Contains(item, StringComparer.Ordinal)))

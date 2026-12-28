@@ -14,9 +14,15 @@ internal sealed class FakeReviewRunner : IReviewRunner
 
     public bool Result { get; set; } = true;
 
+    /// <summary>The answer of <see cref="CanStart"/>.</summary>
+    public bool Ready { get; set; } = true;
+
     public StatusStore? Status { get; set; }
 
     public TimeProvider Clock { get; set; } = TimeProvider.System;
+
+    /// <summary>The claim of the last call.</summary>
+    public ITagClaim? Claim { get; private set; }
 
     public IReadOnlyList<ReviewPick> Calls
     {
@@ -29,11 +35,17 @@ internal sealed class FakeReviewRunner : IReviewRunner
         }
     }
 
-    public bool TryStart(ReviewPick pick)
+    public bool CanStart(ReviewPick pick)
+    {
+        return Ready;
+    }
+
+    public bool TryStart(ReviewPick pick, ITagClaim? claim)
     {
         lock (gate)
         {
             calls.Add(pick);
+            Claim = claim;
         }
 
         if (Result && Status is not null)

@@ -276,7 +276,7 @@ const RunResults = {
   timeout: "took too long and was stopped",
   output_too_large: "printed too much and was stopped",
   auth: "needs a Claude login",
-  stopped: "stopped when PRWatch stopped",
+  stopped: "was stopped before it finished",
   no_round: "ended without a finished review",
 };
 
@@ -317,13 +317,18 @@ const ExpiredTaps = {
   consent: "Your Consent tap expired after 24 hours. Tap again if you still want it.",
 };
 
-// Why a PR waits for its review (waiting): the check before the run failed, or its root starts no runs yet.
+// Why a PR waits for its review (waiting): the check before the run failed, it could not be tagged on GitHub, or its root
+// starts no runs yet.
 const Waitings = {
   unreachable: "Waiting: the repository can't be reached. PRWatch tries again at a later poll.",
   timeout: "Waiting: GitHub didn't answer in time. PRWatch tries again at a later poll.",
   login_check_failed: "Waiting: the GitHub login check failed. Check `gh auth status`. PRWatch tries again at a later poll.",
+  tag_failed: "Waiting: the tag on GitHub couldn't be read or set. PRWatch tries again at a later poll.",
   root_not_ready: "Reviews of this root start once its permission lists are pinned",
 };
+
+// Shown instead of a machine name that PRWatch does not pass on.
+const OtherMachine = "another machine";
 
 // Shown for a PR whose base PRWatch does not review (baseRefused); never the base's own name.
 const BaseRefusedProject = "PRWatch reviews only pull requests into develop here. Change the base branch on GitHub.";
@@ -419,6 +424,25 @@ function rootLabel(kind) {
 // A fixed text from map for code, else fallback; never the code itself.
 function textFor(map, code, fallback) {
   return typeof code === "string" && Object.prototype.hasOwnProperty.call(map, code) ? map[code] : fallback;
+}
+
+// True while pr's row shows why it waits: an expired tap has its own line, and "Tap Review" is no help once a tap is
+// pending.
+function showsWaiting(pr) {
+  const pending = pr.request && pr.requestUnused !== true;
+  return Boolean(pr.waiting) && !pr.requestExpired && !(pr.waiting === "reviewed_elsewhere" && pending);
+}
+
+// Why pr waits. Two of the codes name the other machine (waitingOn).
+function waitingText(pr) {
+  const machine = typeof pr.waitingOn === "string" && pr.waitingOn ? pr.waitingOn : OtherMachine;
+  if (pr.waiting === "tagged") {
+    return `Waiting: ${machine} is working on this pull request.`;
+  }
+  if (pr.waiting === "reviewed_elsewhere") {
+    return `Reviewed by ${machine}. Tap Review to review it here too.`;
+  }
+  return textFor(Waitings, pr.waiting, Fallback);
 }
 
 function element(tag, className, text) {
@@ -1206,8 +1230,8 @@ function prRow(pr) {
   if (pr.baseRefused === true) {
     row.append(element("p", "pr-base", baseRefusedText(pr)));
   }
-  if (pr.waiting && !pr.requestExpired) {
-    row.append(element("p", "pr-waiting", textFor(Waitings, pr.waiting, Fallback)));
+  if (showsWaiting(pr)) {
+    row.append(element("p", "pr-waiting", waitingText(pr)));
   }
   const brakeWait = brakeWaitText(pr.brakeWait);
   if (pr.requestExpired) {

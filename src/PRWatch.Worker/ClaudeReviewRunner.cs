@@ -60,6 +60,17 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     /// <summary>The <c>rate_limit_info.status</c> values that are not a limit.</summary>
     public static readonly string[] AllowedStatuses = ["allowed", "allowed_warning"];
 
+    /// <summary>How often a run's tag is checked for being over (<see cref="ITagClaim.IsOver"/>).</summary>
+    public static readonly TimeSpan TagCheckInterval = TimeSpan.FromSeconds(10);
+
+    public static readonly TimeSpan TagRenewInterval = TimeSpan.FromMinutes(5);
+
+    /// <summary>After a renewal that failed.</summary>
+    public static readonly TimeSpan TagRetryInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long a start that failed waits for its killed process.</summary>
+    private static readonly TimeSpan KillWait = TimeSpan.FromSeconds(5);
+
     private readonly object gate = new();
 
     private readonly SettingsStore settings;
@@ -138,12 +149,18 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     /// <c>enabled</c> is off, while the token brake holds (written to the status then), while the update lock is
     /// taken by anyone else (its holder written to the status then), for a project not in the discovered list, a number outside 1..999999999 or a head that
     /// is no sha, with no model for the mode (<c>model_unknown</c>), no usable claude (<c>claude_not_found</c>)
-    /// or no usable <c>gh</c> (the check before the start shows that as <c>unreachable</c>).
+    /// or no usable <c>gh</c> (the check before the start shows that as <c>unreachable</c>), without a claim (only a
+    /// cancel needs none) or when the claim's time is over.
     /// On true the run's <c>headSha</c> and <c>startedAt</c> are in the status and its start is in the usage
     /// ledger.</summary>
-    public bool TryStart(ReviewPick pick)
+    public bool TryStart(ReviewPick pick, ITagClaim? claim)
     {
         ArgumentNullException.ThrowIfNull(pick);
+        if (claim is null && pick.Request != RequestWriter.Cancel)
+        {
+            return false;
+        }
+
         lock (gate)
         {
             if (current is not null || stopping)
@@ -151,45 +168,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Settings now = settings.Current;
-            if (!now.Enabled
-                || !RootKinds.IsReady(pick.Root)
-                || now.Root(pick.Root) is not { Path: { } root } rootSettings
-                || !SettingsRules.IsFactoryRoot(root)
-                || !PrRules.IsNumber(pick.Number)
-                || !PrRules.IsSha(pick.HeadSha)
-                || PrsDir(root) is not { } prs)
+            if (PlanStart(pick) is not { } plan)
             {
-                return false;
-            }
-
-            IReadOnlyList<LedgerEntry> entries = ledger.Entries;
-            DateTimeOffset checkedAt = time.GetUtcNow();
-            BrakeStatus brake = TokenBrake.Evaluate(status.Current.PlanUsage, entries, now, checkedAt);
-            if (brake.Holding)
-            {
-                status.Update(previous => previous with { Brake = brake });
-                return false;
-            }
-
-            FactoryInfo info = FactoryInfoReader.Read(root);
-            if (!info.Projects.Contains(pick.Project, StringComparer.Ordinal))
-            {
-                return false;
-            }
-
-            string? mode = rootSettings.ReviewerMode ?? info.DefaultMode;
-            string? model = mode is not null && info.ReviewerModels.TryGetValue(mode, out string? found) ? found : null;
-            if (model is null || !ClaudeArgs.IsModel(model))
-            {
-                status.RecordError(StatusError.ModelUnknown);
-                return false;
-            }
-
-            string? claude = now.ClaudePath is null ? null : SettingsRules.ResolveExecutable(now.ClaudePath);
-            if (claude is null)
-            {
-                status.RecordError(StatusError.ClaudeNotFound);
                 return false;
             }
 
@@ -200,13 +180,14 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             bool release = pick.Release || stored.Any(pr => pr.Release);
             bool ciPasses = PrRules.MayAutoMerge(pick.Root, pick.Ci)
                 && stored.All(pr => PrRules.MayAutoMerge(pr.Root, pr.Ci));
-            bool autoMerge = rootSettings.AutoMergeTrusted && !release && ciPasses;
+            bool autoMerge = plan.RootSettings.AutoMergeTrusted && !release && ciPasses;
             IReadOnlyList<string>? argv;
             try
             {
                 TapStatus? tap = status.Current.Taps.GetValueOrDefault(
                     PrRules.RunKey(pick.Root, pick.Project, pick.Number));
-                argv = BuildArgv(pick, claude, model, now.MaxBudgetUsd, prs, autoMerge, tap);
+                argv = BuildArgv(pick, plan.Claude, plan.Model, plan.Settings.MaxBudgetUsd, plan.Prs,
+                    autoMerge, tap, claim is { HasEarlierRounds: true });
             }
             catch (ArgumentException)
             {
@@ -232,7 +213,15 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                 return false;
             }
 
-            Process? process = Start(argv, root, prs, git, autoMerge);
+            // The last look before the start: this machine may have slept since its claim.
+            if (claim is { IsOver: true })
+            {
+                updateLock.Release();
+                status.Update(previous => previous with { UpdateLock = updateLock.Holder() });
+                return false;
+            }
+
+            Process? process = Start(argv, plan.Root, plan.Prs, git, autoMerge);
             if (process is null)
             {
                 updateLock.Release();
@@ -273,11 +262,16 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
                     UpdateLock = LockHolder.Run,
                 });
                 timeout = new CancellationTokenSource(Timeout, time);
-                Run run = new(process, key, pick.HeadSha, entry, timeout);
+                Run run = new(process, key, pick.HeadSha, entry, timeout, claim);
                 touch = time.CreateTimer(_ => updateLock.Touch(time.GetUtcNow()), null, LockTouchInterval,
                     LockTouchInterval);
                 run.Touch = touch;
                 current = run;
+                if (claim is { IsOver: true })
+                {
+                    run.End(RunStatus.Stopped);
+                }
+
                 run.Monitor = Task.Run(() => MonitorAsync(run));
                 return true;
             }
@@ -290,20 +284,95 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         }
     }
 
+    /// <summary>False when <see cref="TryStart"/> would refuse <paramref name="pick"/> whatever its claim says, with
+    /// the same codes in the status. The watcher asks before each claim, so a refusal that lasts sets no label at every
+    /// poll.</summary>
+    public bool CanStart(ReviewPick pick)
+    {
+        ArgumentNullException.ThrowIfNull(pick);
+        lock (gate)
+        {
+            if (current is not null || stopping || PlanStart(pick) is null || GitAccess.Variables(SearchPath) is null)
+            {
+                return false;
+            }
+
+            if (updateLock.Holder() is { } holder)
+            {
+                status.Update(previous => previous with { UpdateLock = holder });
+                return false;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>What a start of <paramref name="pick"/> needs from the settings, the root and the brake, or <c>null</c>
+    /// when they refuse it (the brake, <c>model_unknown</c> and <c>claude_not_found</c> are written to the status then).
+    /// Called under the gate.</summary>
+    private StartPlan? PlanStart(ReviewPick pick)
+    {
+        Settings now = settings.Current;
+        if (!now.Enabled
+            || !RootKinds.IsReady(pick.Root)
+            || now.Root(pick.Root) is not { Path: { } root } rootSettings
+            || !SettingsRules.IsFactoryRoot(root)
+            || !PrRules.IsNumber(pick.Number)
+            || !PrRules.IsSha(pick.HeadSha)
+            || PrsDir(root) is not { } prs)
+        {
+            return null;
+        }
+
+        IReadOnlyList<LedgerEntry> entries = ledger.Entries;
+        DateTimeOffset checkedAt = time.GetUtcNow();
+        BrakeStatus brake = TokenBrake.Evaluate(status.Current.PlanUsage, entries, now, checkedAt);
+        if (brake.Holding)
+        {
+            status.Update(previous => previous with { Brake = brake });
+            return null;
+        }
+
+        FactoryInfo info = FactoryInfoReader.Read(root);
+        if (!info.Projects.Contains(pick.Project, StringComparer.Ordinal))
+        {
+            return null;
+        }
+
+        string? mode = rootSettings.ReviewerMode ?? info.DefaultMode;
+        string? model = mode is not null && info.ReviewerModels.TryGetValue(mode, out string? found) ? found : null;
+        if (model is null || !ClaudeArgs.IsModel(model))
+        {
+            status.RecordError(StatusError.ModelUnknown);
+            return null;
+        }
+
+        string? claude = now.ClaudePath is null ? null : SettingsRules.ResolveExecutable(now.ClaudePath);
+        if (claude is null)
+        {
+            status.RecordError(StatusError.ClaudeNotFound);
+            return null;
+        }
+
+        return new StartPlan(now, rootSettings, root, prs, model, claude);
+    }
+
     /// <summary>The argv of the pick's kind, never another kind's: <see cref="ClaudeArgs.Argv"/> for <c>claude</c>
     /// (with the pick's job), <see cref="GameArgs.Argv"/> for <c>game</c>, whose merge deny rule is left out only
     /// when <paramref name="autoMerge"/> (the rule that sets <c>FACTORY_PR_AUTOMERGE</c>) holds or the run is handed
     /// a fresh Merge tap (<see cref="IsMergeTapForHead"/>), and <c>null</c> (no start) for any other kind. Throws as
     /// those do.</summary>
     internal static IReadOnlyList<string>? BuildArgv(ReviewPick pick, string claude, string model, double budget,
-        string prs, bool autoMerge, TapStatus? tap)
+        string prs, bool autoMerge, TapStatus? tap, bool earlierRounds = false)
     {
         ArgumentNullException.ThrowIfNull(pick);
+        // A merge or a cancel posts no review, so it is told nothing about earlier ones.
+        bool rounds = earlierRounds && pick.Request is not (RequestWriter.Merge or RequestWriter.Cancel);
         return pick.Root switch
         {
-            RootKinds.Claude => ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs, pick.Job),
+            RootKinds.Claude => ClaudeArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs, pick.Job, rounds),
             RootKinds.Game => GameArgs.Argv(claude, pick.Project, pick.Number, model, budget, prs,
-                mayMerge: autoMerge || IsMergeTapForHead(pick, tap)),
+                mayMerge: autoMerge || IsMergeTapForHead(pick, tap), rounds),
             _ => null,
         };
     }
@@ -349,6 +418,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             // Already gone (or not all of the tree could be reached).
         }
 
+        // The caller takes the tag off next, so the process has to be gone by then.
+        process.WaitForExit(KillWait);
         touch?.Dispose();
         timeout?.Dispose();
         process.Dispose();
@@ -471,6 +542,8 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         bool authInStderr = false;
         int? exitCode = null;
         bool failed = false;
+        using CancellationTokenSource ended = new();
+        Task tag = Task.WhenAll(WatchTagAsync(run, ended.Token), RenewTagAsync(run, ended.Token));
         try
         {
             using CancellationTokenRegistration onTimeout = run.Timeout.Token.Register(() => run.End(RunStatus.Timeout));
@@ -509,7 +582,93 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
         }
         finally
         {
-            Finish(run, figures, authInStderr, exitCode, failed);
+            try
+            {
+                Finish(run, figures, authInStderr, exitCode, failed);
+            }
+            finally
+            {
+                await EndTagAsync(run, tag, ended);
+                Release(run);
+            }
+        }
+    }
+
+    /// <summary>Kills the run once its tag is over: another machine may take the PR five minutes later.</summary>
+    private async Task WatchTagAsync(Run run, CancellationToken ended)
+    {
+        if (run.Claim is not { } claim)
+        {
+            return;
+        }
+
+        try
+        {
+            while (!claim.IsOver)
+            {
+                await Task.Delay(TagCheckInterval, time, ended);
+            }
+
+            run.End(RunStatus.Stopped);
+        }
+        catch (OperationCanceledException)
+        {
+            // The run has ended.
+        }
+    }
+
+    /// <summary>Renews the run's tag, and kills the run when the own label is gone from the PR or the tag is over. A renewal
+    /// that failed is tried again a little later.</summary>
+    private async Task RenewTagAsync(Run run, CancellationToken ended)
+    {
+        if (run.Claim is not { } claim)
+        {
+            return;
+        }
+
+        try
+        {
+            TimeSpan wait = TagRenewInterval;
+            while (true)
+            {
+                await Task.Delay(wait, time, ended);
+                switch (await claim.RenewAsync(ended))
+                {
+                    case TagRenewal.Renewed:
+                        wait = TagRenewInterval;
+                        break;
+                    case TagRenewal.Failed:
+                        wait = TagRetryInterval;
+                        break;
+                    default:
+                        run.End(RunStatus.Stopped);
+                        return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The run has ended.
+        }
+    }
+
+    /// <summary>Stops the renewals and takes the tag off, after the run's process has ended. The runner stays busy until
+    /// then, so this machine never sets the label again while its removal is under way.</summary>
+    private static async Task EndTagAsync(Run run, Task tag, CancellationTokenSource ended)
+    {
+        try
+        {
+            await ended.CancelAsync();
+            await tag;
+        }
+        catch (Exception exception) when (StoreWrites.IsNonFatal(exception))
+        {
+            // Without renewals the tag is over in time by itself.
+        }
+
+        if (run.Claim is { } claim)
+        {
+            await claim.TakeOffAsync();
         }
     }
 
@@ -602,15 +761,20 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
             // Again, in case the end could not be written: the lock never outlives the run.
             run.Touch?.Dispose();
             updateLock.Release();
-            run.Timeout.Dispose();
-            run.Reads.Dispose();
-            run.Process.Dispose();
-            lock (gate)
+        }
+    }
+
+    /// <summary>The last step of a run: the runner is free for the next one.</summary>
+    private void Release(Run run)
+    {
+        run.Timeout.Dispose();
+        run.Reads.Dispose();
+        run.Process.Dispose();
+        lock (gate)
+        {
+            if (ReferenceEquals(current, run))
             {
-                if (ReferenceEquals(current, run))
-                {
-                    current = null;
-                }
+                current = null;
             }
         }
     }
@@ -916,8 +1080,10 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
     {
         private string? reason;
 
-        public Run(Process process, string key, string headSha, LedgerEntry entry, CancellationTokenSource timeout)
+        public Run(Process process, string key, string headSha, LedgerEntry entry, CancellationTokenSource timeout,
+            ITagClaim? claim)
         {
+            Claim = claim;
             Process = process;
             Key = key;
             HeadSha = headSha;
@@ -936,8 +1102,11 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
         public CancellationTokenSource Timeout { get; }
 
+        /// <summary>The tag on the PR; only a cancel has none.</summary>
+        public ITagClaim? Claim { get; }
+
         /// <summary>Cancelled by <see cref="End"/> after the kill, so the stdout and stderr reads stop even while a
-        /// descendant that escaped the tree kill still holds the pipes; disposed in <c>Finish</c>.</summary>
+        /// descendant that escaped the tree kill still holds the pipes; disposed in <c>Release</c>.</summary>
         public CancellationTokenSource Reads { get; } = new();
 
         public Task? Monitor { get; set; }
@@ -995,4 +1164,7 @@ internal sealed partial class ClaudeReviewRunner : IReviewRunner, IDisposable
 
         public DateTimeOffset? CredentialExpiresAt { get; set; }
     }
+
+    private sealed record StartPlan(Settings Settings, RootSettings RootSettings, string Root, string Prs, string Model,
+        string Claude);
 }

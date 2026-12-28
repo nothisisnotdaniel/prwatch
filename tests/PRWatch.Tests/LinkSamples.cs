@@ -141,6 +141,7 @@ internal static class LinkSamples
             RequestUnused = true,
             RequestExpired = PrActions.Merge,
             Waiting = PrWaiting.Timeout,
+            WaitingOn = "studio",
             Round = new RoundStatus
             {
                 K = 2,
