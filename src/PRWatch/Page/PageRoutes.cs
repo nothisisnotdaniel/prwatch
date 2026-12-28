@@ -5,8 +5,8 @@ using PRWatch.Link;
 namespace PRWatch.Page;
 
 /// <summary>PRWatch's routes: body caps, HTTP codes, headers and the JSON the web app reads. They get everything from
-/// the worker's state and send every tap and settings change as a command (<see cref="IWorkerLink"/>); the link and
-/// the clock are the only services they take.</summary>
+/// the worker's state and send every tap and settings change as a command (<see cref="IWorkerLink"/>).
+/// <see cref="WorkerChoice"/> says which worker a request means; it and the clock are all they take.</summary>
 internal static class PageRoutes
 {
     private const string JsonType = "application/json; charset=utf-8";
@@ -20,28 +20,29 @@ internal static class PageRoutes
     {
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(dataFolder);
-        routes.App.MapGet(PrWatchApp.SettingsRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
+        // Delegate, because MapGet would take a lambda with the context alone as a RequestDelegate and drop its answer.
+        routes.App.MapGet(PrWatchApp.SettingsRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
         {
             WorkerState state = await worker.GetStateAsync();
             return Json(context, SettingsView.Build(state.Settings, state.Roots).ToJsonString(),
                 StatusCodes.Status200OK);
-        }));
-        routes.MapPost(PrWatchApp.SettingsRoute, (HttpContext context, IWorkerLink worker) =>
-            Answer(context, () => ChangeSettings(context, worker)));
-        routes.App.MapGet(PrWatchApp.StatusRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
+        })));
+        routes.MapPost(PrWatchApp.SettingsRoute, (HttpContext context) =>
+            Answer(context, worker => ChangeSettings(context, worker)));
+        routes.App.MapGet(PrWatchApp.StatusRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
         {
             WorkerState state = await worker.GetStateAsync();
             return Json(context, JsonSerializer.Serialize(state.Status, PrWatchJson.Options),
                 StatusCodes.Status200OK);
-        }));
-        routes.App.MapGet(PrWatchApp.PrsRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
+        })));
+        routes.App.MapGet(PrWatchApp.PrsRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
         {
             WorkerState state = await worker.GetStateAsync();
             return Json(context, PrsView.Build(state.Status, state.Settings).ToJsonString(),
                 StatusCodes.Status200OK);
-        }));
-        routes.App.MapGet(PrWatchApp.LimitsRoute, (HttpContext context, IWorkerLink worker,
-            TimeProvider time) => Answer(context, async () =>
+        })));
+        routes.App.MapGet(PrWatchApp.LimitsRoute, (HttpContext context, TimeProvider time) =>
+            Answer(context, async worker =>
         {
             WorkerState state = await worker.GetStateAsync();
             LimitsView limits = Limits.Build(
@@ -50,22 +51,31 @@ internal static class PageRoutes
         }));
         routes.App.MapGet(PrWatchApp.UpdateResultRoute, (HttpContext context, TimeProvider time) =>
             Json(context, UpdateInfo.Read(dataFolder, time.GetUtcNow()).ToJsonString(), StatusCodes.Status200OK));
-        routes.MapPost(PrWatchApp.ReviewRoute, (HttpContext context, IWorkerLink worker) =>
-            Answer(context, () => SubmitRequest(context, PrActions.Review, worker)));
-        routes.MapPost(PrWatchApp.MergeRoute, (HttpContext context, IWorkerLink worker) =>
-            Answer(context, () => SubmitRequest(context, PrActions.Merge, worker)));
-        routes.MapPost(PrWatchApp.CancelRoute, (HttpContext context, IWorkerLink worker) =>
-            Answer(context, () => SubmitRequest(context, PrActions.Cancel, worker)));
+        routes.MapPost(PrWatchApp.ReviewRoute, (HttpContext context) =>
+            Answer(context, worker => SubmitRequest(context, PrActions.Review, worker)));
+        routes.MapPost(PrWatchApp.MergeRoute, (HttpContext context) =>
+            Answer(context, worker => SubmitRequest(context, PrActions.Merge, worker)));
+        routes.MapPost(PrWatchApp.CancelRoute, (HttpContext context) =>
+            Answer(context, worker => SubmitRequest(context, PrActions.Cancel, worker)));
     }
 
-    /// <summary>The route's own answer, or the fixed code of a call that got none from the worker: <c>503
-    /// worker_not_running</c> when nothing was sent, <c>504 worker_no_answer</c> when a tap or settings change
-    /// was.</summary>
-    private static async Task<IResult> Answer(HttpContext context, Func<Task<IResult>> route)
+    /// <summary>The route's own answer for the worker that the request means. When it means none, <c>400
+    /// worker_required</c> or <c>404 unknown_worker</c>, before the body is read. For a call that got no answer from the
+    /// worker, <c>503 worker_not_running</c> when nothing was sent and <c>504 worker_no_answer</c> when a tap or settings
+    /// change was.</summary>
+    private static async Task<IResult> Answer(HttpContext context, Func<IWorkerLink, Task<IResult>> route)
     {
         try
         {
-            return await route();
+            if (WorkerChoice.Find(context, out string error) is not { } worker)
+            {
+                return Json(context, new JsonObject { ["error"] = error }.ToJsonString(),
+                    error == WorkerChoice.Unknown
+                        ? StatusCodes.Status404NotFound
+                        : StatusCodes.Status400BadRequest);
+            }
+
+            return await route(worker);
         }
         catch (WorkerLinkException exception)
         {
@@ -162,7 +172,7 @@ internal static class PageRoutes
     }
 
     /// <summary>The body when it is at most <paramref name="max"/> bytes, else <c>null</c>.</summary>
-    private static async Task<byte[]?> ReadCapped(HttpRequest request, int max)
+    internal static async Task<byte[]?> ReadCapped(HttpRequest request, int max)
     {
         if (request.ContentLength > max)
         {

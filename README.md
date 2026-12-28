@@ -11,7 +11,8 @@ the page says that the review worker isn't running. See `docs/worker-link.md`.
 The page and the worker can also run on two machines, paired once by a matching code (`PRWatch.Worker connect
 https://<host>`). Don't set an address for real use before #134: until then whoever controls the page server can send
 the worker taps. Of the settings it can only switch PRWatch off (until #135). Also, while no worker is known, any machine
-that reaches the page server can pair first. See `docs/remote-worker.md`.
+that reaches the page server can pair first. See `docs/remote-worker.md`. Up to 20 machines can be paired with one page,
+which shows each with its own switch, settings and pull requests. See `docs/several-workers.md`.
 
 The page shows the factory roots and the `claude` program but can't change them. Change them on the worker's machine, for
 example with `scripts/launch-agent.sh paths --claude-root <folder>`; it shows the old and new value and asks first. An

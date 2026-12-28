@@ -3,14 +3,12 @@ using PRWatch.Link;
 
 namespace PRWatch.Page;
 
-/// <summary>What the page shows of the worker on another machine: the last one that was connected.</summary>
+/// <summary>What the page shows of the connection of a worker on another machine.</summary>
 internal sealed record RemoteView
 {
     public static readonly RemoteView None = new() { Connected = false, HasState = false };
 
     public required bool Connected { get; init; }
-
-    public string? Name { get; init; }
 
     /// <summary>When its last connection ended; <c>null</c> while it is connected.</summary>
     public DateTimeOffset? LastConnectedAt { get; init; }
@@ -18,11 +16,95 @@ internal sealed record RemoteView
     public required bool HasState { get; init; }
 }
 
-/// <summary>The page's <see cref="IWorkerLink"/> to a worker on another machine. One paired worker is connected at a time;
-/// a new connection with the same key takes the place of the old one. The worker's state is asked for on connect and every
-/// <see cref="StateEvery"/>, and the last answer stays, by the worker's key and in memory only, for the time without a
-/// connection. A tap or settings change is never kept: it goes to the connected worker or is refused.</summary>
-internal sealed class RemoteWorkers : IWorkerLink
+/// <summary>The workers on other machines that were connected since the start, each by its public key and with a
+/// connection and a last state of its own (<see cref="RemoteMachine"/>), in memory only. Who may be in here is decided
+/// under the lock of <see cref="Pairings"/>: it calls <see cref="Take"/> and <see cref="Drop"/>.</summary>
+internal sealed class RemoteWorkers
+{
+    private readonly object gate = new();
+
+    private readonly TimeProvider time;
+
+    private readonly Dictionary<string, RemoteMachine> machines = new(StringComparer.Ordinal);
+
+    private long connects;
+
+    public RemoteWorkers(TimeProvider time)
+    {
+        ArgumentNullException.ThrowIfNull(time);
+        this.time = time;
+    }
+
+    /// <summary>The machine with the public key <paramref name="key"/>. One that was never connected since the start is
+    /// away and has no state.</summary>
+    public RemoteMachine Of(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        lock (gate)
+        {
+            return machines.GetValueOrDefault(key) ?? new RemoteMachine(time, NextConnect);
+        }
+    }
+
+    /// <summary>Gives <paramref name="socket"/> the place of the machine with <paramref name="key"/>, and ends the
+    /// connection that had it. No other machine is touched.</summary>
+    public RemotePlace Take(string key, WebSocket socket)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(socket);
+        lock (gate)
+        {
+            if (!machines.TryGetValue(key, out RemoteMachine? machine))
+            {
+                machine = new RemoteMachine(time, NextConnect);
+                machines.Add(key, machine);
+            }
+
+            return machine.Take(socket);
+        }
+    }
+
+    /// <summary>Forgets the machine with <paramref name="key"/>: its connection ends, a handshake that has its place
+    /// too, and its state goes. When it pairs again it starts anew.</summary>
+    public void Drop(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        lock (gate)
+        {
+            if (machines.Remove(key, out RemoteMachine? machine))
+            {
+                machine.Drop();
+            }
+        }
+    }
+
+    private long NextConnect()
+    {
+        return Interlocked.Increment(ref connects);
+    }
+}
+
+/// <summary>One connection's hold on the place of its machine.</summary>
+internal sealed class RemotePlace
+{
+    public RemotePlace(RemoteMachine machine, WebSocket socket)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        ArgumentNullException.ThrowIfNull(socket);
+        Machine = machine;
+        Socket = socket;
+    }
+
+    public RemoteMachine Machine { get; }
+
+    public WebSocket Socket { get; }
+}
+
+/// <summary>The page's <see cref="IWorkerLink"/> to one worker on another machine. A new connection takes the place of
+/// its old one. The worker's state is asked for on connect and every <see cref="StateEvery"/>, and the last answer stays
+/// for the time without a connection. A tap or settings change is never kept: it goes to the connected worker or is
+/// refused.</summary>
+internal sealed class RemoteMachine : IWorkerLink
 {
     public static readonly TimeSpan StateEvery = TimeSpan.FromSeconds(60);
 
@@ -32,19 +114,29 @@ internal sealed class RemoteWorkers : IWorkerLink
 
     private readonly TimeProvider time;
 
-    private readonly Dictionary<string, Seen> seen = new(StringComparer.Ordinal);
+    private readonly Func<long> nextConnect;
 
-    private Place? place;
+    /// <summary>The newest connection, from its handshake on.</summary>
+    private RemotePlace? place;
 
-    /// <summary>The worker that was connected last.</summary>
-    private Seen? shown;
+    /// <summary>The connection that was accepted and is shown as connected.</summary>
+    private RemotePlace? connectedBy;
 
-    public RemoteWorkers(WorkerConnection connection, TimeProvider time)
+    private DateTimeOffset? lastConnectedAt;
+
+    private long connectNumber;
+
+    private WorkerState? lastState;
+
+    private bool dropped;
+
+    public RemoteMachine(TimeProvider time, Func<long> nextConnect)
     {
-        ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(time);
-        this.connection = connection;
+        ArgumentNullException.ThrowIfNull(nextConnect);
+        connection = new WorkerConnection(time);
         this.time = time;
+        this.nextConnect = nextConnect;
     }
 
     public RemoteView View
@@ -53,13 +145,24 @@ internal sealed class RemoteWorkers : IWorkerLink
         {
             lock (gate)
             {
-                return shown is null ? RemoteView.None : new RemoteView
+                return new RemoteView
                 {
-                    Connected = shown.ConnectedBy is not null,
-                    Name = shown.Name,
-                    LastConnectedAt = shown.ConnectedBy is null ? shown.LastConnectedAt : null,
-                    HasState = shown.State is not null,
+                    Connected = connectedBy is not null,
+                    LastConnectedAt = connectedBy is null ? lastConnectedAt : null,
+                    HasState = lastState is not null,
                 };
+            }
+        }
+    }
+
+    /// <summary>Higher for a machine that connected later; 0 for one that never did.</summary>
+    public long ConnectNumber
+    {
+        get
+        {
+            lock (gate)
+            {
+                return connectNumber;
             }
         }
     }
@@ -67,10 +170,10 @@ internal sealed class RemoteWorkers : IWorkerLink
     /// <summary>The connected worker's state, else the last one it reported.</summary>
     public async Task<WorkerState> GetStateAsync()
     {
-        Place? asked;
+        RemotePlace? asked;
         lock (gate)
         {
-            asked = place;
+            asked = connectedBy;
         }
 
         try
@@ -78,9 +181,14 @@ internal sealed class RemoteWorkers : IWorkerLink
             WorkerState state = await connection.GetStateAsync();
             lock (gate)
             {
-                if (asked is not null && shown?.ConnectedBy == asked)
+                if (dropped)
                 {
-                    shown.State = state;
+                    throw new WorkerLinkException(LinkErrors.NotRunning);
+                }
+
+                if (asked is not null && connectedBy == asked)
+                {
+                    lastState = state;
                 }
             }
 
@@ -90,9 +198,9 @@ internal sealed class RemoteWorkers : IWorkerLink
         {
             lock (gate)
             {
-                if (shown?.State is { } last)
+                if (lastState is not null)
                 {
-                    return last;
+                    return lastState;
                 }
             }
 
@@ -110,28 +218,44 @@ internal sealed class RemoteWorkers : IWorkerLink
         return connection.ChangeSettingsAsync(command);
     }
 
-    /// <summary>Calls <paramref name="accept"/> and uses <paramref name="socket"/> for the calls until it ends; false,
-    /// with nothing done, while another worker is connected.</summary>
-    public async Task<bool> RunAsync(KnownWorker worker, WebSocket socket, Func<Task> accept,
-        CancellationToken stopping)
+    /// <summary>For <see cref="RemoteWorkers.Take"/> only.</summary>
+    public RemotePlace Take(WebSocket socket)
     {
-        ArgumentNullException.ThrowIfNull(worker);
-        ArgumentNullException.ThrowIfNull(socket);
-        ArgumentNullException.ThrowIfNull(accept);
-        Place mine = new(worker.Key, socket);
-        Place? old;
+        RemotePlace mine = new(this, socket);
+        RemotePlace? old;
         lock (gate)
         {
             old = place;
-            if (old is not null && old.Key != worker.Key)
-            {
-                return false;
-            }
-
             place = mine;
         }
 
         old?.Socket.Abort();
+        return mine;
+    }
+
+    /// <summary>For <see cref="RemoteWorkers.Drop"/> only.</summary>
+    public void Drop()
+    {
+        RemotePlace? old;
+        lock (gate)
+        {
+            old = place;
+            place = null;
+            connectedBy = null;
+            lastState = null;
+            dropped = true;
+        }
+
+        old?.Socket.Abort();
+    }
+
+    /// <summary>Calls <paramref name="accept"/> and uses the socket of <paramref name="mine"/> for the calls until it
+    /// ends. When the place was lost meanwhile, to a newer connection or because the machine was removed, no call uses
+    /// it.</summary>
+    public async Task RunAsync(RemotePlace mine, Func<Task> accept, CancellationToken stopping)
+    {
+        ArgumentNullException.ThrowIfNull(mine);
+        ArgumentNullException.ThrowIfNull(accept);
         using CancellationTokenSource ended = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         try
         {
@@ -141,11 +265,12 @@ internal sealed class RemoteWorkers : IWorkerLink
             {
                 if (place != mine)
                 {
-                    return true;
+                    return;
                 }
 
-                Show(worker, mine);
-                calls = connection.RunAsync(socket, stopping);
+                connectedBy = mine;
+                connectNumber = nextConnect();
+                calls = connection.RunAsync(mine.Socket, stopping);
             }
 
             Task asking = KeepAskingAsync(ended.Token);
@@ -157,24 +282,9 @@ internal sealed class RemoteWorkers : IWorkerLink
         {
             Leave(mine);
         }
-
-        return true;
     }
 
-    private void Show(KnownWorker worker, Place mine)
-    {
-        if (!seen.TryGetValue(worker.Key, out Seen? now))
-        {
-            now = new Seen();
-            seen.Add(worker.Key, now);
-        }
-
-        now.Name = worker.Name;
-        now.ConnectedBy = mine;
-        shown = now;
-    }
-
-    private void Leave(Place mine)
+    private void Leave(RemotePlace mine)
     {
         lock (gate)
         {
@@ -183,10 +293,10 @@ internal sealed class RemoteWorkers : IWorkerLink
                 place = null;
             }
 
-            if (shown?.ConnectedBy == mine)
+            if (connectedBy == mine)
             {
-                shown.ConnectedBy = null;
-                shown.LastConnectedAt = time.GetUtcNow();
+                connectedBy = null;
+                lastConnectedAt = time.GetUtcNow();
             }
         }
     }
@@ -213,31 +323,5 @@ internal sealed class RemoteWorkers : IWorkerLink
         {
             // The connection ended.
         }
-    }
-
-    /// <summary>The one place for a connected worker.</summary>
-    private sealed class Place
-    {
-        public Place(string key, WebSocket socket)
-        {
-            Key = key;
-            Socket = socket;
-        }
-
-        public string Key { get; }
-
-        public WebSocket Socket { get; }
-    }
-
-    /// <summary>What is known of one worker since the start.</summary>
-    private sealed class Seen
-    {
-        public string Name { get; set; } = "";
-
-        public Place? ConnectedBy { get; set; }
-
-        public DateTimeOffset? LastConnectedAt { get; set; }
-
-        public WorkerState? State { get; set; }
     }
 }

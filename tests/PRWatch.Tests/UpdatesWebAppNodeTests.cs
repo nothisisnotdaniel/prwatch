@@ -78,54 +78,36 @@ public sealed partial class UpdatesWebAppTests
     [Fact]
     public async Task Refresh_WithoutTheWorker_SaysSo_KeepsTheRows_AndTheNextGoodOneClearsIt()
     {
-        string app = await Fetch("/app.js");
-        string script = """
-            const LimitsRoute = "/api/limits", StatusRoute = "/api/status", PrsRoute = "/api/prs";
-            const hasToken = () => true, tokenViewShown = () => false;
-            const seen = [], shown = {};
-            let rows = [], answer = null, settingsLoads = 0;
-            const showMessage = (id, text) => { shown[id] = text; };
-            const renderLimits = () => {}, renderLimitsFailed = () => {}, renderStatus = () => {};
-            const renderPrs = (data) => { rows = data.prs; };
-            const loadUpdateResult = async () => {};
-            const loadConnection = async () => false;
-            const readJson = async (response) => response.body;
-            const authFetch = async (route) => answer(route);
-            let workerMissing = false, settingsFailure = "";
-            const loadSettings = async () => { settingsLoads++; settingsFailure = ""; };
-
-            """.ReplaceLineEndings("\n")
-            + Declarations(app, "const Texts =", "async function noteRefusal(response)",
-                "async function loadLimits()", "async function loadStatus()", "async function loadPrs()",
-                "async function refresh()")
-            + """
-            const good = () => ({ ok: true, body: { prs: ["one", "two"] } });
-            const missing = () => ({ ok: false, body: { error: "worker_not_running" } });
-            const offline = () => { throw new Error("offline"); };
-            (async () => {
-              for (const next of [good, missing, offline, missing, good]) {
-                answer = next;
-                if (next === missing) {
-                  settingsFailure = "failed";
-                }
-                await refresh();
-                seen.push({ text: shown["home-status"], rows: rows.length, settingsLoads });
-              }
-              process.stdout.write(JSON.stringify({ seen, unreachable: Texts.unreachable }));
-            })();
-
-            """.ReplaceLineEndings("\n");
-
-        using JsonDocument output = JsonDocument.Parse(await RunNode(script));
+        JsonElement output = await OnThePage(One + """
+            mode = "local";
+            fleet[0].prs.push(pull("Times"));
+            const refused = [503, "worker_not_running"];
+            fleet[0].refuse["GET /api/settings"] = refused;
+            """, """
+            await loaded();
+            const seen = [];
+            const good = () => { fleet[0].refuse = {}; };
+            const missing = () => { fleet[0].refuse = { "GET /api/settings": refused, "GET /api/prs": refused,
+              "GET /api/status": refused, "GET /api/limits": refused }; };
+            const settingsLoads = () => calls.filter(call => call.path === "/api/settings").length;
+            const before = settingsLoads();
+            for (const [next, reachable] of [[missing, true], [good, false], [missing, true], [good, true], [good, true]]) {
+              next();
+              offline = !reachable;
+              await pass(30);
+              seen.push({ text: shown($("home-status")), rows: $("prs").querySelectorAll(".pr").length,
+                settingsLoads: settingsLoads() - before });
+            }
+            return seen;
+            """);
 
         const string Missing = "The review worker isn't running. PRWatch is starting it again.";
-        string unreachable = output.RootElement.GetProperty("unreachable").GetString()!;
-        JsonElement[] seen = [.. output.RootElement.GetProperty("seen").EnumerateArray()];
-        Assert.Equal(["", Missing, unreachable, Missing, ""],
+        JsonElement[] seen = [.. output.EnumerateArray()];
+        Assert.Equal([Missing, "Can't reach PRWatch.", Missing, "", ""],
             seen.Select(refresh => refresh.GetProperty("text").GetString()));
         Assert.All(seen, refresh => Assert.Equal(2, refresh.GetProperty("rows").GetInt32()));
-        // Settings that failed to load are loaded by the next good refresh, not before.
-        Assert.Equal([0, 0, 0, 0, 1], seen.Select(refresh => refresh.GetProperty("settingsLoads").GetInt32()));
+        // Settings that failed to load are loaded by the next good refresh, once, not before.
+        Assert.Equal([0, 0, 0, 1, 1], seen.Select(refresh => refresh.GetProperty("settingsLoads").GetInt32()));
     }
 
     /// <summary>Settings that load clear the line a tap without the worker left behind, and no other error line; a load
@@ -133,141 +115,112 @@ public sealed partial class UpdatesWebAppTests
     [Fact]
     public async Task LoadedSettings_ClearTheMissingWorkerLine_AndNoOtherError()
     {
-        string app = await Fetch("/app.js");
-        string script = """
-            const SettingsRoute = "/api/settings", NetworkError = "offline", SettingsErrors = {};
-            const shown = {}, seen = [];
-            const document = { getElementById: (id) => ({ textContent: shown[id] || "" }) };
-            const showMessage = (id, text) => { shown[id] = text; };
-            const fillSettings = () => {}, textFor = () => "failed";
-            let settingsFailure = "", answer = null;
-            const readJson = async (response) => response.body;
-            const authFetch = async () => answer;
+        JsonElement output = await OnThePage(One + """
+            mode = "local";
+            const refused = [503, "worker_not_running"];
+            fleet[0].refuse["GET /api/settings"] = refused;
+            """, """
+            await loaded();
+            const seen = [];
+            const both = () => shown($("settings-error")) + "/" + shown($("switch-error"));
+            for (const [error, act] of [
+              [refused, () => use($("settings-form"), "submit")],
+              [refused, () => flip($("enabled"), false)],
+              [[500, "save_failed"], () => flip($("enabled"), false)],
+            ]) {
+              fleet[0].refuse = { "GET /api/settings": refused, "POST /api/settings": error };
+              await act();
+              // The settings load only after a load that failed.
+              machines[0].settingsFailure = "failed";
+              await pass(30);
+              const failed = both();
+              fleet[0].refuse = {};
+              await pass(30);
+              seen.push([failed, both()]);
+            }
+            return seen;
+            """);
 
-            """.ReplaceLineEndings("\n")
-            + Declarations(app, "async function loadSettings()")
-            + """
-            (async () => {
-              for (const [ok, other] of [[false, WorkerNotRunning], [true, WorkerNotRunning], [true, "other"]]) {
-                answer = { ok, body: {} };
-                shown["settings-error"] = WorkerNotRunning;
-                shown["switch-error"] = other;
-                await loadSettings();
-                seen.push([shown["settings-error"], shown["switch-error"]]);
-              }
-              process.stdout.write(JSON.stringify(seen));
-            })();
-
-            """.ReplaceLineEndings("\n");
-
-        string[][] seen = JsonSerializer.Deserialize<string[][]>(await RunNode(script))!;
+        string[][] seen = output.Deserialize<string[][]>()!;
 
         const string Missing = "Not sent: the review worker isn't running. Try again in a moment.";
-        Assert.Equal([[Missing, Missing], ["", ""], ["", "other"]], seen);
+        const string Other = "/PRWatch could not save the settings. Try again.";
+        Assert.Equal([[Missing + "/", "/"], ["/" + Missing, "/"], [Other, Other]], seen);
     }
 
     // --- a worker on another machine (job 1059) ----------------------------------------------------
 
-    /// <summary>AC-1, AC-4, AC-6, AC-16: what the connection block says for each answer of the page server. The fake
-    /// elements have no way to set HTML, so everything goes through <c>textContent</c>.</summary>
+    /// <summary>AC-1, AC-4, AC-6, AC-16: what the connection block says for each answer of a page server that names no
+    /// list of machines. The stand-in has no way to set HTML, so everything goes through <c>textContent</c>; the block
+    /// and its regions are always on the page (job 1090, AC-19).</summary>
     [Fact]
     public async Task Connection_ShowsTheWorker_TheLastState_AndAPairing()
     {
-        string app = await Fetch("/app.js");
-        string script = """
-            const ConnectionRoute = "/api/connection";
-            let remoteWorker = false;
-            const nodes = {};
-            const node = () => ({ textContent: "", hidden: true, children: [], warn: false,
-              classList: { toggle(name, on) { this.owner.warn = on; } },
-              replaceChildren(...lines) { this.children = lines; } });
-            for (const id of ["connection", "connection-line", "pairing"]) {
-              nodes[id] = node();
-              nodes[id].classList.owner = nodes[id];
-            }
-            const document = { getElementById: (id) => nodes[id] };
-            const element = (tag, name, text) => text;
-            const formatTime = (value) => typeof value === "string" ? "10:00" : "";
-            const readJson = async (response) => response.body;
-            let answer = null;
-            const authFetch = async () => { if (!answer) { throw new Error("offline"); } return answer; };
-
-            """.ReplaceLineEndings("\n")
-            + string.Join('\n', app.Split('\n').Where(line =>
-                line.StartsWith("const WorkerName = ", StringComparison.Ordinal)
-                || line.StartsWith("const PairingCode = ", StringComparison.Ordinal))) + "\n"
-            + Declarations(app, "const ConnectionTexts =", "function connectionLine(data)",
-                "function renderPairing(pairing)", "async function loadConnection()")
-            + """
+        JsonElement output = await OnThePage("""
             const worker = { remote: true, connected: true, name: "studio", lastConnectedAt: null, hasState: true,
               pairing: null };
             const away = { ...worker, connected: false, lastConnectedAt: "2026-12-27T10:00:00Z" };
-            const pairing = { name: "laptop", code: "12345678", needsConfirm: false };
+            const code = { name: "laptop", code: "12345678", needsConfirm: false };
             const none = { remote: true, connected: false, name: null, lastConnectedAt: null, hasState: false };
-            const answers = [
+            said = { remote: false };
+            """, """
+            const seen = [];
+            for (const body of [
               { remote: false }, worker, away, { ...away, hasState: false }, { ...none, pairing: null },
-              { ...none, pairing }, { ...worker, pairing: { ...pairing, needsConfirm: true } },
-              { ...none, pairing: { ...pairing, code: "<b>" } }, { ...worker, name: "<b>", connected: true },
-              { ...none, pairing }, null,
-            ];
-            (async () => {
-              const seen = [];
-              for (const body of answers) {
-                answer = body && { ok: true, body };
-                const remote = await loadConnection();
-                const line = nodes["connection-line"];
-                seen.push([String(remote), String(!nodes.connection.hidden), String(line.warn), line.textContent,
-                  String(!nodes.pairing.hidden), nodes.pairing.children.slice(0, 2).join("|"),
-                  String(nodes.pairing.children.includes(ConnectionTexts.confirm))]);
-              }
-              process.stdout.write(JSON.stringify(seen));
-            })();
+              { ...none, pairing: code }, { ...worker, pairing: { ...code, needsConfirm: true } },
+              { ...none, pairing: { ...code, code: "<b>" } }, { ...worker, name: "<b>", connected: true },
+              { ...none, pairing: code }, null,
+            ]) {
+              said = body;
+              offline = body === null;
+              await pass(30);
+              const line = $("connection-line"), block = $("pairing");
+              const time = new Date("2026-12-27T10:00:00Z").toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+              seen.push([String($("connection").classList.contains("connection-filled")),
+                String(line.classList.contains("warn")), line.textContent.replace(time, "10:00"),
+                block.children.slice(0, 2).map(one => one.textContent).join("|"),
+                String(block.textContent.includes("Then run the command 'confirm'")),
+                String(isShown(line) && isShown(block))]);
+            }
+            return seen;
+            """);
 
-            """.ReplaceLineEndings("\n");
-
-        string[][] seen = JsonSerializer.Deserialize<string[][]>(await RunNode(script))!;
+        string[][] seen = output.Deserialize<string[][]>()!;
 
         const string NoWorker = "No data yet. The page fills in when a worker connects.";
         const string Pairing = "laptop wants to pair|Code: 12345678";
         Assert.Equal(
             [
-                ["false", "false", "false", "", "false", "", "false"],
-                ["true", "true", "false", "studio is connected.", "false", "", "false"],
-                ["true", "true", "true",
-                    "studio isn't connected. Last connected 10:00. This is the last known state.", "false", "", "false"],
-                ["true", "true", "true",
-                    "studio isn't connected. Last connected 10:00. There is no data until it connects.", "false", "",
-                    "false"],
-                ["true", "true", "true", NoWorker, "false", "", "false"],
-                ["true", "true", "true", NoWorker, "true", Pairing, "false"],
-                ["true", "true", "false", "studio is connected.", "true", Pairing, "true"],
-                ["true", "true", "true", NoWorker, "false", "", "false"],
-                ["true", "true", "false", NoWorker, "false", "", "false"],
-                ["true", "true", "true", NoWorker, "true", Pairing, "false"],
+                ["false", "false", "", "", "false", "true"],
+                ["true", "false", "studio is connected.", "", "false", "true"],
+                ["true", "true", "studio isn't connected. Last connected 10:00. This is the last known state.", "",
+                    "false", "true"],
+                ["true", "true", "studio isn't connected. Last connected 10:00. There is no data until it connects.", "",
+                    "false", "true"],
+                ["true", "true", NoWorker, "", "false", "true"],
+                ["true", "true", NoWorker, Pairing, "false", "true"],
+                ["true", "false", "studio is connected.", Pairing, "true", "true"],
+                ["true", "true", NoWorker, "", "false", "true"],
+                ["true", "false", NoWorker, "", "false", "true"],
+                ["true", "true", NoWorker, Pairing, "false", "true"],
                 // Offline: the line stays, the code goes.
-                ["false", "true", "true", NoWorker, "false", "", "false"],
+                ["true", "true", NoWorker, "", "false", "true"],
             ],
             seen);
     }
 
-    /// <summary>AC-16: with a worker on another machine the main page doesn't say that PRWatch starts one.</summary>
+    /// <summary>AC-16: with a worker on another machine the main page doesn't say that PRWatch starts one. The connection
+    /// line says that there is no data, so <c>home-status</c> says nothing (job 1090, AC-19).</summary>
     [Fact]
     public async Task Refresh_WithoutData_SaysThatAWorkerHasToConnect()
     {
-        string app = await Fetch("/app.js");
-        string script = """
-            const shown = {}, showMessage = (id, text) => { shown[id] = text; };
-            const hasToken = () => true, tokenViewShown = () => false;
-            const missing = async () => { workerMissing = true; return false; };
-            const loadLimits = missing, loadStatus = missing, loadPrs = missing;
-            const loadConnection = async () => true, loadUpdateResult = async () => {};
-            let workerMissing = false, settingsFailure = "";
+        JsonElement seen = await OnThePage(One + "fleet[0].connected = false; fleet[0].hasState = false;", """
+            await loaded();
+            return { line: shown($("connection-line")), status: $("home-status").textContent };
+            """);
 
-            """.ReplaceLineEndings("\n")
-            + Declarations(app, "const Texts =", "async function refresh()")
-            + "refresh().then(() => process.stdout.write(JSON.stringify(shown[\"home-status\"])));\n";
-
-        Assert.Equal("\"No data until a worker connects.\"", await RunNode(script));
+        Assert.EndsWith("There is no data until it connects.", Text(seen, "line"), StringComparison.Ordinal);
+        Assert.Equal("", Text(seen, "status"));
     }
 
     /// <summary>A tap refused for a worker on another machine doesn't say that the worker isn't running.</summary>
@@ -294,7 +247,10 @@ public sealed partial class UpdatesWebAppTests
     private static string Declarations(string app, params string[] signatures)
     {
         StringBuilder script = new();
-        foreach (string shared in new[] { "const WorkerNotRunning = ", "const WorkerAway = " })
+        foreach (string shared in new[]
+        {
+            "const WorkerNotRunning = ", "const WorkerAway = ", "const WorkerRequired = ", "const UnknownWorker = ",
+        })
         {
             script.Append(app.Split('\n').Single(line => line.StartsWith(shared, StringComparison.Ordinal)))
                 .Append('\n');

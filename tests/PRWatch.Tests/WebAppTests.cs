@@ -185,17 +185,23 @@ public sealed partial class WebAppTests
         Assert.True(File.Exists(RepoFiles.PathOf("src/PRWatch/wwwroot/icons/favicon-32.png")));
     }
 
-    /// <summary>Job 1059: the connection block is hidden until the page server says that it serves workers on other
-    /// machines, and a long name wraps on a phone.</summary>
+    /// <summary>Job 1090, AC-6 and AC-19: the live regions of the connection block are on the page and never hidden, so a
+    /// screen reader reads their first text; empty, they take no space. A long name wraps on a phone.</summary>
     [Fact]
-    public void ConnectionBlock_StartsHidden_AndWraps()
+    public void ConnectionBlock_IsNeverHidden_AndWraps()
     {
         string index = RepoFiles.Read("src/PRWatch/wwwroot/index.html");
         string css = RepoFiles.Read("src/PRWatch/wwwroot/prwatch.css");
 
-        AssertFlat("<section class=\"connection\" id=\"connection\" aria-label=\"Review worker\" hidden>", index);
-        AssertFlat("<div class=\"pairing\" id=\"pairing\" role=\"status\" hidden></div>", index);
-        AssertFlat(".connection[hidden], .pairing[hidden] { display: none; }", css);
+        AssertFlat("<main id=\"home\"> <section class=\"connection\" id=\"connection\" aria-label=\"Review worker\">"
+            + "<p class=\"connection-line\" id=\"connection-line\" role=\"status\"></p>"
+            + "<p class=\"other-version\" id=\"other-version\" role=\"status\"></p>"
+            + "<div class=\"pairing\" id=\"pairing\" role=\"status\"></div> </section>", index);
+        // No rule takes the block or a region off the page, and the card with its padding comes with the first text.
+        Assert.DoesNotMatch(new Regex(@"(connection|pairing|other-version)[^{}]*\{[^}]*(display: none|visibility: hidden)"),
+            css);
+        Assert.DoesNotContain("padding", Body(css, ".connection"), StringComparison.Ordinal);
+        AssertFlat(".pairing:not(:empty) { margin-top: 10px; }", css);
         AssertFlat("max-width: 100%; overflow-wrap: anywhere;", Body(css, ".connection"));
     }
 
@@ -290,13 +296,16 @@ public sealed partial class WebAppTests
             ["UpdateSettingsRoute"] = "/api/update/" + "settings",
             ["UpdateResultRoute"] = PrWatchApp.UpdateResultRoute,
             ["ConnectionRoute"] = PrWatchApp.ConnectionRoute,
+            ["AllOffRoute"] = PrWatchApp.AllOffRoute,
+            ["RemoveWorkerRoute"] = PrWatchApp.RemoveWorkerRoute,
         };
         foreach (KeyValuePair<string, string> route in routes)
         {
             Assert.Contains("const " + route.Key + " = \"" + route.Value + "\";", app, StringComparison.Ordinal);
         }
 
-        string[] args = [.. new Regex(@"authFetch\((?<arg>[^,)]*)").Matches(app)
+        // A route alone, or with the query that names the machine.
+        string[] args = [.. new Regex(@"authFetch\((?<arg>[^,)]*?)(?: \+ workerQuery\(machine\))?[,)]").Matches(app)
             .Select(match => match.Groups["arg"].Value.Trim())];
         Assert.NotEmpty(args);
         Assert.All(args, arg => Assert.Contains(arg, routes.Keys));
@@ -433,8 +442,8 @@ public sealed partial class WebAppTests
         Assert.Single(Regex.Matches(app, @"const ArmSeconds = 5;"));
         Assert.Single(Regex.Matches(app, @"let armed = null;"));
         Assert.Matches(new Regex(
-            @"disarm\(\);\s*armed = \{ root: pr\.root, project: pr\.project, number: pr\.number, action: action, headSha: pr\.headSha,"
-            + @"\s*release: pr\.release === true, until: Date\.now\(\) \+ ArmSeconds \* 1000 \};"), button);
+            @"disarm\(\);\s*armed = \{ machine: pr\.machine, root: pr\.root, project: pr\.project, number: pr\.number,"
+            + @"\s*action: action,\s*headSha: pr\.headSha,\s*release: pr\.release === true, until: Date\.now\(\) \+ ArmSeconds \* 1000 \};"), button);
 
         // AC-2: a timer of ArmSeconds disarms, and the disarm draws the button unarmed.
         Assert.Contains("armTimer = setTimeout(disarm, ArmSeconds * 1000);", button, StringComparison.Ordinal);
@@ -447,10 +456,11 @@ public sealed partial class WebAppTests
         Assert.Contains("const head = shortSha(armed.headSha);", disarm, StringComparison.Ordinal);
         Assert.EndsWith("armed = null;\n  armedButton = null;", disarm.TrimEnd(), StringComparison.Ordinal);
 
-        // AC-3: the second tap sends only on a match of all four fields inside the window, and clears the state first.
+        // AC-3: the second tap sends only on a match of the machine and all four fields inside the window, and clears the
+        // state first.
         Assert.Equal(
-            "return armed !== null && armed.root === pr.root && armed.project === pr.project && armed.number === pr.number\n"
-            + "    && armed.action === action;",
+            "return armed !== null && armed.machine === pr.machine && armed.root === pr.root && armed.project === pr.project\n"
+            + "    && armed.number === pr.number && armed.action === action;",
             Body(app, "function armedForPr(action, pr)").Trim());
         Assert.Equal(
             "return armedForPr(action, pr) && armed.headSha === pr.headSha && Date.now() < armed.until;",
@@ -677,10 +687,11 @@ public sealed partial class WebAppTests
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
-        Assert.Contains("response = await postSettings({ enabled: enabled });", app, StringComparison.Ordinal);
-        Assert.Contains("document.getElementById(\"enabled\").addEventListener(\"change\", toggleEnabled);", app,
+        Assert.Contains("response = await postSettings(machine, { enabled: enabled });", app, StringComparison.Ordinal);
+        Assert.Contains(
+            "document.getElementById(\"enabled\").addEventListener(\"change\", () => toggleEnabled(machines[0]));", app,
             StringComparison.Ordinal);
-        Assert.Contains("response = await postSettings(changes);", app, StringComparison.Ordinal);
+        Assert.Contains("response = await postSettings(machine, changes);", app, StringComparison.Ordinal);
         Assert.Contains(
             "if (JSON.stringify(values[name]) !== JSON.stringify(loadedSettings[name] === undefined ? null : loadedSettings[name])) {\n"
             + "      changes[name] = values[name];",
@@ -745,7 +756,8 @@ public sealed partial class WebAppTests
 
         // Only authFetch (which sends the token) and only with a route constant that starts with /api/.
         Assert.DoesNotMatch(new Regex(@"(?<!auth)fetch\("), app);
-        MatchCollection calls = new Regex(@"authFetch\((?<arg>[^,)]+)").Matches(app);
+        MatchCollection calls =
+            new Regex(@"authFetch\((?<arg>[^,)]+?)(?: \+ workerQuery\(machine\))?[,)]").Matches(app);
         Assert.NotEmpty(calls);
         foreach (Match call in calls)
         {
@@ -1044,12 +1056,11 @@ public sealed partial class WebAppTests
     public void AppJs_DrawsOneLinePerRootPoll_WithFixedLabels_AndFallsBackToTheGlobalLine()
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
-        string render = Body(app, "function renderStatus(status)");
+        string render = Body(app, "function renderStatus(machine, status)");
 
         AssertFlat("rootPoll: \" last poll: \",", app);
         AssertFlat("noRootPoll: \"none yet\",", app);
-        AssertFlat("const rootPolls = document.getElementById(\"status-root-polls\"); rootPolls.replaceChildren();",
-            render);
+        AssertFlat("const rootPolls = part(machine, \"status-root-polls\"); rootPolls.replaceChildren();", render);
         AssertFlat("for (const kind of RootKinds) { const polled = Object.prototype.hasOwnProperty.call(polledRoots, kind);",
             render);
         AssertFlat("if (polled || Object.prototype.hasOwnProperty.call(erredRoots, kind)) {", render);
@@ -1111,7 +1122,7 @@ public sealed partial class WebAppTests
         Assert.Contains("sent.headSha === pr.headSha", app, StringComparison.Ordinal);
         Assert.Contains("else if (isSent(pr))", app, StringComparison.Ordinal);
         Assert.Contains("if (!match || match.request)", app, StringComparison.Ordinal);
-        Assert.Contains("clearSentIfDone(prs);", app, StringComparison.Ordinal);
+        Assert.Contains("clearSentIfDone(machine, prs);", app, StringComparison.Ordinal);
         Assert.DoesNotContain("action ===", app[okCheck..refresh], StringComparison.Ordinal);
         Assert.Contains(".pr-sent", css, StringComparison.Ordinal);
         Assert.Contains("prefers-color-scheme: dark", css, StringComparison.Ordinal);
@@ -1228,10 +1239,12 @@ public sealed partial class WebAppTests
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
         Assert.Contains("const LimitsRoute = \"/api/limits\";", app, StringComparison.Ordinal);
-        int load = app.IndexOf("async function loadLimits()", StringComparison.Ordinal);
+        int load = app.IndexOf("async function loadLimits(machine)", StringComparison.Ordinal);
         Assert.True(load > 0);
-        Assert.Contains("authFetch(LimitsRoute, { cache: \"no-store\" })", app[load..], StringComparison.Ordinal);
-        Assert.Contains("Promise.all([loadLimits(), loadStatus(), loadPrs()])", app, StringComparison.Ordinal);
+        Assert.Contains("authFetch(LimitsRoute + workerQuery(machine), { cache: \"no-store\" })", app[load..],
+            StringComparison.Ordinal);
+        Assert.Contains("Promise.all([loadLimits(machine), loadStatus(machine), loadPrs(machine)])", app,
+            StringComparison.Ordinal);
         AssertMapKeys(app, "LimitStates", Limits.States);
         AssertMapKeys(app, "LimitBlockers", Limits.BlockerCodes);
         AssertMapKeys(app, "LimitBrakes", TokenBrake.Reasons);
@@ -1251,7 +1264,7 @@ public sealed partial class WebAppTests
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
         int start = app.IndexOf("// --- Limits panel ---", StringComparison.Ordinal);
-        int end = app.IndexOf("async function loadStatus()", StringComparison.Ordinal);
+        int end = app.IndexOf("async function loadStatus(machine)", StringComparison.Ordinal);
         Assert.True(start > 0 && end > start);
         string panel = app[start..end];
 
@@ -1264,7 +1277,7 @@ public sealed partial class WebAppTests
             new Regex(@"\S+\.textContent = [^;]+;").Matches(panel).Select(match => match.Value));
         // A failed load shows a fixed text in place of a stale headline.
         Assert.Contains("stale: \"Can't load the limits right now.\",", app, StringComparison.Ordinal);
-        Assert.Equal(2, new Regex(@"renderLimitsFailed\(\);\n\s+return false;").Matches(panel).Count);
+        Assert.Equal(2, new Regex(@"renderLimitsFailed\(machine\);\n\s+return false;").Matches(panel).Count);
     }
 
     /// <summary>AC-8: the panel wraps (no fixed width over 320 px) in light and dark mode; the docs exist and are

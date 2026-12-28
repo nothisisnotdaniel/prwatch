@@ -16,7 +16,7 @@ namespace PRWatch.Tests;
 /// <summary>The page server's end of the connection to a worker on another machine (<c>docs/remote-worker.md</c>), in
 /// memory: who may open <c>/worker</c>, the proof, pairing, the one place for a connected worker and what the page sees of
 /// it. The clock and the random values are fakes; no test opens a port.</summary>
-public sealed class RemoteWorkerTests : IDisposable
+public sealed partial class RemoteWorkerTests : IDisposable
 {
     private const string Host = "mac.tailnet.ts.net";
 
@@ -310,7 +310,7 @@ public sealed class RemoteWorkerTests : IDisposable
     {
         Assert.Equal(
             "{\"remote\":true,\"connected\":false,\"name\":null,\"lastConnectedAt\":null,\"hasState\":false,"
-                + "\"pairing\":null}",
+                + "\"pairing\":null,\"workers\":[],\"otherVersionAt\":null}",
             await client.GetStringAsync(PrWatchApp.ConnectionRoute));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await Code(PrWatchApp.PrsRoute));
 
@@ -435,7 +435,7 @@ public sealed class RemoteWorkerTests : IDisposable
             new KnownWorkersFile(factory.DataFolder).Read()!.Value.Select(worker => worker.Name));
         Assert.False(answering.IsCompleted);
         Assert.Equal("studio", (string?)(await View())["name"]);
-        Assert.Equal(HttpStatusCode.Conflict, await PostCode(PrWatchApp.ReviewRoute, Tap));
+        Assert.Equal(HttpStatusCode.Conflict, await PostCode(For(PrWatchApp.ReviewRoute, key), Tap));
         work.Abort();
         await answering.WaitAsync(WatcherRig.Bound);
     }
@@ -535,18 +535,15 @@ public sealed class RemoteWorkerTests : IDisposable
 
     // --- the connected worker ----------------------------------------------------------------------
 
-    /// <summary>AC-12.</summary>
+    /// <summary>AC-9, AC-12: another machine keeps its own connection.</summary>
     [Fact]
     public async Task OneWorkerIsConnected_AndTheSameKeyTakesItsOwnPlace()
     {
-        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"),
-            RemoteSamples.Known(otherKey, "laptop"));
+        SaveBoth();
         using WebSocket first = await WorkAsync(key, "studio");
         Task firstEnds = RemoteSamples.AnswerAsync(first, new MarkedWorker());
-
-        (WebSocket other, RemoteNews? refused) = await ProveAsync(otherKey, "laptop", RemotePurposes.Work);
-        other.Dispose();
-        AssertRefused(RemoteErrors.WorkerConnected, refused);
+        MachineWorker laptop = new("LaptopOnly");
+        using WebSocket other = await ConnectAsync(otherKey, "laptop", laptop);
         Assert.False(firstEnds.IsCompleted);
 
         // As after sleep: the page server still holds the old connection.
@@ -554,16 +551,19 @@ public sealed class RemoteWorkerTests : IDisposable
         MarkedWorker worker = new();
         Task secondEnds = RemoteSamples.AnswerAsync(second, worker);
         await firstEnds.WaitAsync(WatcherRig.Bound);
-        await WatcherRig.WaitFor(async () => await PostCode(PrWatchApp.ReviewRoute, Tap) == HttpStatusCode.Conflict,
+        await WatcherRig.WaitFor(
+            async () => await PostCode(For(PrWatchApp.ReviewRoute, key), Tap) == HttpStatusCode.Conflict,
             "a tap on the new connection");
         Assert.Equal(1, worker.Taps);
-        Assert.True((bool)(await View())["connected"]!);
+        Assert.True((bool)(await Machine(key))!["connected"]!);
+        Assert.Equal(WebSocketState.Open, other.State);
+        Assert.Empty(laptop.Taps);
 
         second.Abort();
         await secondEnds.WaitAsync(WatcherRig.Bound);
-        await WatcherRig.WaitFor(async () => !(bool)(await View())["connected"]!, "the end of the connection");
-        using WebSocket now = await WorkAsync(otherKey, "laptop");
-        Assert.Equal("laptop", (string?)(await View())["name"]);
+        await WaitForMachine(key, connected: false);
+        Assert.True((bool)(await Machine(otherKey))!["connected"]!);
+        Assert.Equal(HttpStatusCode.Conflict, await PostCode(For(PrWatchApp.ReviewRoute, otherKey), Tap));
     }
 
     /// <summary>AC-4: the last state and time stay, taps and settings are refused, and the state is asked for every
@@ -579,7 +579,7 @@ public sealed class RemoteWorkerTests : IDisposable
         await WatcherRig.WaitFor(async () => (bool)(await View())["hasState"]!, "the state");
         await WatcherRig.WaitFor(() =>
         {
-            factory.Clock.Advance(RemoteWorkers.StateEvery);
+            factory.Clock.Advance(RemoteMachine.StateEvery);
             return Task.FromResult(worker.Asked > 1);
         }, "the next question");
         Assert.Null((await View())["lastConnectedAt"]);
@@ -643,7 +643,7 @@ public sealed class RemoteWorkerTests : IDisposable
         (WebSocket socket, RemoteNews? news) = await ProveAsync(with, name, RemotePurposes.Work);
         Assert.Equal(RemoteStates.Accepted, news!.State);
         // The page server says accepted before it shows the worker.
-        await WatcherRig.WaitFor(async () => (bool)(await View())["connected"]!, "the connection");
+        await WaitForMachine(with, connected: true);
         return socket;
     }
 

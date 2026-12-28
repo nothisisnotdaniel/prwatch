@@ -2,7 +2,8 @@
 
 The page server and its worker can run on two machines. The worker connects out to the page server at an HTTPS address
 that its user set, after the two were paired once by a matching code. Without an address, and without the switch below,
-everything works as in [Worker link](worker-link.md).
+everything works as in [Worker link](worker-link.md). Several machines can be paired with one page:
+[Several machines on one page](several-workers.md).
 
 **Don't set an address for real use before #134.** Until then whoever controls the page server can send the worker taps,
 and the worker carries them out after its usual checks. One kind of tap is refused: while the Game Factory's signing key
@@ -69,8 +70,8 @@ machine must not have it. The route exists only with the switch; `/api/worker` i
    fixed context, the purpose, the address's host and port, those bytes, its public key, its name and its version
    (`RemoteKeys.Text`), so a signature counts for nothing else.
 3. The page server says what follows (`RemoteNews`), by the purpose:
-   - `work`: a known key is accepted, and the calls of [Worker link](worker-link.md) follow. One worker is connected at a
-     time: another one is refused (`worker_connected`), and the same key takes the place of its old connection.
+   - `work`: a known key is accepted, and the calls of [Worker link](worker-link.md) follow. Every
+     paired worker can be connected at the same time; the same key takes the place of its own old connection only.
    - `pair`: a code, and the user's answer to it (`RemoteReply`).
    - `confirm`: the waiting name and code, for a known key only, and that user's answer. Neither takes the worker's place.
 
@@ -83,15 +84,16 @@ reason.
 
 One pairing runs at a time (`pairing_busy`). Its code works once and ends after 10 minutes, with an `n`, or with its
 connection. An answer names the code it was given for, so a late one can't count for the next pairing. A machine that is
-paired already may pair again, for a new name, without `confirm`.
+paired already may pair again, for a new name, without `confirm`. A name that another machine has is refused
+(`name_taken`), and so is a new machine while 20 are paired (`too_many_workers`).
 
 ## What the page server keeps
 
 - `workers.json` in its data folder: the names and public keys of paired workers, nothing else (`KnownWorkersFile`, the
   same file rules as above). Only a file that truly isn't there means that none is known. One that can't be read or
   isn't valid means that the workers are unknown, and everything is refused (`workers_unknown`).
-- In memory only: the pairing and the last state, which it asks for on connect and every 60 s. No state, tap or code is
-  written to disk or logged. After a restart there is no data until a worker connects.
+- In memory only: the pairing and each worker's last state, which it asks for on connect and every 60 s. No state, tap
+  or code is written to disk or logged. After a restart there is no data until a worker connects.
 
 ## The page
 
@@ -99,18 +101,20 @@ paired already may pair again, for a new name, without `confirm`.
 
 | Field | Value |
 |---|---|
-| `connected`, `name` | whether a worker is connected, and the name of that or the last one |
-| `lastConnectedAt` | the end of the last connection; `null` while connected |
-| `hasState` | whether there is a state to show |
+| `connected`, `name` | of the paired worker that connected last: whether it is connected, and its name |
+| `lastConnectedAt` | the end of its last connection; `null` while connected |
+| `hasState` | whether there is a state of it to show |
 | `pairing` | `{"name","code","needsConfirm"}` while a pairing runs, else `null` |
+| `workers`, `otherVersionAt` | every paired worker, and a refused other version ([Several machines](several-workers.md)) |
 
-While the worker is away the page shows its last state with that time, and taps and settings changes get
+While a worker is away the page shows its last state with that time, and taps and settings changes get
 `503 worker_not_running`. A Merge or Consent for a `game` PR gets `409 remote_tap` while the worker's machine has the
 Game Factory's signing key; the page shows a fixed text for it.
 
 ## The tests
 
-- `RemoteWorkerTests`: the page server's end in memory, with a fake clock and fixed codes.
+- `RemoteWorkerTests`: the page server's end in memory, with a fake clock and fixed codes. `SeveralWorkersTests`: the
+  same with several workers.
 - `RemoteFilesTests`, `RemoteWorkerEndTests`: the worker's files, waits and commands.
 - `RemoteWorkerHttpsTests`: the real page server program on a free port of `127.0.0.1` behind a TLS stand-in
   (`TlsFront`) with the test's own certificate authority. `TwoProgramsTests` checks the real worker with a set address.

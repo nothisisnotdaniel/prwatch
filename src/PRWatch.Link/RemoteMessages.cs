@@ -109,8 +109,11 @@ internal static class RemoteErrors
     /// <summary>The page server can't read its list of paired workers.</summary>
     public const string WorkersUnknown = "workers_unknown";
 
-    /// <summary>Another worker is connected.</summary>
-    public const string WorkerConnected = "worker_connected";
+    /// <summary>Another key is paired under this name.</summary>
+    public const string NameTaken = "name_taken";
+
+    /// <summary>As many workers are paired as may be.</summary>
+    public const string TooManyWorkers = "too_many_workers";
 
     /// <summary>Another pairing runs.</summary>
     public const string PairingBusy = "pairing_busy";
@@ -131,6 +134,6 @@ internal static class RemoteErrors
     public const string TooMany = "too_many";
 
     public static readonly string[] All =
-        [BadProof, UnknownKey, WorkersUnknown, WorkerConnected, PairingBusy, NoPairing, CodeEnded, CodeExpired, NotSaved,
-            TooMany];
+        [BadProof, UnknownKey, WorkersUnknown, NameTaken, TooManyWorkers, PairingBusy, NoPairing, CodeEnded, CodeExpired,
+            NotSaved, TooMany];
 }

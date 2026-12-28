@@ -2,7 +2,8 @@
 
 // PRWatch's page: the worker's connection when it runs on another machine, the Limits panel, the status bar, the on/off
 // switch, the open PRs per root and project with their taps, the settings (the shared ones and a section per root kind)
-// and the Updates block.
+// and the Updates block. With several paired machines each has its own block with all of these but the settings
+// (docs/several-workers.md).
 // Every message is a fixed text from the maps below: never server, PR or exception text. PR text is set through
 // textContent only.
 
@@ -18,13 +19,16 @@ const LimitsRoute = "/api/limits";
 const UpdateRoute = "/api/update";
 const UpdateSettingsRoute = "/api/update/settings";
 const UpdateResultRoute = "/api/update-result";
-// Whether a worker on another machine is connected, and the pairing that runs.
+// The paired machines, which of them are connected, and the pairing that runs.
 const ConnectionRoute = "/api/connection";
+// Turns every machine off, and removes one from the paired ones.
+const AllOffRoute = "/api/workers/off";
+const RemoveWorkerRoute = "/api/workers/remove";
 
 // Status and PRs reload this often while the page is visible.
 const RefreshSeconds = 30;
 
-// An armed Consent or Merge button stays armed this long after the first tap; a refresh does not reset it.
+// An armed Consent, Merge, Remove or "Turn all off" button stays armed this long after the first tap; a refresh does not reset it.
 const ArmSeconds = 5;
 
 const PullUrl = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/[0-9]+$/;
@@ -43,6 +47,10 @@ const MaxNits = 20;
 const WorkerName = /^[A-Za-z0-9._ -]{1,40}$/;
 const PairingCode = /^[0-9]{8}$/;
 
+// A paired machine's id; nothing else gets into a request's address.
+const WorkerId = /^[0-9a-f]{64}$/;
+const ShortWorkerId = 6;
+
 // The root kinds of PRWatch's fixed table, in its order, with the label each PR row and settings section shows.
 const RootKinds = ["claude", "game"];
 const RootLabels = {
@@ -57,6 +65,11 @@ const Texts = {
   unreachable: "Can't reach PRWatch.",
   workerNotRunning: "The review worker isn't running. PRWatch is starting it again.",
   noWorkerData: "No data until a worker connects.",
+  machineFailed: "Can't load this machine's data right now.",
+  settingsNotLoaded: "Can't load this machine's settings right now.",
+  watchOn: "Watch pull requests on ",
+  save: "Save settings",
+  saveOf: "Save settings of ",
   noPrs: "No open pull requests.",
   brakeOff: "Brake: off, reviews can start.",
   brakeHolding: "Brake holding: ",
@@ -178,6 +191,10 @@ function refusalText(text) {
   return remoteWorker && text === WorkerNotRunning ? WorkerAway : text;
 }
 
+// A tap or settings change that named no paired machine; the list of machines is loaded again.
+const WorkerRequired = "Nothing was sent: several machines are paired, and this page didn't say which one it meant. The list of machines is loaded again.";
+const UnknownWorker = "Nothing was sent: this machine isn't paired any more. The list of machines is loaded again.";
+
 // The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
 const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory roots in the settings.",
@@ -190,6 +207,8 @@ const RequestErrors = {
   key_not_private: "Not sent: the Game Factory's signing key or its folder has the wrong owner or permissions. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
   key_invalid: "Not sent: the Game Factory's signing key couldn't be read or isn't valid. Tap again. If that doesn't help, remove the key file (if it or its folder is a link, remove that link), run `python3 factory/tools/job.py pr key` in the Game Factory, then tap again.",
   worker_not_running: WorkerNotRunning,
+  worker_required: WorkerRequired,
+  unknown_worker: UnknownWorker,
   worker_no_answer: "The review worker didn't answer. Check the pull request before you tap again.",
 };
 
@@ -200,6 +219,8 @@ const SettingsErrors = {
   paths_only_on_machine: "Not saved: folders and the Claude program can't be changed on this page. Run `scripts/launch-agent.sh paths` on the worker's machine. If you didn't try that, reload the page.",
   remote_settings: "Not saved: the review worker runs on another machine, so this page can only switch watching off. For everything else, switching it on again included, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
   worker_not_running: WorkerNotRunning,
+  worker_required: WorkerRequired,
+  unknown_worker: UnknownWorker,
   worker_no_answer: "The review worker didn't answer. Check the settings before you save again.",
 };
 
@@ -404,16 +425,55 @@ const NumberFields = [
 const RootCheckFields = ["autoReviewTrusted", "autoMergeTrusted"];
 
 let refreshTimer = null;
-// The one armed Consent or Merge button: { root, project, number, action, headSha, until }, its button as last drawn,
-// and the timer that disarms it.
+// The one armed Consent or Merge button: { machine, root, project, number, action, headSha, until }, its button as last
+// drawn, and the timer that disarms it.
 let armed = null;
 let armedButton = null;
 let armTimer = null;
+// The armed Remove or "Turn all off" button: { button, label, note, until, timer }.
+let armedControl = null;
+// The machines on the page: one without an id while this page server has a worker of its own or none is paired.
+let machines = [newMachine(null)];
+// The machine whose settings the form shows, and those settings as loaded.
+let chosen = machines[0];
 let loadedSettings = null;
+// How often the connection was asked for: an answer that a newer question overtook is dropped.
+let connectionAsks = 0;
+// How many blocks were made, for the ids that tie each switch to its label.
+let blockCount = 0;
 // The updater's last check (a UTC time string, or null) as last loaded, for the next-due line.
 let updateLastCheck = null;
 // True while the update settings failed to load: the last-check and next-due lines then stay empty.
 let updateSettingsFailed = false;
+
+// --- Machines ---
+
+// One machine: its id and name, its last loaded settings (settingsFailure says why there are none), the PR the user just
+// tapped (sent) and how its loads went. nodes is null for the only machine, which uses the page's own elements.
+function newMachine(id) {
+  return { id: id, name: "", nodes: null, block: null, settings: null, settingsFailure: "", sent: null, noData: false,
+    missing: false, unlisted: false, relisted: false, loading: false, again: false };
+}
+
+function several() {
+  return machines.length > 1;
+}
+
+// The element that shows this part of machine; id is a fixed id of index.html.
+function part(machine, id) {
+  return machine.nodes === null ? document.getElementById(id) : machine.nodes.get(id);
+}
+
+function showPart(machine, id, text) {
+  const node = part(machine, id);
+  node.textContent = text;
+  node.hidden = text === "";
+}
+
+// The query that names machine; without an id the server means its only one.
+function workerQuery(machine) {
+  return machine.id === null ? "" : "?worker=" + machine.id;
+}
 
 // The label of a known root kind, else null.
 function rootLabel(kind) {
@@ -525,14 +585,14 @@ async function readJson(response) {
 
 // --- Status bar ---
 
-function renderStatus(status) {
+function renderStatus(machine, status) {
   const brake = status && status.brake;
   if (brake && brake.holding === true) {
     const until = formatTime(brake.until);
-    showMessage("status-brake",
+    showPart(machine, "status-brake",
       Texts.brakeHolding + textFor(BrakeReasons, brake.reason, Fallback) + (until ? Texts.until + until : ""));
   } else {
-    showMessage("status-brake", Texts.brakeOff);
+    showPart(machine, "status-brake", Texts.brakeOff);
   }
 
   const login = (status && status.login) || {};
@@ -540,13 +600,13 @@ function renderStatus(status) {
   if (login.expiresSoon === true) {
     loginText += " " + Texts.expiresSoon + formatTime(login.credentialExpiresAt);
   }
-  showMessage("status-login", loginText);
-  document.getElementById("status-login").classList.toggle("warn",
+  showPart(machine, "status-login", loginText);
+  part(machine, "status-login").classList.toggle("warn",
     login.state === "needs_login" || login.expiresSoon === true);
 
   // One line per root kind with a good or failed poll, a fixed label and the time only through formatClock;
   // with neither, the global line.
-  const rootPolls = document.getElementById("status-root-polls");
+  const rootPolls = part(machine, "status-root-polls");
   rootPolls.replaceChildren();
   const polledRoots = status && status.rootPolls && typeof status.rootPolls === "object" ? status.rootPolls : {};
   const erredRoots = status && status.rootErrors && typeof status.rootErrors === "object" ? status.rootErrors : {};
@@ -563,19 +623,19 @@ function renderStatus(status) {
   }
 
   const error = status && status.lastError;
-  const errorLine = document.getElementById("status-error");
+  const errorLine = part(machine, "status-error");
   if (error && typeof error.code === "string") {
     const at = formatTime(error.at);
-    showMessage("status-error",
+    showPart(machine, "status-error",
       Texts.lastError + textFor(StatusErrors, error.code, ErrorFallback) + (at ? " (" + at + ")" : ""));
     errorLine.classList.add("warn");
   } else {
-    showMessage("status-error", Texts.noError);
+    showPart(machine, "status-error", Texts.noError);
     errorLine.classList.remove("warn");
   }
 
   // Each failed root's poll error, a fixed text per kind and code.
-  const rootErrors = document.getElementById("status-root-errors");
+  const rootErrors = part(machine, "status-root-errors");
   rootErrors.replaceChildren();
   const failedRoots = status && status.rootErrors && typeof status.rootErrors === "object" ? status.rootErrors : {};
   for (const kind of RootKinds) {
@@ -586,7 +646,7 @@ function renderStatus(status) {
     }
   }
 
-  const skipped = document.getElementById("status-skipped");
+  const skipped = part(machine, "status-skipped");
   skipped.replaceChildren();
   for (const skip of Array.isArray(status && status.skipped) ? status.skipped : []) {
     const label = rootLabel(skip.root);
@@ -609,28 +669,38 @@ const ConnectionTexts = {
   compare: "Compare the name and the code with the terminal on that machine. Answer y there only if both are the same.",
   confirm: "Then run the command 'confirm' on a machine that is paired already.",
   notYours: "You didn't start this? Then do nothing. The code ends by itself after 10 minutes.",
+  countOf: " of ",
+  count: " machines are connected.",
+  otherVersion: "A machine with another version of PRWatch tries to connect. Update PRWatch on both machines.",
+  unreadableName: "Machine ",
 };
+
+// What the page says about one machine under a name that is safe to show.
+function machineLine(name, data) {
+  if (data.connected === true) {
+    return name + ConnectionTexts.connected;
+  }
+  const last = formatTime(data.lastConnectedAt);
+  return name + ConnectionTexts.away
+    + (last === "" ? "" : ConnectionTexts.lastConnected + last + ".")
+    + (data.hasState === true ? ConnectionTexts.lastState : ConnectionTexts.noState);
+}
 
 function connectionLine(data) {
   if (typeof data.name !== "string" || !WorkerName.test(data.name)) {
     return ConnectionTexts.noWorker;
   }
-  if (data.connected === true) {
-    return data.name + ConnectionTexts.connected;
-  }
-  const last = formatTime(data.lastConnectedAt);
-  return data.name + ConnectionTexts.away
-    + (last === "" ? "" : ConnectionTexts.lastConnected + last + ".")
-    + (data.hasState === true ? ConnectionTexts.lastState : ConnectionTexts.noState);
+  return machineLine(data.name, data);
 }
 
 function renderPairing(pairing) {
   const block = document.getElementById("pairing");
   if (!pairing || typeof pairing.name !== "string" || !WorkerName.test(pairing.name)
       || typeof pairing.code !== "string" || !PairingCode.test(pairing.code)) {
-    block.replaceChildren();
-    block.hidden = true;
-    block.shown = "";
+    if (block.shown) {
+      block.replaceChildren();
+      block.shown = "";
+    }
     return;
   }
   // Written only on a change: a screen reader reads this region again each time.
@@ -649,12 +719,35 @@ function renderPairing(pairing) {
   }
   lines.push(element("p", "pairing-help", ConnectionTexts.notYours));
   block.replaceChildren(...lines);
-  block.hidden = false;
 }
 
-// True when this page server serves workers on other machines. A page that can't be loaded keeps its line, but never a
-// code.
+// Writes a text only when it differs, so that a screen reader doesn't read a region again.
+function setLine(node, text) {
+  if (node.textContent !== text) {
+    node.textContent = text;
+  }
+}
+
+// The names the page shows for workers, in their order: only a name that WorkerName accepts, and with the first digits
+// of its id when another machine has the same one.
+function shownNames(workers) {
+  const names = workers.map(worker => typeof worker.name === "string" && WorkerName.test(worker.name)
+    ? worker.name : "");
+  return names.map((name, index) => {
+    const short = workers[index].id.slice(0, ShortWorkerId);
+    if (name === "") {
+      return ConnectionTexts.unreadableName + short;
+    }
+    const same = names.filter(other => other.toLowerCase() === name.toLowerCase());
+    return same.length > 1 ? name + " (" + short + ")" : name;
+  });
+}
+
+// Asks for the paired machines and shows them. True when the server answered; false keeps the lines and the machines,
+// but never a code; null when a newer question overtook this one.
 async function loadConnection() {
+  connectionAsks += 1;
+  const ask = connectionAsks;
   let data = null;
   try {
     const response = await authFetch(ConnectionRoute, { cache: "no-store" });
@@ -662,21 +755,328 @@ async function loadConnection() {
   } catch {
     data = null;
   }
+  if (ask !== connectionAsks) {
+    return null;
+  }
   if (!data) {
     renderPairing(null);
     return false;
   }
   const remote = data.remote === true;
   remoteWorker = remote;
-  const line = document.getElementById("connection-line");
-  document.getElementById("connection").hidden = !remote;
-  const text = remote ? connectionLine(data) : "";
-  if (line.textContent !== text) {
-    line.textContent = text;
+  // A server from before several machines sends no list: one machine, and no id.
+  const listed = remote && Array.isArray(data.workers);
+  const workers = (listed ? data.workers : [])
+    .filter(worker => worker && typeof worker.id === "string" && WorkerId.test(worker.id));
+  showMachines(workers, shownNames(workers));
+  renderPaired(listed);
+
+  const connected = workers.filter(worker => worker.connected === true).length;
+  let text = "";
+  if (several()) {
+    text = String(connected) + ConnectionTexts.countOf + String(workers.length) + ConnectionTexts.count;
+    machines.forEach((machine, index) => {
+      const line = part(machine, "connection-line");
+      setLine(line, machineLine(machine.name, workers[index]));
+      line.classList.toggle("warn", workers[index].connected !== true);
+      machine.noData = workers[index].connected !== true && workers[index].hasState !== true;
+    });
+  } else if (remote) {
+    text = connectionLine(data);
+    machines[0].noData = text === ConnectionTexts.noWorker || (data.connected !== true && data.hasState !== true);
   }
-  line.classList.toggle("warn", remote && data.connected !== true);
+  document.getElementById("connection").classList.toggle("connection-filled", remote);
+  const line = document.getElementById("connection-line");
+  setLine(line, text);
+  line.classList.toggle("warn", remote && (several() ? connected < workers.length : data.connected !== true));
+  setLine(document.getElementById("other-version"),
+    remote && typeof data.otherVersionAt === "string" ? ConnectionTexts.otherVersion : "");
   renderPairing(remote ? data.pairing : null);
-  return remote;
+  // The connection line says that there is no data: no other line says so too, or that it is loading.
+  for (const machine of machines) {
+    if (machine.noData) {
+      showPart(machine, "home-status", "");
+    }
+  }
+  return true;
+}
+
+// --- The machines' blocks ---
+
+const MachineTexts = {
+  confirmAllOff: "Tap again to turn all off",
+  warnAllOff: "This turns every connected machine off; a review that runs finishes. Each machine can be switched on again only on its own page.",
+  turningOff: "Turning all machines off…",
+  allOff: "All machines are off.",
+  allOffFailed: "Can't tell whether the machines were turned off. Any of them may still start reviews. Try again.",
+  stillStarts: " It may still start reviews.",
+  remove: "Remove ",
+  confirmRemove: "Tap again to remove ",
+  warnRemove: " goes on reviewing until PRWatch restarts there, so turn it off first.",
+  warnRemoveLast: " It is the last paired machine: the next one to pair needs no confirmation.",
+  removed: " was removed.",
+};
+
+// What became of a machine that isn't off after "Turn all off".
+const OffResults = {
+  not_connected: " isn't connected, so nothing was sent to it.",
+  no_answer: " didn't answer.",
+  failed: " could not be turned off.",
+};
+const OffFallback = " could not be turned off.";
+
+// The fixed texts of the remove route's error codes.
+const RemoveErrors = {
+  unknown_worker: "This machine isn't paired any more.",
+  not_saved: "PRWatch could not save the list of machines, so the machine wasn't removed. Try again.",
+  workers_unknown: "PRWatch can't read its list of machines (workers.json), so the machine wasn't removed.",
+};
+
+// The page's own elements that each of several machines gets a copy of, in this order.
+const BlockParts = ["limits", "status-bar", "switch-row", "switch-error", "request-error", "prs"];
+
+// Gives machine a block of its own, not yet on the page: a copy of the page's elements without their ids.
+function makeBlock(machine) {
+  const nodes = new Map();
+  const block = element("section", "machine");
+  nodes.set("machine-name", element("h2", "machine-name"));
+  nodes.set("connection-line", element("p", "connection-line"));
+  nodes.set("home-status", element("p", "status", Texts.loading));
+  block.append(...nodes.values());
+  for (const id of BlockParts) {
+    const copy = document.getElementById(id).cloneNode(true);
+    for (const node of [copy, ...copy.querySelectorAll("[id]")]) {
+      nodes.set(node.id, node);
+      node.removeAttribute("id");
+    }
+    copy.hidden = false;
+    block.append(copy);
+  }
+  // Only the page's own lines are live regions: several headlines would be read one after the other.
+  nodes.get("limits-headline").removeAttribute("role");
+  blockCount += 1;
+  nodes.get("enabled").id = "enabled-" + String(blockCount);
+  nodes.get("enabled-label").htmlFor = nodes.get("enabled").id;
+  nodes.get("enabled").addEventListener("change", () => toggleEnabled(machine));
+  machine.nodes = nodes;
+  machine.block = block;
+}
+
+// Empties machine's elements, so that nothing of another machine or of an older layout stays; its switch and its error
+// lines are its own.
+function clearParts(machine, switchError, requestError) {
+  const headline = part(machine, "limits-headline");
+  headline.textContent = Texts.loading;
+  headline.classList.remove("limits-ready", "warn");
+  renderLimitsBrakes(machine, []);
+  renderLimitsBlockers(machine, []);
+  for (const id of ["status-brake", "status-login", "status-error"]) {
+    showPart(machine, id, "");
+    part(machine, id).classList.remove("warn");
+  }
+  for (const id of ["status-root-polls", "status-root-errors", "status-skipped", "prs"]) {
+    part(machine, id).replaceChildren();
+  }
+  part(machine, "enabled").checked = machine.settings !== null && machine.settings.enabled === true;
+  part(machine, "enabled").disabled = machine.nodes !== null && machine.settings === null;
+  showPart(machine, "switch-error", switchError);
+  showPart(machine, "request-error", requestError);
+}
+
+// Moves machine to a block of its own, or to the page's elements. One that was on the page before (known) keeps its
+// error lines.
+function placeMachine(machine, ownBlock, known) {
+  const errors = ["switch-error", "request-error"].map(id => known ? part(machine, id).textContent : "");
+  if (ownBlock) {
+    makeBlock(machine);
+  } else {
+    machine.nodes = null;
+    machine.block = null;
+  }
+  clearParts(machine, ...errors);
+}
+
+// Takes a machine that isn't paired any more off the page. Its error stays readable, and an answer that still comes
+// writes into elements that nobody sees.
+function dropMachine(machine) {
+  const ids = ["request-error", "switch-error"].map(id => part(machine, id).textContent);
+  if (machine === chosen) {
+    ids.push(document.getElementById("settings-error").textContent);
+  }
+  const error = ids.find(text => text !== "");
+  if (error) {
+    showMessage("machines-error", (machine.name === "" ? "" : machine.name + ": ") + error);
+  }
+  if (armed !== null && armed.machine === machine) {
+    disarm();
+  }
+  if (machine.nodes === null) {
+    makeBlock(machine);
+    clearParts(machine, "", "");
+  } else {
+    machine.block.remove();
+  }
+}
+
+// Puts the paired machines on the page. One uses the page's own elements, several get a block each; a machine that stays
+// keeps its block, its armed button and what was typed.
+function showMachines(workers, names) {
+  const before = machines;
+  const ids = workers.length === 0 ? [null] : workers.map(worker => worker.id);
+  const next = ids.map(id => before.find(machine => machine.id === id) || newMachine(id));
+  for (const machine of before.filter(one => !next.includes(one))) {
+    dropMachine(machine);
+  }
+  machines = next;
+  const list = document.getElementById("machines");
+  for (const [index, machine] of next.entries()) {
+    machine.name = names[index] || "";
+    const known = before.includes(machine);
+    if (!known || (machine.nodes !== null) !== several()) {
+      placeMachine(machine, several(), known);
+    }
+    if (several()) {
+      setLine(part(machine, "machine-name"), machine.name);
+      setLine(part(machine, "enabled-label"), Texts.watchOn + machine.name);
+    }
+  }
+  for (const id of BlockParts) {
+    const own = document.getElementById(id);
+    own.hidden = several() || (own.classList.contains("error") && own.textContent === "");
+  }
+  list.hidden = !several();
+  const blocks = several() ? next.map(machine => machine.block) : [];
+  if (blocks.length !== list.children.length || blocks.some((block, index) => list.children[index] !== block)) {
+    list.replaceChildren(...blocks);
+  }
+  document.getElementById("all-off").hidden = !several();
+  if (!machines.includes(chosen)) {
+    choose(machines[0]);
+  }
+  fillMachineChoice();
+}
+
+// The choice of machine above the settings form; its options change only with the machines.
+function fillMachineChoice() {
+  document.getElementById("settings-choice").hidden = !several();
+  const select = document.getElementById("settings-machine");
+  const shown = JSON.stringify(several() ? machines.map(machine => [machine.id, machine.name]) : []);
+  if (select.dataset.shown !== shown) {
+    select.dataset.shown = shown;
+    select.replaceChildren(...(several() ? machines : []).map(machine => {
+      const option = element("option", "", machine.name);
+      option.value = machine.id;
+      return option;
+    }));
+  }
+  if (several()) {
+    select.value = chosen.id;
+  }
+  showSaveLabel();
+}
+
+// The paired machines in Settings, each with its Remove; written only on a change, so an armed button stays.
+function renderPaired(listed) {
+  const paired = listed ? machines.filter(machine => machine.id !== null) : [];
+  document.getElementById("paired").hidden = paired.length === 0
+    && document.getElementById("paired-note").textContent === "";
+  const list = document.getElementById("paired-list");
+  const shown = JSON.stringify(paired.map(machine => [machine.id, machine.name]));
+  if (list.dataset.shown === shown) {
+    return;
+  }
+  list.dataset.shown = shown;
+  if (armedControl !== null && armedControl.note.id === "paired-note") {
+    disarm();
+  }
+  list.replaceChildren(...paired.map(machine => {
+    const item = element("li", "paired-machine");
+    item.append(element("span", "paired-name", machine.name));
+    const button = element("button", "action action-cancel", MachineTexts.remove + machine.name);
+    button.type = "button";
+    askFirst(button, document.getElementById("paired-note"), MachineTexts.confirmRemove + machine.name,
+      () => machine.name + MachineTexts.warnRemove + (several() ? "" : MachineTexts.warnRemoveLast),
+      () => removeMachine(machine, button));
+    item.append(button);
+    return item;
+  }));
+}
+
+function postOptions(body) {
+  return {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+}
+
+async function removeMachine(machine, button) {
+  const note = document.getElementById("paired-note");
+  showMessage("paired-error", "");
+  showMessage("machines-error", "");
+  button.disabled = true;
+  let response;
+  try {
+    response = await authFetch(RemoveWorkerRoute, postOptions({ worker: machine.id }));
+  } catch {
+    button.disabled = false;
+    if (!tokenViewShown()) {
+      showMessage("paired-error", NetworkError);
+    }
+    return;
+  }
+  button.disabled = false;
+  if (response.ok) {
+    note.replaceChildren(element("p", "", machine.name + MachineTexts.removed));
+  } else {
+    const error = await readJson(response);
+    showMessage("paired-error", textFor(RemoveErrors, error && error.error, ErrorFallback));
+  }
+  await refresh();
+}
+
+// The lines after "Turn all off": each machine that isn't off by name, or that all are.
+function offLines(data) {
+  const answers = (data && Array.isArray(data.workers) ? data.workers : [])
+    .filter(worker => worker && typeof worker.id === "string" && WorkerId.test(worker.id));
+  if (answers.length === 0) {
+    return [MachineTexts.allOffFailed];
+  }
+  const names = shownNames(answers);
+  const lines = answers.map((worker, index) => worker.result === "off" ? ""
+    : names[index] + textFor(OffResults, worker.result, OffFallback) + MachineTexts.stillStarts)
+    .filter(line => line !== "");
+  return lines.length === 0 ? [MachineTexts.allOff] : lines;
+}
+
+async function turnAllOff() {
+  const button = document.getElementById("all-off-button");
+  const note = document.getElementById("all-off-note");
+  button.disabled = true;
+  note.replaceChildren(element("p", "", MachineTexts.turningOff));
+  let data = null;
+  try {
+    const response = await authFetch(AllOffRoute, postOptions({}));
+    data = response.ok ? await readJson(response) : null;
+  } catch {
+    data = null;
+  }
+  button.disabled = false;
+  note.replaceChildren(...offLines(data).map(line => element("p", "", line)));
+  for (const worker of data && Array.isArray(data.workers) ? data.workers : []) {
+    const machine = machines.find(one => worker && one.id === worker.id);
+    if (machine && worker.result === "off") {
+      part(machine, "enabled").checked = false;
+      if (machine.settings !== null) {
+        machine.settings.enabled = false;
+      }
+    }
+  }
+  for (const machine of machines) {
+    machine.again = true;
+  }
+  await refresh();
 }
 
 // --- Limits panel ---
@@ -733,8 +1133,8 @@ function limitAmount(reason, value, threshold) {
   return limit ? current + LimitTexts.of + limit : current;
 }
 
-function renderLimitsHeadline(headline) {
-  const node = document.getElementById("limits-headline");
+function renderLimitsHeadline(machine, headline) {
+  const node = part(machine, "limits-headline");
   const state = headline && typeof headline.state === "string" ? headline.state : "";
   let text = textFor(LimitStates, state, LimitTexts.unknown);
   if (state === "brake") {
@@ -748,8 +1148,8 @@ function renderLimitsHeadline(headline) {
   node.classList.toggle("warn", state !== "ready" && state !== "running" && state !== "off");
 }
 
-function renderLimitsBrakes(brakes) {
-  const list = document.getElementById("limits-brakes");
+function renderLimitsBrakes(machine, brakes) {
+  const list = part(machine, "limits-brakes");
   list.replaceChildren();
   for (const brake of Array.isArray(brakes) ? brakes : []) {
     if (!brake || !Object.prototype.hasOwnProperty.call(LimitBrakes, brake.reason)) {
@@ -795,8 +1195,8 @@ function blockerText(blocker) {
   }
 }
 
-function renderLimitsBlockers(blockers) {
-  const list = document.getElementById("limits-blockers");
+function renderLimitsBlockers(machine, blockers) {
+  const list = part(machine, "limits-blockers");
   list.replaceChildren();
   for (const blocker of Array.isArray(blockers) ? blockers : []) {
     const text = blockerText(blocker);
@@ -808,59 +1208,60 @@ function renderLimitsBlockers(blockers) {
 }
 
 // A failed load: no stale "Ready", only a fixed text and empty lists.
-function renderLimitsFailed() {
-  const node = document.getElementById("limits-headline");
+function renderLimitsFailed(machine) {
+  const node = part(machine, "limits-headline");
   node.textContent = LimitTexts.stale;
   node.classList.remove("limits-ready", "warn");
-  renderLimitsBrakes([]);
-  renderLimitsBlockers([]);
+  renderLimitsBrakes(machine, []);
+  renderLimitsBlockers(machine, []);
 }
 
-function renderLimits(limits) {
-  renderLimitsHeadline(limits && limits.headline);
-  renderLimitsBrakes(limits && limits.brakes);
-  renderLimitsBlockers(limits && limits.blockers);
+function renderLimits(machine, limits) {
+  renderLimitsHeadline(machine, limits && limits.headline);
+  renderLimitsBrakes(machine, limits && limits.brakes);
+  renderLimitsBlockers(machine, limits && limits.blockers);
 }
 
-// True when a load of the running refresh was refused because no review worker is connected.
-let workerMissing = false;
-
-async function noteRefusal(response) {
+// Remembers why a load of machine was refused: its worker isn't connected, or the server doesn't know which one is meant.
+async function noteRefusal(machine, response) {
   const error = await readJson(response);
-  if (error && error.error === "worker_not_running") {
-    workerMissing = true;
+  const code = error && error.error;
+  if (code === "worker_not_running") {
+    machine.missing = true;
+  } else if (code === "worker_required" || code === "unknown_worker") {
+    machine.unlisted = true;
   }
 }
 
-async function loadLimits() {
+async function loadLimits(machine) {
   let response;
   try {
-    response = await authFetch(LimitsRoute, { cache: "no-store" });
+    response = await authFetch(LimitsRoute + workerQuery(machine), { cache: "no-store" });
   } catch {
-    renderLimitsFailed();
+    renderLimitsFailed(machine);
     return false;
   }
   if (!response.ok) {
-    await noteRefusal(response);
-    renderLimitsFailed();
+    await noteRefusal(machine, response);
+    renderLimitsFailed(machine);
     return false;
   }
-  renderLimits(await readJson(response));
+  renderLimits(machine, await readJson(response));
   return true;
 }
 
-async function loadStatus() {
+async function loadStatus(machine) {
   let response;
   try {
-    response = await authFetch(StatusRoute, { cache: "no-store" });
+    response = await authFetch(StatusRoute + workerQuery(machine), { cache: "no-store" });
   } catch {
     return false;
   }
   if (!response.ok) {
-    await noteRefusal(response);
+    await noteRefusal(machine, response);
     return false;
   }
-  renderStatus(await readJson(response));
+  renderStatus(machine, await readJson(response));
   return true;
 }
 
@@ -929,8 +1330,8 @@ function runText(run) {
 }
 
 // Posts a tap to its route: only the rendered row's root, project, number and head (Consent adds consent: true, Review
-// consent: false).
-function sendRequest(action, body) {
+// consent: false). The address names the row's machine.
+function sendRequest(action, body, machine) {
   const options = {
     method: "POST",
     cache: "no-store",
@@ -938,34 +1339,35 @@ function sendRequest(action, body) {
     body: JSON.stringify(body),
   };
   if (action === "merge") {
-    return authFetch(MergeRoute, options);
+    return authFetch(MergeRoute + workerQuery(machine), options);
   }
   if (action === "cancel") {
-    return authFetch(CancelRoute, options);
+    return authFetch(CancelRoute + workerQuery(machine), options);
   }
-  return authFetch(ReviewRoute, options);
+  return authFetch(ReviewRoute + workerQuery(machine), options);
 }
 
-// The PR the user just tapped, until its row shows the "requested" line, a new head or is gone.
-let sent = null;
-
+// True for the PR the user just tapped on this machine, until its row shows the "requested" line, a new head or is gone.
 function isSent(pr) {
+  const sent = pr.machine.sent;
   return sent !== null && sent.root === pr.root && sent.project === pr.project && sent.number === pr.number
     && sent.headSha === pr.headSha;
 }
 
-function clearSentIfDone(prs) {
-  if (sent === null) {
+function clearSentIfDone(machine, prs) {
+  if (machine.sent === null) {
     return;
   }
   const match = prs.find(isSent);
   if (!match || match.request) {
-    sent = null;
+    machine.sent = null;
   }
 }
 
 async function tap(action, pr) {
-  showMessage("request-error", "");
+  const machine = pr.machine;
+  showMessage("machines-error", "");
+  showPart(machine, "request-error", "");
   const body = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };
   if (action === "consent") {
     body.consent = true;
@@ -974,19 +1376,20 @@ async function tap(action, pr) {
   }
   let response;
   try {
-    response = await sendRequest(action, body);
+    response = await sendRequest(action, body, machine);
   } catch {
     if (!tokenViewShown()) {
-      showMessage("request-error", NetworkError);
+      showPart(machine, "request-error", NetworkError);
     }
     return;
   }
   if (!response.ok) {
     const error = await readJson(response);
-    showMessage("request-error", refusalText(textFor(RequestErrors, error && error.error, ErrorFallback)));
+    showPart(machine, "request-error", refusalText(textFor(RequestErrors, error && error.error, ErrorFallback)));
   } else {
-    sent = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };
+    machine.sent = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };
   }
+  machine.again = true;
   await refresh();
 }
 
@@ -1010,8 +1413,8 @@ function confirmMerge(release) {
 }
 
 function armedForPr(action, pr) {
-  return armed !== null && armed.root === pr.root && armed.project === pr.project && armed.number === pr.number
-    && armed.action === action;
+  return armed !== null && armed.machine === pr.machine && armed.root === pr.root && armed.project === pr.project
+    && armed.number === pr.number && armed.action === action;
 }
 
 function armedFor(action, pr) {
@@ -1020,6 +1423,7 @@ function armedFor(action, pr) {
 
 // Ends the armed window: clears the state and the timer, and redraws the button unarmed if it is still shown.
 function disarm() {
+  disarmControl();
   if (armTimer !== null) {
     clearTimeout(armTimer);
     armTimer = null;
@@ -1033,6 +1437,37 @@ function disarm() {
   }
   armed = null;
   armedButton = null;
+}
+
+// Ends the armed window of Remove or "Turn all off": its first label is back and its warning is gone.
+function disarmControl() {
+  if (armedControl === null) {
+    return;
+  }
+  const control = armedControl;
+  armedControl = null;
+  clearTimeout(control.timer);
+  control.button.classList.remove("armed");
+  control.button.textContent = control.label;
+  control.note.replaceChildren();
+}
+
+// Makes button act on its second tap within ArmSeconds; the first one shows confirm on it and the warning in note.
+function askFirst(button, note, confirm, warning, act) {
+  const label = button.textContent;
+  button.addEventListener("click", () => {
+    if (armedControl !== null && armedControl.button === button && Date.now() < armedControl.until) {
+      disarm();
+      act();
+      return;
+    }
+    disarm();
+    button.classList.add("armed");
+    button.textContent = confirm;
+    note.replaceChildren(element("p", "", warning()));
+    armedControl = { button: button, label: label, note: note, until: Date.now() + ArmSeconds * 1000,
+      timer: setTimeout(disarm, ArmSeconds * 1000) };
+  });
 }
 
 function actionButton(action, pr) {
@@ -1061,8 +1496,8 @@ function actionButton(action, pr) {
     // Consent and Merge need a second tap that names the head, within ArmSeconds of the first.
     if (!armedFor(action, pr)) {
       disarm();
-      armed = { root: pr.root, project: pr.project, number: pr.number, action: action, headSha: pr.headSha,
-        release: pr.release === true, until: Date.now() + ArmSeconds * 1000 };
+      armed = { machine: pr.machine, root: pr.root, project: pr.project, number: pr.number, action: action,
+        headSha: pr.headSha, release: pr.release === true, until: Date.now() + ArmSeconds * 1000 };
       armedButton = button;
       button.dataset.armed = "yes";
       button.classList.add("armed");
@@ -1260,13 +1695,14 @@ function prRow(pr) {
   return row;
 }
 
-function renderPrs(body) {
-  const list = document.getElementById("prs");
+function renderPrs(machine, body) {
+  const list = part(machine, "prs");
   list.replaceChildren();
   const prs = (body && Array.isArray(body.prs) ? body.prs : [])
     .filter(pr => pr && rootLabel(pr.root) !== null && typeof pr.project === "string" && Number.isInteger(pr.number)
-      && typeof pr.headSha === "string" && Sha.test(pr.headSha));
-  clearSentIfDone(prs);
+      && typeof pr.headSha === "string" && Sha.test(pr.headSha))
+    .map(pr => ({ ...pr, machine: machine }));
+  clearSentIfDone(machine, prs);
   if (prs.length === 0) {
     list.append(element("p", "empty", Texts.noPrs));
     return;
@@ -1288,18 +1724,18 @@ function renderPrs(body) {
   }
 }
 
-async function loadPrs() {
+async function loadPrs(machine) {
   let response;
   try {
-    response = await authFetch(PrsRoute, { cache: "no-store" });
+    response = await authFetch(PrsRoute + workerQuery(machine), { cache: "no-store" });
   } catch {
     return false;
   }
   if (!response.ok) {
-    await noteRefusal(response);
+    await noteRefusal(machine, response);
     return false;
   }
-  renderPrs(await readJson(response));
+  renderPrs(machine, await readJson(response));
   return true;
 }
 
@@ -1327,7 +1763,6 @@ function clearFieldErrors() {
     }
   }
   showMessage("settings-error", "");
-  showMessage("switch-error", "");
 }
 
 function fillOptions(select, names, selected, emptyLabel) {
@@ -1354,9 +1789,47 @@ function showPath(name, path) {
     typeof path === "string" && path !== "" ? path : Texts.pathNotSet;
 }
 
+// Keeps machine's settings and shows them on its switch, and in the form only while it is the chosen one.
+function showSettings(machine, view) {
+  machine.settings = view;
+  machine.settingsFailure = "";
+  part(machine, "enabled").checked = view.enabled === true;
+  part(machine, "enabled").disabled = false;
+  if (machine === chosen) {
+    if (loadedSettings === null) {
+      showMessage("settings-status", "");
+    }
+    fillSettings(view);
+  }
+}
+
+// Shows machine's settings in the form, or an empty one until they are loaded.
+function choose(machine) {
+  chosen = machine;
+  clearFieldErrors();
+  fillSettings(machine.settings === null ? {} : machine.settings);
+  loadedSettings = machine.settings;
+  showMessage("settings-status", several() && machine.settings === null ? Texts.loading : "");
+  showSaveLabel();
+}
+
+function showSaveLabel() {
+  document.getElementById("settings-save").textContent = several() ? Texts.saveOf + chosen.name : Texts.save;
+}
+
+function chooseFromList() {
+  const id = document.getElementById("settings-machine").value;
+  const machine = machines.find(one => one.id === id);
+  if (machine && machine !== chosen) {
+    choose(machine);
+    if (machine.settings === null) {
+      loadInTurn(machine);
+    }
+  }
+}
+
 function fillSettings(view) {
   loadedSettings = view;
-  document.getElementById("enabled").checked = view.enabled === true;
   showPath("claudePath", view.claudePath);
   for (const name of NumberFields) {
     field(name).value = typeof view[name] === "number" ? String(view[name]) : "";
@@ -1436,27 +1909,38 @@ function errorFor(name) {
   return null;
 }
 
-// Shows the fixed texts of a failed settings POST.
-async function showSettingsError(response, messageId) {
+// Shows the fixed texts of a failed settings POST at machine: a refused Save in the form while that machine is still the
+// chosen one, else at its switch.
+async function showSettingsError(machine, response, messageId) {
   const error = await readJson(response);
   const code = error && error.error;
   const fields = error && Array.isArray(error.fields) ? error.fields : [];
-  showMessage(messageId, refusalText(textFor(SettingsErrors, code, ErrorFallback)));
+  const text = refusalText(textFor(SettingsErrors, code, ErrorFallback));
+  const inForm = machine === chosen;
+  if (inForm && messageId === "settings-error") {
+    showMessage("settings-error", text);
+  } else {
+    showPart(machine, "switch-error", text);
+  }
+  if (code === "worker_required" || code === "unknown_worker") {
+    await refresh();
+    return;
+  }
   if (code !== "invalid_settings") {
     return;
   }
   for (const name of fields) {
     const target = errorFor(name);
     if (name === "enabled" && messageId === "switch-error") {
-      showMessage("switch-error", SettingsFieldErrors.enabled);
-    } else if (target) {
+      showPart(machine, "switch-error", SettingsFieldErrors.enabled);
+    } else if (target && inForm) {
       showMessage(target.id, target.text);
     }
   }
 }
 
-function postSettings(changes) {
-  return authFetch(SettingsRoute, {
+function postSettings(machine, changes) {
+  return authFetch(SettingsRoute + workerQuery(machine), {
     method: "POST",
     cache: "no-store",
     headers: { "Content-Type": "application/json" },
@@ -1466,10 +1950,13 @@ function postSettings(changes) {
 
 async function saveSettings(event) {
   event.preventDefault();
+  const machine = chosen;
   clearFieldErrors();
+  showPart(machine, "switch-error", "");
+  showMessage("machines-error", "");
   showMessage("settings-status", "");
   if (loadedSettings === null) {
-    showMessage("settings-error", settingsFailure || NetworkError);
+    showMessage("settings-error", machine.settingsFailure || NetworkError);
     return;
   }
   const values = formValues();
@@ -1497,78 +1984,105 @@ async function saveSettings(event) {
   }
   let response;
   try {
-    response = await postSettings(changes);
+    response = await postSettings(machine, changes);
   } catch {
     if (!tokenViewShown()) {
-      showMessage("settings-error", NetworkError);
-    }
-    return;
-  }
-  if (!response.ok) {
-    await showSettingsError(response, "settings-error");
-    return;
-  }
-  const view = await readJson(response);
-  if (view) {
-    fillSettings(view);
-  }
-  showMessage("settings-status", Texts.saved);
-  await loadStatus();
-}
-
-// The switch posts only {"enabled": <bool>}; on an error it flips back.
-async function toggleEnabled() {
-  const box = document.getElementById("enabled");
-  const enabled = box.checked;
-  clearFieldErrors();
-  box.disabled = true;
-  let response;
-  try {
-    response = await postSettings({ enabled: enabled });
-  } catch {
-    box.checked = !enabled;
-    box.disabled = false;
-    if (!tokenViewShown()) {
-      showMessage("switch-error", NetworkError);
-    }
-    return;
-  }
-  box.disabled = false;
-  if (!response.ok) {
-    box.checked = !enabled;
-    await showSettingsError(response, "switch-error");
-    return;
-  }
-  const view = await readJson(response);
-  if (view) {
-    fillSettings(view);
-  }
-  await loadStatus();
-}
-
-// Why the settings are not loaded yet ("" otherwise): the next good refresh then loads them.
-let settingsFailure = "";
-
-async function loadSettings() {
-  let response;
-  try {
-    response = await authFetch(SettingsRoute, { cache: "no-store" });
-  } catch {
-    settingsFailure = NetworkError;
-    return;
-  }
-  const view = await readJson(response);
-  if (response.ok && view) {
-    settingsFailure = "";
-    fillSettings(view);
-    // A Save or switch tap refused for the missing worker no longer applies.
-    for (const id of ["settings-error", "switch-error"]) {
-      if ([WorkerNotRunning, WorkerAway].includes(document.getElementById(id).textContent)) {
-        showMessage(id, "");
+      if (machine === chosen) {
+        showMessage("settings-error", NetworkError);
+      } else {
+        showPart(machine, "switch-error", NetworkError);
       }
     }
+    return;
+  }
+  if (!response.ok) {
+    await showSettingsError(machine, response, "settings-error");
+    return;
+  }
+  const view = await readJson(response);
+  if (view) {
+    showSettings(machine, view);
+  }
+  if (machine === chosen) {
+    showMessage("settings-status", Texts.saved);
+  }
+  await loadStatusAgain(machine);
+}
+
+// The switch posts only {"enabled": <bool>} to its own machine; on an error it flips back.
+async function toggleEnabled(machine) {
+  const enabled = part(machine, "enabled").checked;
+  if (machine === chosen) {
+    clearFieldErrors();
+  }
+  showPart(machine, "switch-error", "");
+  showMessage("machines-error", "");
+  part(machine, "enabled").disabled = true;
+  let response;
+  try {
+    response = await postSettings(machine, { enabled: enabled });
+  } catch {
+    part(machine, "enabled").checked = !enabled;
+    part(machine, "enabled").disabled = false;
+    if (!tokenViewShown()) {
+      showPart(machine, "switch-error", NetworkError);
+    }
+    return;
+  }
+  part(machine, "enabled").disabled = false;
+  if (!response.ok) {
+    part(machine, "enabled").checked = !enabled;
+    await showSettingsError(machine, response, "switch-error");
+    return;
+  }
+  const view = await readJson(response);
+  if (view) {
+    showSettings(machine, view);
+  }
+  await loadStatusAgain(machine);
+}
+
+// The status after a change. With several machines it takes its turn: each has one load open at a time.
+async function loadStatusAgain(machine) {
+  if (several()) {
+    machine.again = true;
+    await loadInTurn(machine);
   } else {
-    settingsFailure = textFor(SettingsErrors, view && view.error, NetworkError);
+    await loadStatus(machine);
+  }
+}
+
+// machine.settingsFailure says why the settings are not loaded yet ("" otherwise): the next good refresh then loads them.
+async function loadSettings(machine) {
+  let response;
+  let view = null;
+  try {
+    response = await authFetch(SettingsRoute + workerQuery(machine), { cache: "no-store" });
+    view = await readJson(response);
+  } catch {
+    settingsFailed(machine, NetworkError);
+    return;
+  }
+  if (response.ok && view) {
+    showSettings(machine, view);
+    // A Save or switch tap refused for the missing worker no longer applies.
+    const missing = [WorkerNotRunning, WorkerAway];
+    if (machine === chosen && missing.includes(document.getElementById("settings-error").textContent)) {
+      showMessage("settings-error", "");
+    }
+    if (missing.includes(part(machine, "switch-error").textContent)) {
+      showPart(machine, "switch-error", "");
+    }
+  } else {
+    settingsFailed(machine, textFor(SettingsErrors, view && view.error, NetworkError));
+  }
+}
+
+// Notes why machine's settings didn't load. An empty form for one of several machines says that they aren't there yet.
+function settingsFailed(machine, text) {
+  machine.settingsFailure = text;
+  if (several() && machine === chosen && machine.settings === null) {
+    showMessage("settings-status", Texts.settingsNotLoaded);
   }
 }
 
@@ -1849,28 +2363,101 @@ async function setUpdateInterval() {
 
 // --- Loading and refresh ---
 
+// The status, limits and PRs of machine: true when all three loaded. With several machines one after the other, so each
+// has at most one load open.
+async function loadMachine(machine) {
+  machine.missing = false;
+  machine.unlisted = false;
+  const results = several()
+    ? [await loadLimits(machine), await loadStatus(machine), await loadPrs(machine)]
+    : await Promise.all([loadLimits(machine), loadStatus(machine), loadPrs(machine)]);
+  return results.every(ok => ok);
+}
+
+// Why machine's data didn't load; "" while its connection line says that there is none.
+function failedText(machine) {
+  if (machine.missing && !remoteWorker) {
+    return Texts.workerNotRunning;
+  }
+  if (machine.missing && machine.noData) {
+    return "";
+  }
+  if (several()) {
+    return Texts.machineFailed;
+  }
+  return machine.missing ? Texts.noWorkerData : Texts.unreachable;
+}
+
+// Loads one of several machines, unless its last load still runs. A change meanwhile (again) loads it once more.
+async function loadInTurn(machine) {
+  if (machine.loading) {
+    return;
+  }
+  machine.loading = true;
+  try {
+    do {
+      machine.again = false;
+      const loaded = await loadMachine(machine);
+      if (tokenViewShown()) {
+        return;
+      }
+      if (machine.settings === null || machine.settingsFailure !== "") {
+        await loadSettings(machine);
+      }
+      if (several()) {
+        showPart(machine, "home-status", loaded ? "" : failedText(machine));
+      }
+    } while (machine.again && machines.includes(machine));
+  } finally {
+    machine.loading = false;
+  }
+}
+
+// Loads the only machine: everything at once.
+async function loadOnly(machine) {
+  const first = machine.settings === null && machine.settingsFailure === "";
+  const settings = first ? loadSettings(machine) : null;
+  const loaded = await loadMachine(machine);
+  if (machines.length === 1 && machines[0] === machine) {
+    if (loaded) {
+      showMessage("home-status", "");
+    } else if (!tokenViewShown()) {
+      showMessage("home-status", failedText(machine));
+    }
+  }
+  await settings;
+  if (!first && loaded && machine.settingsFailure !== "") {
+    await loadSettings(machine);
+  }
+}
+
+// Loads machine. When the server doesn't know which one is meant, the list of machines is loaded again, once.
+async function loadAndRelist(machine) {
+  await (several() ? loadInTurn(machine) : loadOnly(machine));
+  if (!machine.unlisted) {
+    machine.relisted = false;
+  } else if (!machine.relisted) {
+    machine.relisted = true;
+    await refresh();
+  }
+}
+
 async function refresh() {
   if (!hasToken() || tokenViewShown()) {
     return;
   }
-  workerMissing = false;
-  const connection = loadConnection();
-  const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);
-  const remote = await connection;
-  const allLoaded = results.every(ok => ok);
-  if (allLoaded) {
-    showMessage("home-status", "");
-  } else if (!tokenViewShown()) {
-    showMessage("home-status", !workerMissing ? Texts.unreachable
-      : remote ? Texts.noWorkerData : Texts.workerNotRunning);
-  }
+  const reached = await loadConnection();
   if (!hasToken() || tokenViewShown()) {
     return;
   }
-  if (allLoaded && settingsFailure !== "") {
-    await loadSettings();
+  // Overtaken by a newer refresh, which loads the machines.
+  if (reached === null) {
+    return;
   }
-  await loadUpdateResult();
+  if (several()) {
+    showMessage("home-status", reached ? "" : Texts.unreachable);
+  }
+  await Promise.all([...machines.map(loadAndRelist), loadUpdateResult()]);
 }
 
 function stopRefresh() {
@@ -1895,8 +2482,13 @@ async function loadHome() {
   }
   showHome();
   showMessage("home-status", Texts.loading);
-  await Promise.all([refresh(), loadSettings(), loadUpdates()]);
+  for (const machine of machines) {
+    machine.settings = null;
+    machine.settingsFailure = "";
+  }
+  // Before the first load is done: a machine that answers slowly doesn't hold up the refresh of the others.
   startRefresh();
+  await Promise.all([refresh(), loadUpdates()]);
 }
 
 function onVisibilityChange() {
@@ -1916,7 +2508,10 @@ function registerServiceWorker() {
   navigator.serviceWorker.register("/sw.js").catch(() => undefined);
 }
 
-document.getElementById("enabled").addEventListener("change", toggleEnabled);
+document.getElementById("enabled").addEventListener("change", () => toggleEnabled(machines[0]));
+document.getElementById("settings-machine").addEventListener("change", chooseFromList);
+askFirst(document.getElementById("all-off-button"), document.getElementById("all-off-note"), MachineTexts.confirmAllOff,
+  () => MachineTexts.warnAllOff, turnAllOff);
 document.getElementById("settings-form").addEventListener("submit", saveSettings);
 document.getElementById("auto-update").addEventListener("change", setAutoUpdate);
 document.getElementById("update-channel").addEventListener("change", setUpdateChannel);

@@ -1,0 +1,735 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using PRWatch.Link;
+using PRWatch.Page;
+
+namespace PRWatch.Tests;
+
+/// <summary>A worker of one of several machines: its state is marked, it records the bytes that reach it, and its
+/// answers can be held at a gate.</summary>
+internal sealed class MachineWorker : IWorkerLink
+{
+    private readonly string marker;
+
+    private int asked;
+
+    public MachineWorker(string marker)
+    {
+        this.marker = marker;
+    }
+
+    public int Asked => Volatile.Read(ref asked);
+
+    public ConcurrentQueue<string> Taps { get; } = new();
+
+    public ConcurrentQueue<string> Changes { get; } = new();
+
+    /// <summary>While set, a question for the state is answered only when it completes.</summary>
+    public Task StateGate { get; set; } = Task.CompletedTask;
+
+    /// <summary>While set, a tap or settings change is answered only when it completes.</summary>
+    public Task TapGate { get; set; } = Task.CompletedTask;
+
+    /// <summary>The error of a settings change; <c>null</c> saves it as switched off.</summary>
+    public string? SettingsError { get; set; }
+
+    public async Task<WorkerState> GetStateAsync()
+    {
+        Interlocked.Increment(ref asked);
+        await StateGate;
+        WorkerState state = LinkSamples.State();
+        PrStatus pr = state.Status.Prs[0] with { Project = marker };
+        SkipStatus skipped = state.Status.Skipped[0] with { Project = marker };
+        RootSettings root = state.Settings.Roots.Claude with { Projects = [marker] };
+        return state with
+        {
+            Status = state.Status with { Prs = [pr], Skipped = [skipped] },
+            Settings = state.Settings with { Roots = state.Settings.Roots with { Claude = root } },
+        };
+    }
+
+    public async Task<RequestAnswer> SubmitRequestAsync(RequestCommand command)
+    {
+        Taps.Enqueue(command.Action + " " + Encoding.UTF8.GetString(command.Body));
+        await TapGate;
+        return new RequestAnswer { Error = RequestErrors.Stale };
+    }
+
+    public async Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
+    {
+        Changes.Enqueue(Encoding.UTF8.GetString(command.Body));
+        await TapGate;
+        return SettingsError is null
+            ? new SettingsAnswer
+            {
+                Saved = LinkSamples.Settings() with { Enabled = false },
+                Roots = LinkSamples.Roots(),
+            }
+            : new SettingsAnswer { Error = SettingsError };
+    }
+}
+
+/// <summary>Several workers on one page server (<c>docs/several-workers.md</c>).</summary>
+public sealed partial class RemoteWorkerTests
+{
+    private const string Off = "{\"enabled\":false}";
+
+    private const string NotRunning = "{\"error\":\"worker_not_running\"}";
+
+    private const string UnknownWorker = "{\"error\":\"unknown_worker\"}";
+
+    private const string Required = "{\"error\":\"worker_required\"}";
+
+    private static readonly string[] StateRoutes =
+        [PrWatchApp.StatusRoute, PrWatchApp.PrsRoute, PrWatchApp.LimitsRoute, PrWatchApp.SettingsRoute];
+
+    private static readonly string[] TapRoutes =
+        [PrWatchApp.ReviewRoute, PrWatchApp.MergeRoute, PrWatchApp.CancelRoute];
+
+    // --- each request reaches its own machine ------------------------------------------------------
+
+    /// <summary>AC-1, AC-2.</summary>
+    [Fact]
+    public async Task TwoMachines_ShowTheirOwnProjects_AndEachRequestReachesOnlyItsOwn()
+    {
+        SaveBoth();
+        MachineWorker studio = new("StudioOnly");
+        MachineWorker laptop = new("LaptopOnly");
+        using WebSocket first = await ConnectAsync(key, "studio", studio);
+        using WebSocket second = await ConnectAsync(otherKey, "laptop", laptop);
+
+        JsonArray machines = (await View())["workers"]!.AsArray();
+        Assert.Equal([("laptop", true, true), ("studio", true, true)],
+            machines.Select(one => ((string)one!["name"]!, (bool)one["connected"]!, (bool)one["hasState"]!)));
+        foreach (string route in new[] { PrWatchApp.StatusRoute, PrWatchApp.PrsRoute, PrWatchApp.SettingsRoute })
+        {
+            string ofStudio = (await SendAsync(HttpMethod.Get, For(route, key))).Body;
+            string ofLaptop = (await SendAsync(HttpMethod.Get, For(route, otherKey))).Body;
+            Assert.Contains("StudioOnly", ofStudio, StringComparison.Ordinal);
+            Assert.DoesNotContain("LaptopOnly", ofStudio, StringComparison.Ordinal);
+            Assert.Contains("LaptopOnly", ofLaptop, StringComparison.Ordinal);
+            Assert.DoesNotContain("StudioOnly", ofLaptop, StringComparison.Ordinal);
+        }
+
+        int laptopAsked = laptop.Asked;
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, For(PrWatchApp.LimitsRoute, key))).Status);
+        Assert.Equal(laptopAsked, laptop.Asked);
+        foreach ((ECDsa with, MachineWorker its, MachineWorker other) in new[]
+        {
+            (key, studio, laptop), (otherKey, laptop, studio),
+        })
+        {
+            int taps = other.Taps.Count;
+            int changes = other.Changes.Count;
+            foreach (string route in TapRoutes)
+            {
+                Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"stale_request\"}"),
+                    await SendAsync(HttpMethod.Post, For(route, with), Tap));
+            }
+
+            Assert.Equal(HttpStatusCode.OK,
+                (await SendAsync(HttpMethod.Post, For(PrWatchApp.SettingsRoute, with), Off)).Status);
+            Assert.Equal(["review " + Tap, "merge " + Tap, "cancel " + Tap], its.Taps);
+            Assert.Equal([Off], its.Changes);
+            Assert.Equal((taps, changes), (other.Taps.Count, other.Changes.Count));
+        }
+    }
+
+    /// <summary>AC-7: with one paired machine the query may be left out.</summary>
+    [Fact]
+    public async Task OneMachine_IsMeantWithAndWithoutItsId()
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
+        MachineWorker studio = new("StudioOnly");
+        using WebSocket socket = await ConnectAsync(key, "studio", studio);
+
+        foreach (string route in StateRoutes)
+        {
+            Assert.Equal(await SendAsync(HttpMethod.Get, For(route, key)), await SendAsync(HttpMethod.Get, route));
+        }
+
+        Assert.Equal(HttpStatusCode.Conflict, (await SendAsync(HttpMethod.Post, PrWatchApp.MergeRoute, Tap)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, PrWatchApp.SettingsRoute, Off)).Status);
+        Assert.Single(studio.Taps);
+        Assert.Single(studio.Changes);
+        JsonNode view = await View();
+        Assert.Equal(["remote", "connected", "name", "lastConnectedAt", "hasState", "pairing", "workers",
+            "otherVersionAt"], view.AsObject().Select(field => field.Key));
+        Assert.Equal(("studio", true), ((string)view["name"]!, (bool)view["connected"]!));
+        Assert.Equal(Id(key), (string)Assert.Single(view["workers"]!.AsArray())!["id"]!);
+    }
+
+    /// <summary>The id is the SHA-256 of the public key's bytes in lower-case hex.</summary>
+    [Fact]
+    public void TheId_IsTheHashOfThePublicKeysBytes()
+    {
+        byte[] bytes = Convert.FromBase64String(RemoteKeys.PublicText(key));
+
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)), Id(key));
+        Assert.Matches("^[0-9a-f]{64}$", Id(key));
+    }
+
+    /// <summary>AC-8: with several paired, one of them connected.</summary>
+    [Fact]
+    public async Task ARequestThatNamesNoPairedMachine_ReachesNoWorker()
+    {
+        SaveBoth();
+        MachineWorker studio = new("StudioOnly");
+        using WebSocket socket = await ConnectAsync(key, "studio", studio);
+        int asked = studio.Asked;
+        string id = Id(key);
+        using ECDsa strange = RemoteKeys.Create();
+        string[] unknown =
+        [
+            "?worker=" + Id(strange), "?worker=", "?worker", "?worker=" + id.ToUpperInvariant(),
+            "?worker=" + id[..63], "?worker=" + id + "0", "?worker=studio", "?worker=%20" + id,
+            "?worker=" + id + "&worker=" + id, "?worker=" + id + "&worker=" + Id(otherKey),
+        ];
+
+        foreach ((HttpMethod method, string route) in Routes())
+        {
+            Assert.Equal((HttpStatusCode.BadRequest, Required), await SendAsync(method, route, Tap));
+            foreach (string query in unknown)
+            {
+                Assert.Equal((HttpStatusCode.NotFound, UnknownWorker), await SendAsync(method, route + query, Tap));
+            }
+        }
+
+        Assert.Equal(asked, studio.Asked);
+        Assert.Empty(studio.Taps);
+        Assert.Empty(studio.Changes);
+    }
+
+    // --- independent machines ----------------------------------------------------------------------
+
+    /// <summary>AC-9: one machine's answer is held while the other is used; an unreadable one ends only its own
+    /// connection.</summary>
+    [Fact]
+    public async Task ASlowOrBrokenMachine_ChangesNothingForTheOther()
+    {
+        SaveBoth();
+        MachineWorker studio = new("StudioOnly");
+        MachineWorker laptop = new("LaptopOnly");
+        using WebSocket first = await ConnectAsync(key, "studio", studio);
+        using WebSocket second = await ConnectAsync(otherKey, "laptop", laptop);
+        TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        studio.StateGate = gate.Task;
+        int asked = studio.Asked;
+        Task<(HttpStatusCode Status, string Body)> held = SendAsync(HttpMethod.Get, For(PrWatchApp.PrsRoute, key));
+        await WatcherRig.WaitFor(() => Task.FromResult(studio.Asked > asked), "the held question");
+
+        Assert.Contains("LaptopOnly", (await SendAsync(HttpMethod.Get, For(PrWatchApp.PrsRoute, otherKey))).Body,
+            StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await SendAsync(HttpMethod.Post, For(PrWatchApp.ReviewRoute, otherKey), Tap)).Status);
+        Assert.False(held.IsCompleted);
+
+        await first.SendAsync("no answer"u8.ToArray(), WebSocketMessageType.Text, true, CancellationToken.None);
+
+        await WaitForMachine(key, connected: false);
+        Assert.Contains("StudioOnly", (await held.WaitAsync(WatcherRig.Bound)).Body, StringComparison.Ordinal);
+        Assert.True((bool)(await Machine(otherKey))!["connected"]!);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await SendAsync(HttpMethod.Post, For(PrWatchApp.ReviewRoute, otherKey), Tap)).Status);
+        gate.SetResult();
+    }
+
+    /// <summary>AC-9: its last state and time stay; nothing goes to the other machine or is kept for later.</summary>
+    [Fact]
+    public async Task AMachineThatIsAway_ShowsItsLastState_AndItsTapsGoNowhere()
+    {
+        SaveBoth();
+        MachineWorker studio = new("StudioOnly");
+        MachineWorker laptop = new("LaptopOnly");
+        using WebSocket first = await ConnectAsync(key, "studio", studio);
+        using WebSocket second = await ConnectAsync(otherKey, "laptop", laptop);
+
+        first.Abort();
+        await WaitForMachine(key, connected: false);
+
+        JsonNode away = (await Machine(key))!;
+        Assert.Equal(factory.Clock.GetUtcNow(), DateTimeOffset.Parse((string)away["lastConnectedAt"]!,
+            System.Globalization.CultureInfo.InvariantCulture));
+        Assert.True((bool)away["hasState"]!);
+        Assert.Contains("StudioOnly", (await SendAsync(HttpMethod.Get, For(PrWatchApp.PrsRoute, key))).Body,
+            StringComparison.Ordinal);
+        foreach (string route in TapRoutes.Append(PrWatchApp.SettingsRoute))
+        {
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, NotRunning),
+                await SendAsync(HttpMethod.Post, For(route, key), Tap));
+        }
+
+        MachineWorker again = new("StudioOnly");
+        using WebSocket back = await ConnectAsync(key, "studio", again);
+        Assert.Empty(studio.Taps.Concat(studio.Changes).Concat(again.Taps).Concat(again.Changes)
+            .Concat(laptop.Taps).Concat(laptop.Changes));
+        Assert.True((bool)(await Machine(otherKey))!["connected"]!);
+    }
+
+    // --- all off -----------------------------------------------------------------------------------
+
+    /// <summary>AC-3, AC-10: one machine each that answers, is away, stays silent and can't save.</summary>
+    [Fact]
+    public async Task AllOff_StopsEveryConnectedMachine_AndNamesTheOthers()
+    {
+        using ECDsa silentKey = RemoteKeys.Create();
+        using ECDsa failingKey = RemoteKeys.Create();
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "answers"),
+            RemoteSamples.Known(otherKey, "Away"), RemoteSamples.Known(silentKey, "silent"),
+            RemoteSamples.Known(failingKey, "fails"));
+        MachineWorker answers = new("A");
+        TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        MachineWorker silent = new("S") { TapGate = gate.Task };
+        MachineWorker fails = new("F") { SettingsError = SettingsErrors.SaveFailed };
+        using WebSocket first = await ConnectAsync(key, "answers", answers);
+        using WebSocket second = await ConnectAsync(silentKey, "silent", silent);
+        using WebSocket third = await ConnectAsync(failingKey, "fails", fails);
+
+        Task<(HttpStatusCode Status, string Body)> turning = SendAsync(HttpMethod.Post, PrWatchApp.AllOffRoute);
+        await WatcherRig.WaitFor(
+            () => Task.FromResult(!answers.Changes.IsEmpty && !silent.Changes.IsEmpty && !fails.Changes.IsEmpty),
+            "the change at each connected machine");
+        Assert.False(turning.IsCompleted);
+        factory.Clock.Advance(TimeSpan.FromSeconds(10));
+        (HttpStatusCode status, string body) = await turning.WaitAsync(WatcherRig.Bound);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(
+            [(Id(key), "answers", "off"), (Id(otherKey), "Away", "not_connected"),
+                (Id(failingKey), "fails", "failed"), (Id(silentKey), "silent", "no_answer")],
+            JsonNode.Parse(body)!["workers"]!.AsArray()
+                .Select(one => ((string)one!["id"]!, (string)one["name"]!, (string)one["result"]!)));
+        Assert.All([answers, silent, fails], worker => Assert.Equal([Off], worker.Changes));
+
+        // Nothing is sent later to the machine that was away.
+        MachineWorker late = new("L");
+        using WebSocket fourth = await ConnectAsync(otherKey, "Away", late);
+        Assert.Empty(late.Changes);
+        gate.SetResult();
+    }
+
+    /// <summary>The new routes need the token and a known host, as every <c>POST</c> route does.</summary>
+    [Theory]
+    [InlineData(PrWatchApp.AllOffRoute)]
+    [InlineData(PrWatchApp.RemoveWorkerRoute)]
+    public async Task TheNewRoutes_NeedTheTokenAndAKnownHost(string route)
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
+        using HttpClient bare = factory.CreateClient();
+        using HttpResponseMessage closed = await bare.PostAsync(route, Json(RemoveBody(key)));
+        using HttpRequestMessage strange = new(HttpMethod.Post, route) { Content = Json(RemoveBody(key)) };
+        strange.Headers.Host = "evil.example";
+        using HttpResponseMessage refused = await client.SendAsync(strange);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, closed.StatusCode);
+        Assert.Equal((HttpStatusCode.MisdirectedRequest, "{\"error\":\"bad_host\"}"),
+            (refused.StatusCode, await refused.Content.ReadAsStringAsync()));
+        Assert.Single(new KnownWorkersFile(factory.DataFolder).Read()!.Value);
+    }
+
+    // --- remove ------------------------------------------------------------------------------------
+
+    /// <summary>AC-4, AC-11.</summary>
+    [Fact]
+    public async Task ARemovedMachine_ConnectsAgainOnlyAfterPairing()
+    {
+        SaveBoth();
+        MachineWorker studio = new("StudioOnly");
+        MachineWorker laptop = new("LaptopOnly");
+        using WebSocket first = await ConnectAsync(key, "studio", studio);
+        using WebSocket second = await ConnectAsync(otherKey, "laptop", laptop);
+
+        Assert.Equal((HttpStatusCode.OK, "{\"id\":\"" + Id(key) + "\"}"), await RemoveAsync(key));
+
+        Assert.Equal([RemoteKeys.PublicText(otherKey)],
+            new KnownWorkersFile(factory.DataFolder).Read()!.Value.Select(worker => worker.Key));
+        Assert.Null(await Machine(key));
+        Assert.True((bool)(await Machine(otherKey))!["connected"]!);
+        await AssertUnknownAsync(key);
+        Assert.Equal((HttpStatusCode.NotFound, UnknownWorker),
+            await SendAsync(HttpMethod.Get, For(PrWatchApp.PrsRoute, key)));
+        Assert.Equal((HttpStatusCode.NotFound, UnknownWorker), await RemoveAsync(key));
+
+        using WebSocket pairing = await PairAsync(key, "studio", FirstCode);
+        Assert.Equal(RemoteStates.Waiting, (await ReplyAsync(pairing, FirstCode, yes: true))!.State);
+        (WebSocket confirm, _) = await ProveAsync(otherKey, "laptop", RemotePurposes.Confirm);
+        Assert.Equal(RemoteStates.Paired, (await ReplyAsync(confirm, FirstCode, yes: true))!.State);
+        confirm.Dispose();
+        JsonNode paired = (await Machine(key))!;
+        Assert.Equal((false, false), ((bool)paired["connected"]!, (bool)paired["hasState"]!));
+        using WebSocket back = await ConnectAsync(key, "studio", studio);
+    }
+
+    /// <summary>AC-11: the wait for a tap ends without an answer, and a late state brings nothing back.</summary>
+    [Fact]
+    public async Task Remove_EndsAWaitingTap_AndALateStateBringsNothingBack()
+    {
+        SaveBoth();
+        TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        MachineWorker studio = new("StudioOnly");
+        using WebSocket socket = await ConnectAsync(key, "studio", studio);
+        studio.TapGate = gate.Task;
+        Task<(HttpStatusCode Status, string Body)> tap =
+            SendAsync(HttpMethod.Post, For(PrWatchApp.MergeRoute, key), Tap);
+        await WatcherRig.WaitFor(() => Task.FromResult(!studio.Taps.IsEmpty), "the tap");
+
+        Assert.Equal(HttpStatusCode.OK, (await RemoveAsync(key)).Status);
+
+        Assert.Equal((HttpStatusCode.GatewayTimeout, "{\"error\":\"worker_no_answer\"}"),
+            await tap.WaitAsync(WatcherRig.Bound));
+        gate.SetResult();
+        Assert.Null(await Machine(key));
+        // A question that was asked for before the removal finds neither the connection nor the last state.
+        RemoteWorkers workers = (RemoteWorkers)factory.Services.GetService(typeof(RemoteWorkers))!;
+        Assert.False(workers.Of(RemoteKeys.PublicText(key)).View.HasState);
+    }
+
+    /// <summary>AC-11: a state answer held at its machine while that is removed.</summary>
+    [Fact]
+    public async Task Remove_DuringAHeldStateAnswer_KeepsNoState()
+    {
+        SaveBoth();
+        TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        MachineWorker studio = new("StudioOnly") { StateGate = gate.Task };
+        using WebSocket socket = await WorkAsync(key, "studio");
+        Task answering = RemoteSamples.AnswerAsync(socket, studio);
+        await WatcherRig.WaitFor(() => Task.FromResult(studio.Asked > 0), "the first question");
+        RemoteMachine before = ((RemoteWorkers)factory.Services.GetService(typeof(RemoteWorkers))!)
+            .Of(RemoteKeys.PublicText(key));
+        Task<(HttpStatusCode Status, string Body)> asking =
+            SendAsync(HttpMethod.Get, For(PrWatchApp.PrsRoute, key));
+
+        Assert.Equal(HttpStatusCode.OK, (await RemoveAsync(key)).Status);
+        gate.SetResult();
+
+        await answering.WaitAsync(WatcherRig.Bound);
+        // Refused while it waited, or already not paired when it came in.
+        Assert.Contains((await asking.WaitAsync(WatcherRig.Bound)).Status,
+            new[] { HttpStatusCode.ServiceUnavailable, HttpStatusCode.GatewayTimeout, HttpStatusCode.NotFound });
+        Assert.Equal((false, false), (before.View.Connected, before.View.HasState));
+        Assert.Null(await Machine(key));
+    }
+
+    /// <summary>AC-11: a machine that got its place but wasn't told yet that it is accepted.</summary>
+    [Fact]
+    public async Task Remove_DuringAHandshake_EndsIt()
+    {
+        RemoteWorkers workers = new(factory.Clock);
+        using FakeSocket socket = new();
+        RemotePlace place = workers.Take("key", socket);
+        TaskCompletionSource accepting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task running = place.Machine.RunAsync(place, () => accepting.Task, CancellationToken.None);
+
+        workers.Drop("key");
+        accepting.SetResult();
+
+        await running.WaitAsync(WatcherRig.Bound);
+        Assert.Equal(WebSocketState.Aborted, socket.State);
+        Assert.False(place.Machine.View.Connected);
+        Assert.False(workers.Of("key").View.Connected);
+        await Assert.ThrowsAsync<WorkerLinkException>(place.Machine.GetStateAsync);
+    }
+
+    /// <summary>AC-11: the running pairing ends, whichever machine is removed.</summary>
+    [Fact]
+    public async Task Remove_EndsARunningPairing()
+    {
+        SaveBoth();
+        using ECDsa third = RemoteKeys.Create();
+        using WebSocket pairing = await PairAsync(third, "mini", FirstCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await RemoveAsync(key)).Status);
+
+        await AssertRefused(RemoteErrors.CodeEnded, pairing);
+        Assert.Null((await View())["pairing"]);
+        await AssertUnknownAsync(third);
+    }
+
+    /// <summary>AC-11: a list that can't be read or saved changes nothing.</summary>
+    [Theory]
+    [InlineData("broken", RemoteErrors.WorkersUnknown)]
+    [InlineData("no space", RemoteErrors.NotSaved)]
+    public async Task Remove_WithoutAUsableList_ChangesNothing(string how, string error)
+    {
+        FakeKnownWorkers list = new(RemoteSamples.Known(key, "studio"), RemoteSamples.Known(otherKey, "laptop"));
+        Pairings pairings = new(list, RemoteSamples.Random(), factory.Clock);
+        Pairing running = pairings.Start(new KnownWorker { Key = "third", Name = "mini" }, out _)!;
+        List<string> dropped = [];
+        list.Unreadable = how == "broken";
+        list.Unsavable = how == "no space";
+
+        Assert.Equal(error, pairings.Remove(Id(key), dropped.Add));
+
+        Assert.Empty(dropped);
+        Assert.False(running.Ended.IsCompleted);
+        Assert.Equal(["studio", "laptop"], pairings.Known.Select(worker => worker.Name));
+        list.Unreadable = false;
+        list.Unsavable = false;
+        Assert.Null(pairings.Remove(Id(key), dropped.Add));
+        Assert.Equal([RemoteKeys.PublicText(key)], dropped);
+        Assert.Equal(RemoteErrors.CodeEnded, await running.Ended);
+    }
+
+    /// <summary>AC-11: the codes and bodies of the route; the connected machine stays.</summary>
+    [Fact]
+    public async Task TheRemoveRoute_RefusesABadBody_AndAListThatCantBeRead()
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
+        using WebSocket socket = await ConnectAsync(key, "studio", new MachineWorker("S"));
+        string good = RemoveBody(key);
+        foreach (string body in new[]
+        {
+            "", "{", "[]", "{}", "null", "{\"worker\":null}", "{\"worker\":1}", good + new string(' ', 1024),
+        })
+        {
+            Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"invalid_request\"}"),
+                await SendAsync(HttpMethod.Post, PrWatchApp.RemoveWorkerRoute, body));
+        }
+
+        Assert.Equal((HttpStatusCode.NotFound, UnknownWorker),
+            await SendAsync(HttpMethod.Post, PrWatchApp.RemoveWorkerRoute, "{\"worker\":\"studio\"}"));
+        File.WriteAllText(Path.Combine(factory.DataFolder, KnownWorkersFile.FileName), "{");
+        Assert.Equal((HttpStatusCode.InternalServerError, "{\"error\":\"workers_unknown\"}"),
+            await RemoveAsync(key));
+        Assert.True((bool)(await Machine(key))!["connected"]!);
+    }
+
+    // --- names, the limit and versions ---------------------------------------------------------------
+
+    /// <summary>AC-12: refused at the start, and again before saving.</summary>
+    [Fact]
+    public async Task ANameOfAnotherMachine_IsRefused()
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
+
+        (WebSocket socket, RemoteNews? news) = await ProveAsync(otherKey, "STUDIO", RemotePurposes.Pair);
+        socket.Dispose();
+        AssertRefused(RemoteErrors.NameTaken, news);
+        Assert.Null((await View())["pairing"]);
+
+        // The machine may keep its own name.
+        using WebSocket same = await PairAsync(key, "Studio", FirstCode);
+        Assert.Equal(RemoteStates.Paired, (await ReplyAsync(same, FirstCode, yes: true))!.State);
+
+        // The name is taken while the code is open: the list is read again before it is saved.
+        FakeKnownWorkers list = new(RemoteSamples.Known(key, "studio"));
+        Pairings pairings = new(list, RemoteSamples.Random(), factory.Clock);
+        Pairing late = pairings.Start(RemoteSamples.Known(otherKey, "laptop"), out _)!;
+        list.Workers = [RemoteSamples.Known(key, "Laptop")];
+        RemoteReply yes = new() { Code = late.Code, Yes = true };
+        pairings.Answer(late, yes);
+        Assert.Equal(RemoteErrors.NameTaken, pairings.Confirm(late, RemoteKeys.PublicText(key), yes));
+        Assert.Equal(["Laptop"], list.Workers.Select(worker => worker.Name));
+    }
+
+    /// <summary>AC-12: equal names of an older list both keep working.</summary>
+    [Fact]
+    public async Task EqualNamesInTheList_KeepWorking()
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"),
+            RemoteSamples.Known(otherKey, "studio"));
+        using WebSocket first = await ConnectAsync(key, "studio", new MachineWorker("FirstOnly"));
+        using WebSocket second = await ConnectAsync(otherKey, "studio", new MachineWorker("SecondOnly"));
+
+        Assert.Contains("FirstOnly", (await SendAsync(HttpMethod.Get, For(PrWatchApp.PrsRoute, key))).Body,
+            StringComparison.Ordinal);
+        Assert.Contains("SecondOnly", (await SendAsync(HttpMethod.Get, For(PrWatchApp.PrsRoute, otherKey))).Body,
+            StringComparison.Ordinal);
+        Assert.Equal(new[] { Id(key), Id(otherKey) }.Order(StringComparer.Ordinal),
+            (await View())["workers"]!.AsArray().Select(one => (string)one!["id"]!));
+    }
+
+    /// <summary>AC-13: the 20th is paired, the 21st refused, and all 20 are connected at once.</summary>
+    [Fact]
+    public async Task TwentyMachines_ArePairedAndConnected_AndNoMore()
+    {
+        ECDsa[] keys = [.. Enumerable.Range(0, Pairings.MaxPaired).Select(_ => RemoteKeys.Create())];
+        List<WebSocket> sockets = [];
+        try
+        {
+            RemoteSamples.SaveKnown(factory.DataFolder,
+                [.. keys[..^1].Select((one, index) => RemoteSamples.Known(one, "mac-" + index))]);
+            using (WebSocket last = await PairAsync(keys[^1], "mac-19", FirstCode))
+            {
+                Assert.Equal(RemoteStates.Waiting, (await ReplyAsync(last, FirstCode, yes: true))!.State);
+                (WebSocket confirm, _) = await ProveAsync(keys[0], "mac-0", RemotePurposes.Confirm);
+                Assert.Equal(RemoteStates.Paired, (await ReplyAsync(confirm, FirstCode, yes: true))!.State);
+                confirm.Dispose();
+            }
+
+            Assert.Equal(20, new KnownWorkersFile(factory.DataFolder).Read()!.Value.Length);
+            (WebSocket refused, RemoteNews? news) = await ProveAsync(otherKey, "one-more", RemotePurposes.Pair);
+            refused.Dispose();
+            AssertRefused(RemoteErrors.TooManyWorkers, news);
+
+            for (int index = 0; index < keys.Length; index++)
+            {
+                sockets.Add(await ConnectAsync(keys[index], "mac-" + index, new MachineWorker("M" + index)));
+            }
+
+            Assert.Equal(20, (await View())["workers"]!.AsArray().Count(one => (bool)one!["connected"]!));
+            using WebSocket again = await PairAsync(keys[3], "renamed", SecondCode);
+        }
+        finally
+        {
+            sockets.ForEach(socket => socket.Dispose());
+            foreach (ECDsa one in keys)
+            {
+                one.Dispose();
+            }
+        }
+    }
+
+    /// <summary>AC-13: a list from before the limit is still read, and refuses a new key.</summary>
+    [Fact]
+    public void AListOf50Machines_IsStillRead()
+    {
+        KnownWorker[] many = [.. Enumerable.Range(0, 50).Select(index =>
+        {
+            using ECDsa one = RemoteKeys.Create();
+            return RemoteSamples.Known(one, "mac-" + index);
+        })];
+        RemoteSamples.SaveKnown(factory.DataFolder, many);
+        KnownWorkersFile file = new(factory.DataFolder);
+        Pairings pairings = new(file, RemoteSamples.Random(), factory.Clock);
+
+        Assert.Equal(50, pairings.Known.Length);
+        Assert.Null(pairings.Start(RemoteSamples.Known(key, "new"), out string error));
+        Assert.Equal(RemoteErrors.TooManyWorkers, error);
+        Assert.NotNull(pairings.Start(many[7] with { Name = "renamed" }, out _));
+    }
+
+    /// <summary>AC-14: the time of the refusal is told for 2 minutes and connected machines stay.</summary>
+    [Fact]
+    public async Task AnotherVersion_IsToldFor2Minutes()
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
+        using WebSocket socket = await ConnectAsync(key, "studio", new MachineWorker("S"));
+        Assert.Null((await View())["otherVersionAt"]);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync("0.0.1"));
+
+        DateTimeOffset at = factory.Clock.GetUtcNow();
+        Assert.Equal(at, DateTimeOffset.Parse((string)(await View())["otherVersionAt"]!,
+            System.Globalization.CultureInfo.InvariantCulture));
+        factory.Clock.Advance(RemoteRoute.OtherVersionShown - TimeSpan.FromTicks(1));
+        Assert.NotNull((await View())["otherVersionAt"]);
+        factory.Clock.Advance(TimeSpan.FromTicks(1));
+        Assert.Null((await View())["otherVersionAt"]);
+        Assert.True((bool)(await Machine(key))!["connected"]!);
+    }
+
+    // --- helpers for several machines ----------------------------------------------------------------
+
+    private static string Id(ECDsa of)
+    {
+        return RemoteSamples.Known(of, "any").GetId();
+    }
+
+    private static string For(string route, ECDsa with)
+    {
+        return route + "?worker=" + Id(with);
+    }
+
+    private static string RemoveBody(ECDsa of)
+    {
+        return "{\"worker\":\"" + Id(of) + "\"}";
+    }
+
+    private static StringContent Json(string body)
+    {
+        return new StringContent(body, Encoding.UTF8, "application/json");
+    }
+
+    private static IEnumerable<(HttpMethod Method, string Route)> Routes()
+    {
+        return StateRoutes.Select(route => (HttpMethod.Get, route))
+            .Concat(TapRoutes.Append(PrWatchApp.SettingsRoute).Select(route => (HttpMethod.Post, route)));
+    }
+
+    private void SaveBoth()
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"),
+            RemoteSamples.Known(otherKey, "laptop"));
+    }
+
+    private async Task<(HttpStatusCode Status, string Body)> SendAsync(HttpMethod method, string route,
+        string? body = null)
+    {
+        using HttpRequestMessage request = new(method, route);
+        if (method == HttpMethod.Post)
+        {
+            request.Content = Json(body ?? "");
+        }
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private Task<(HttpStatusCode Status, string Body)> RemoveAsync(ECDsa of)
+    {
+        return SendAsync(HttpMethod.Post, PrWatchApp.RemoveWorkerRoute, RemoveBody(of));
+    }
+
+    /// <summary>The machine as the page sees it, or <c>null</c> when it isn't paired.</summary>
+    private async Task<JsonNode?> Machine(ECDsa of)
+    {
+        string id = Id(of);
+        return (await View())["workers"]!.AsArray().FirstOrDefault(one => (string)one!["id"]! == id);
+    }
+
+    private Task WaitForMachine(ECDsa of, bool connected)
+    {
+        return WatcherRig.WaitFor(async () => await Machine(of) is { } one && (bool)one["connected"]! == connected,
+            connected ? "the machine" : "the end of its connection");
+    }
+
+    /// <summary>A connected machine that answers from <paramref name="worker"/> and whose first state is
+    /// known.</summary>
+    private async Task<WebSocket> ConnectAsync(ECDsa with, string name, MachineWorker worker)
+    {
+        (WebSocket socket, RemoteNews? news) = await ProveAsync(with, name, RemotePurposes.Work);
+        Assert.Equal(RemoteStates.Accepted, news!.State);
+        _ = RemoteSamples.AnswerAsync(socket, worker);
+        await WaitForMachine(with, connected: true);
+        await WatcherRig.WaitFor(
+            async () => worker.Asked > 0 && (bool)(await Machine(with))!["hasState"]!, "the first state");
+        return socket;
+    }
+
+    /// <summary>A list of paired workers that can't be read or saved on demand.</summary>
+    private sealed class FakeKnownWorkers : IKnownWorkers
+    {
+        public FakeKnownWorkers(params KnownWorker[] workers)
+        {
+            Workers = [.. workers];
+        }
+
+        public ImmutableArray<KnownWorker> Workers { get; set; }
+
+        public bool Unreadable { get; set; }
+
+        public bool Unsavable { get; set; }
+
+        public ImmutableArray<KnownWorker>? Read()
+        {
+            return Unreadable ? null : Workers;
+        }
+
+        public bool Save(ImmutableArray<KnownWorker> workers)
+        {
+            if (Unsavable)
+            {
+                return false;
+            }
+
+            Workers = workers;
+            return true;
+        }
+    }
+}
