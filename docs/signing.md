@@ -22,6 +22,12 @@ release, `install --release` and the updater. It never turns signing off.
    gh secret set SIGNING_CERT_PASSWORD --repo nothisisnotdaniel/prwatch   # paste the export password
    ```
 
+   Then delete the export right away (`rm PRWatch-Release.p12`). The key stays only in your keychain and in the secret.
+
+   A repository secret is readable by a workflow run of any branch, not only by `release.yml` on `develop` or `main`.
+   So anyone with write access to the repository (an agent too) can get the key and its password with a changed
+   workflow, and sign a program that macOS takes for `PRWatch.Worker` until you change the certificate.
+
 3. Commit the fingerprint on `develop`:
 
    ```sh
@@ -29,14 +35,14 @@ release, `install --release` and the updater. It never turns signing off.
    git add signing-cert.sha1 && git commit -m "Sign releases" && git push
    ```
 
-   Then delete the export (`rm PRWatch-Release.p12`). The key stays only in your keychain and in the secret.
 4. After the first signed release, pull `develop` and run `scripts/launch-agent.sh install --release` once. Only this
    gives the updater the fingerprint (`~/Library/Application Support/PRWatch/signing-cert.sha1`).
 5. Click **Allow** once when macOS asks for `PRWatch.Worker`, or grant it in **System Settings > Privacy & Security >
    Files and Folders**.
 
 Once the file is committed, `install --release` refuses the older, unsigned releases. A new certificate is a new
-identity: it needs steps 1 to 4 again and one more Allow.
+identity: it needs steps 1 to 4 again and one more Allow. Delete the old `PRWatch Release` certificate (or rename it)
+before you repeat them: `security find-certificate` in step 3 prints only one match, which could be the old one.
 
 If the step `Sign` fails with "no code-signing identity with the fingerprint in signing-cert.sha1", the secret holds
 another certificate or was exported without its private key: repeat step 2, or correct the file (step 3).
