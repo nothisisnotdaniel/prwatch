@@ -143,6 +143,7 @@ public sealed class PathsCommandTests : IDisposable
     [InlineData("--claude-root", "{folder}/link", PathsCommand.BadRootText)]
     [InlineData("--claude-root", "{folder}/data", PathsCommand.BadRootText)]
     [InlineData("--claude-root", "{folder}/link/", PathsCommand.BadRootText)]
+    [InlineData("--claude-root", "{folder}/link//", PathsCommand.BadRootText)]
     [InlineData("--claude-root", "{folder}/root/../root", PathsCommand.BadRootText)]
     [InlineData("--game-root", "{folder}/missing", PathsCommand.BadRootText)]
     [InlineData("--claude-program", "claude", PathsCommand.BadProgramText)]

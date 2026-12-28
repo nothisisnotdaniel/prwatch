@@ -215,11 +215,23 @@ internal sealed class PathsCommand
         return given.Keys.Any(option => option != TokenFileOption);
     }
 
-    /// <summary>An absolute folder path without the separator that a shell's completion puts at its end; any other text
-    /// as it is.</summary>
+    /// <summary>An absolute folder path without any separator at its end, such as a shell's completion puts there; any
+    /// other text as it is.</summary>
     private static string Folder(string path)
     {
-        return Path.IsPathFullyQualified(path) ? Path.TrimEndingDirectorySeparator(path) : path;
+        if (!Path.IsPathFullyQualified(path))
+        {
+            return path;
+        }
+
+        // One call takes one separator, and a link written with a second one left would be followed.
+        string trimmed;
+        while ((trimmed = Path.TrimEndingDirectorySeparator(path)) != path)
+        {
+            path = trimmed;
+        }
+
+        return path;
     }
 
     /// <summary>True for a character that could make a path look different in the terminal from what it is: a control

@@ -19,8 +19,8 @@ worker from before this command doesn't know it: update PRWatch first.
 
 1. Each new path is checked with the worker's own rules (`SettingsRules.IsFactoryRoot`, `IsExecutable`) and must have no
    control or format character and no line or paragraph separator, which could make it look different from what it is.
-   A refused path is named by its option. `none` removes a path. A `/` at the end of a folder is left out, so the same
-   folder with it is no change.
+   A refused path is named by its option. `none` removes a path. Every `/` at the end of a folder is left out, so the
+   same folder with one is no change.
 2. The command shows the old and the new value of each path that would change (such a character in an old one as `?`)
    and what else changes, then asks `[y/N]`. Only `y`, `Y` or `yes` saves.
 3. It reads the file again under the lock. If a path that it showed as old has changed meanwhile, it saves nothing and
