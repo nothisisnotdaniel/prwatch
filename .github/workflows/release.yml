@@ -4,10 +4,11 @@
 # - macos-tests needs version: it restores (RoomKit from GitHub Packages), checks the RoomKit package, builds with
 #   -warnaserror and runs every test on the release commit (the normal build, version "dev").
 # - macos needs version and macos-tests: it publishes the self-contained osx-arm64 build with the release
-#   version (-p:ContinuousIntegrationBuild=true, so the output does not depend on the build folder), smoke-checks
-#   both programs in it, PRWatch and PRWatch.Worker (their version, and that each refuses the development values
-#   --Port and --ToolPath with exit code 2), packs the tarball, reports its SHA-256 as the job output
-#   tarball_sha256 and uploads only the tarball as an artifact.
+#   version (-p:ContinuousIntegrationBuild=true, so the output does not depend on the build folder), signs it with
+#   the release certificate once signing-cert.sha1 is committed (docs/signing.md), smoke-checks both programs in it,
+#   PRWatch and PRWatch.Worker (their version, and that each refuses the development values --Port and --ToolPath
+#   with exit code 2), packs the tarball, reports its SHA-256 as the job output tarball_sha256 and uploads only the
+#   tarball as an artifact.
 # - verify needs version and macos and has only read permissions. On its own runner it checks out the same
 #   release commit and repeats macos's Restore, RoomKit check, Publish, Smoke check and Pack steps byte for byte.
 #   It downloads macos's artifact, checks that downloaded/ holds exactly the tarball, reports its own SHA-256 of
@@ -16,6 +17,8 @@
 #   PRWatch.staticwebassets.endpoints.json only the Last-Modified header values, which come from file times, may
 #   differ; no member of either tarball, file or directory, may have a setuid, setgid, sticky, group- or
 #   other-write bit). It fails, and nothing is released, unless the downloaded tarball holds what verify built itself.
+#   It can't sign, so with signing-cert.sha1 the signed files may differ in their signature and nowhere else
+#   (--signed), and then .github/scripts/verify-signature.sh checks the signatures of the downloaded build.
 # - release needs version, macos and verify. It downloads the artifact, checks that dist/ holds exactly the
 #   tarball and that its hash is both the one macos reported and the one verify computed, then sums, attests and
 #   publishes it. Only this job may attest (id-token and attestations: write), and only it and prune have
@@ -27,7 +30,9 @@
 #   release commit, which release must not. A failed prune only warns (continue-on-error); the release counts.
 # - The limit that remains: verify shares the runner image, the .NET SDK and the pinned RoomKit package with
 #   macos, so a fault in any of them is in both builds; and the Last-Modified strings in endpoints.json are
-#   checked only for their HTTP-date form, not for their values.
+#   checked only for their HTTP-date form, not for their values. verify can't rebuild the signature either: it checks
+#   the certificate, the identifiers, the designated requirements and the hardened runtime, but the entitlements in
+#   the signature rest on the macos job.
 # - A push to develop makes a prerelease vX.Y.(Z+1)-develop.<run number>, one patch above the highest release tag
 #   (.github/scripts/develop-version.sh), on the pushed commit, through the same jobs. A push that changes only
 #   backlog.md or backlog/ is skipped (paths-ignore), so it makes no prerelease. The stable channel of
@@ -40,7 +45,9 @@
 #   exists) and SHA256SUMS, plus a build-provenance attestation for the tarball (check it with:
 #   gh attestation verify <tarball> --repo nothisisnotdaniel/prwatch --source-ref refs/heads/main; a prerelease's
 #   source ref is refs/heads/develop, so without --source-ref the check accepts a prerelease too).
-# - The builds are only ad-hoc signed (no signing certificate yet).
+# - The builds are signed with one self-signed certificate (no Developer ID, no notarization) once
+#   signing-cert.sha1 is committed at the repo root; until then they are only ad-hoc signed. Its two secrets reach
+#   only macos's Sign step. The setup is in docs/signing.md.
 # macos-tests, macos and verify have only contents: read and packages: read; the GITHUB_TOKEN reaches dotnet only
 # on their Restore steps (NuGetPackageSourceCredentials_github), and gh only on "Check the RoomKit package", which
 # pins the restored package's bytes (roomkit.sha256) and checks its attestation from roomkit's release.yml on main
@@ -315,6 +322,75 @@ jobs:
       - name: Publish
         run: dotnet publish src/PRWatch -c Release -r osx-arm64 --self-contained --no-restore -p:Version="$RELEASE_VERSION" -p:ContinuousIntegrationBuild=true -o "$RUNNER_TEMP/publish"
 
+      # Signing with the one self-signed certificate, so every build has the same designated requirement and macOS
+      # keeps a permission the user granted once. It is off until signing-cert.sha1 (the certificate's SHA-1
+      # fingerprint) is committed at the repo root: then both secrets must be set and the build must sign and verify.
+      # Missing means ad-hoc signed as before (only a warning); an invalid file fails (signing-cert.sh). The secrets
+      # reach only this step, through env:. The p12 is decoded into $RUNNER_TEMP (0600) and deleted within the step;
+      # the key lives in a temporary keychain with a random password. signing-keychain.sh puts that keychain on the
+      # user search list (codesign looks only there) and checks that it holds the pinned identity, so a wrong or
+      # key-less p12 fails with its own error. "Remove signing keychain" takes it off the list and deletes it.
+      - name: Sign
+        env:
+          SIGNING_CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if ! SHA1="$(sh .github/scripts/signing-cert.sh signing-cert.sha1)"; then
+            echo "signing-cert.sha1 is invalid; signing can't be turned off by a broken file" >&2
+            exit 1
+          fi
+          if [ -z "$SHA1" ]; then
+            echo "::warning::signing-cert.sha1 is missing, so this build is only ad-hoc signed"
+            exit 0
+          fi
+          if [ -z "$SIGNING_CERT_P12" ] || [ -z "$SIGNING_CERT_PASSWORD" ]; then
+            echo "signing-cert.sha1 is committed, but the SIGNING_CERT_P12 or SIGNING_CERT_PASSWORD secret is empty" >&2
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          P12="$RUNNER_TEMP/signing.p12"
+          PUBLISH="$RUNNER_TEMP/publish"
+          trap 'rm -f "$P12"' EXIT
+          umask 077
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+          printf '%s' "$SIGNING_CERT_P12" | base64 --decode > "$P12"
+          chmod 600 "$P12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # codesign finds an identity only in a keychain on the user search list, even with --keychain.
+          sh .github/scripts/signing-keychain.sh add "$KEYCHAIN"
+          security import "$P12" -k "$KEYCHAIN" -f pkcs12 -P "$SIGNING_CERT_PASSWORD" -T /usr/bin/codesign > /dev/null
+          rm -f "$P12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          if ! sh .github/scripts/signing-keychain.sh check "$KEYCHAIN" "$SHA1"; then
+            echo "The SIGNING_CERT_P12 secret holds no code-signing identity with the fingerprint in signing-cert.sha1 ($SHA1)" >&2
+            exit 1
+          fi
+          # The native libraries and createdump first, the two programs last.
+          for FILE in "$PUBLISH"/*.dylib "$PUBLISH/createdump"; do
+            if [ ! -e "$FILE" ]; then
+              continue
+            fi
+            codesign --force --options runtime --timestamp=none --keychain "$KEYCHAIN" --sign "$SHA1" "$FILE"
+          done
+          for PROGRAM in PRWatch.Worker PRWatch; do
+            codesign --force --options runtime --timestamp=none --keychain "$KEYCHAIN" --sign "$SHA1" --identifier "$PROGRAM" --entitlements .github/signing/entitlements.plist -r="designated => identifier \"$PROGRAM\" and certificate leaf = H\"$SHA1\"" "$PUBLISH/$PROGRAM"
+          done
+
+      - name: Verify signature
+        run: sh .github/scripts/verify-signature.sh "$RUNNER_TEMP/publish"
+
+      # Runs even when an earlier step failed, so the private key never outlives the run's temporary keychain.
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/signing.p12"
+          if [ -e "$RUNNER_TEMP/signing.keychain-db" ]; then
+            sh .github/scripts/signing-keychain.sh remove "$RUNNER_TEMP/signing.keychain-db" || echo "::warning::Could not take the signing keychain off the keychain search list"
+            security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
+          fi
+
       - name: Smoke check the published app
         run: |
           ACTUAL="$("$RUNNER_TEMP/publish/PRWatch" version)"
@@ -562,9 +638,22 @@ jobs:
           echo "tarball_sha256=$ACTUAL" >> "$GITHUB_OUTPUT"
 
       # Member by member: the tarball verify packed against the one macos uploaded. It reads both archives and
-      # extracts nothing.
+      # extracts nothing. With signing-cert.sha1 macos signed its build, so the signed files may differ in their
+      # signature (--signed); without it every byte must be the same.
       - name: Compare the tarballs
-        run: python3 -I .github/scripts/compare-release.py "dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" "downloaded/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz"
+        run: |
+          if ! SHA1="$(sh .github/scripts/signing-cert.sh signing-cert.sha1)"; then
+            echo "signing-cert.sha1 is invalid" >&2
+            exit 1
+          fi
+          python3 -I .github/scripts/compare-release.py ${SHA1:+--signed} "dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" "downloaded/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz"
+
+      # Extracted only now: the comparison refused links, unsafe names and modes, and any file verify did not build.
+      - name: Verify the downloaded signature
+        run: |
+          mkdir "$RUNNER_TEMP/downloaded"
+          tar -xzf "downloaded/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" -C "$RUNNER_TEMP/downloaded"
+          sh .github/scripts/verify-signature.sh "$RUNNER_TEMP/downloaded/prwatch-$RELEASE_VERSION-osx-arm64"
 
   release:
     needs: [version, macos, verify]

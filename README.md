@@ -86,8 +86,9 @@ is built.
 
 The version is pinned exactly in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), and the same in
 `src/PRWatch.Worker/PRWatch.Worker.csproj`. A version bump changes both and `roomkit.sha256` in the same commit, and
-refreshes `scripts/launch-agent.sh` and `scripts/updater.sh` from the new package. Two blocks are PRWatch's and must be
-kept: the one between `# roomkit:app-begin` and `# roomkit:app-end`, and in `launch-agent.sh` also the one between
+refreshes `scripts/launch-agent.sh` and `scripts/updater.sh` from the new package. Three blocks are PRWatch's and must
+be kept: the one between `# roomkit:app-begin` and `# roomkit:app-end`, the one between `# prwatch:worker-begin` and
+`# prwatch:worker-end` at the end of `verify_signature`, and in `launch-agent.sh` also the one between
 `# prwatch:paths-begin` and `# prwatch:paths-end`, right before the first `case ${1:-}`.
 
 ## Releases and prereleases
@@ -98,4 +99,6 @@ highest release and `N` the number of the Release run; a push that changes only 
 makes none. The stable update channel ignores prereleases. After a release `vX.Y.Z` the prereleases at or below it are
 deleted with their tags (pruning); if that fails, the release still counts.
 
-Prereleases are built like releases: ad-hoc signed, with `SHA256SUMS` and a build-provenance attestation for the tarball.
+Prereleases are built like releases, with `SHA256SUMS` and a build-provenance attestation for the tarball. Both are ad-hoc
+signed until `signing-cert.sha1` is committed, then signed with the certificate `PRWatch Release`
+([docs/signing.md](docs/signing.md)).

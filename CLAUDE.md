@@ -282,7 +282,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     after a successful restore it checks `roomkit.<v>.nupkg` against `roomkit.sha256` (no attestation) and on a
     missing or different package removes `roomkit/<v>` from the NuGet packages folder and exits 4.
   - `scripts/launch-agent.sh`, `scripts/updater.sh` (0755): RoomKit's copies of the pinned package; change only
-    the block between `# roomkit:app-begin` and `# roomkit:app-end` and, in `launch-agent.sh`, PRWatch's own block between
+    the block between `# roomkit:app-begin` and `# roomkit:app-end`, PRWatch's own block between `# prwatch:worker-begin`
+    and `# prwatch:worker-end` (the same in both) and, in `launch-agent.sh`, the one between
     `# prwatch:paths-begin` and `# prwatch:paths-end` (`ScriptTests` pins the rest of both). Install at login
     with auto-update, from `PRWatch/`: `scripts/launch-agent.sh install --release [--tailnet-host <host>]`. The
     updater ends `busy` while a review run holds `.update.lock`.
@@ -294,8 +295,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     release) on a push to `develop`, except one that changes only `backlog.md` or `backlog/`.
     The stable update channel ignores prereleases; after a release the `prune` job deletes the prereleases at or
     below it, with their tags. In both (a read-only `verify` job rebuilds the release commit and compares its
-    tarball with `.github/scripts/compare-release.py`, `CompareReleaseTests`; `release` attests only bytes whose
-    hash `verify` computed).
+    tarball with `.github/scripts/compare-release.py`, `CompareReleaseTests`; once `signing-cert.sha1` is committed, the
+    signed files may differ in their signature, which it checks, see `docs/signing.md`; `release` attests only bytes
+    whose hash `verify` computed).
     Every `dotnet test` step runs with `--blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none`, so a
     hanging test fails the run and the log names it, and every job in both workflows has a `timeout-minutes`.
 - **Style:** C# like ControlRoom: file-scoped namespaces, `internal sealed` unless a type must be public, no
@@ -335,5 +337,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   lock, its kinds (valid, stale, missing, unusable, linked) and how a running worker takes it up.
 - [Signed requests](docs/signed-requests.md): which taps for the Game Factory are signed or refused, the key file and
   its checks, the expiry after 24 hours and the removal of an expired request file.
+- [Signed releases](docs/signing.md): the one-time setup of the certificate, its secrets and `signing-cert.sha1`, what is
+  signed and checked, and the check that an update doesn't ask again.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the
   load replay command.
