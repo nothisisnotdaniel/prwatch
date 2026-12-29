@@ -313,7 +313,8 @@ internal static class PageStandIn
             case "GET /api/prs": return reply(200, { prs: one.prs });
             case "GET /api/status": return reply(200, { brake: { holding: false }, login: { state: "ok" }, skipped: [],
               rootPolls: {}, rootErrors: {}, lastPoll: null, lastError: null });
-            case "GET /api/limits": return reply(200, { headline: { state: "ready" }, brakes: [], blockers: [] });
+            case "GET /api/limits": return reply(200, { headline: { state: one.settings.enabled ? "ready" : "off" },
+              brakes: [], blockers: [] });
             case "GET /api/settings": return reply(200, one.settings);
             case "POST /api/settings":
               if (Object.keys(body).length !== 1 || body.enabled !== false) { return refusal(409, "remote_settings"); }

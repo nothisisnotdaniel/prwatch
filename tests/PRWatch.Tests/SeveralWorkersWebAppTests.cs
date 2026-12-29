@@ -180,7 +180,9 @@ public sealed partial class UpdatesWebAppTests
         Assert.StartsWith("Tap again to turn all off|", first, StringComparison.Ordinal);
         Assert.Contains("can be switched on again only on its own page", first, StringComparison.Ordinal);
         Assert.DoesNotContain("#", first, StringComparison.Ordinal);
-        Assert.Equal("Turn all off", Text(seen, "ended"));
+        // Unarmed again, and the warning can still be read.
+        Assert.Equal(first.Replace("Tap again to turn all off|", "Turn all off|", StringComparison.Ordinal),
+            Text(seen, "ended"));
         Assert.Empty(Lines(seen, "none"));
         Assert.Equal("Turn all off|Studio didn't answer." + Still + "|Tower isn't connected, so nothing was sent to it."
             + Still, Text(seen, "some"));
@@ -190,6 +192,79 @@ public sealed partial class UpdatesWebAppTests
         Assert.Contains("Any of them may still start reviews.", Text(seen, "unknown"), StringComparison.Ordinal);
         Assert.Equal(Enumerable.Repeat("/api/workers/off {}", 4), Lines(seen, "posts"));
         Assert.Equal(0, seen.GetProperty("on").GetInt32());
+    }
+
+    /// <summary>"All machines are off." goes when a load that started after the answer shows a machine that is on, and
+    /// not for a load from before it or for the last known state of a machine that is away.</summary>
+    [Fact]
+    public async Task TheLineThatAllAreOff_GoesWhenAMachineIsOnAgain()
+    {
+        JsonElement seen = await OnThePage(Two, """
+            await loaded();
+            const seen = {}, all = $("all-off-button"), note = () => shown($("all-off-note"));
+            holds = (method, path) => path === "/api/limits?worker=" + Studio;
+            await pass(30);
+            await click(all);
+            await click(all);
+            seen.done = note();
+            fleet[1].settings.enabled = true;
+            held[0].go();
+            await settle();
+            seen.early = note() + " " + held.length;
+            fleet[1].settings.enabled = false;
+            holds = () => false;
+            held[0].go();
+            await loaded();
+            await pass(30);
+            seen.off = note();
+            fleet[1].settings.enabled = true;
+            fleet[1].connected = false;
+            await pass(30);
+            seen.away = note();
+            fleet[1].connected = true;
+            await pass(30);
+            seen.on = note();
+            await click(all);
+            await pass(30);
+            seen.warning = note();
+            return seen;
+            """);
+
+        const string AllOff = "All machines are off.";
+        Assert.Equal(AllOff, Text(seen, "done"));
+        // The load from before the tap said "on"; the one that follows it is still open.
+        Assert.Equal(AllOff + " 1", Text(seen, "early"));
+        Assert.Equal(AllOff, Text(seen, "off"));
+        Assert.Equal(AllOff, Text(seen, "away"));
+        Assert.Equal("", Text(seen, "on"));
+        Assert.StartsWith("This turns every connected machine off", Text(seen, "warning"), StringComparison.Ordinal);
+    }
+
+    /// <summary>The warning before a Remove goes with its machine, also after the 5 s, and leaves no empty list
+    /// behind.</summary>
+    [Fact]
+    public async Task TheWarningBeforeARemove_GoesWhenTheListChanges()
+    {
+        JsonElement seen = await OnThePage(Two, """
+            await loaded();
+            const seen = {};
+            await click(button($("paired-list"), "Remove Studio"));
+            await pass(30);
+            seen.kept = shown($("paired-note"));
+            fleet = [fleet[0]];
+            await pass(30);
+            seen.changed = shown($("paired"));
+            await click(button($("paired-list"), "Remove Laptop"));
+            await pass(5);
+            fleet = [];
+            await pass(30);
+            seen.empty = shown($("paired"));
+            return seen;
+            """);
+
+        Assert.StartsWith("Studio goes on reviewing", Text(seen, "kept"), StringComparison.Ordinal);
+        Assert.Equal("Paired machines|Laptop|Remove Laptop", Text(seen, "changed"));
+        Assert.Equal("", Text(seen, "empty"));
     }
 
     /// <summary>AC-5, AC-19: before the first worker the page says so once, and nowhere that it is loading; without the
@@ -519,7 +594,8 @@ public sealed partial class UpdatesWebAppTests
 
         const string Warning = " goes on reviewing until PRWatch restarts there, so turn it off first.";
         Assert.Equal("Studio" + Warning, Text(seen, "warning"));
-        Assert.Equal("Remove Studio", Text(seen, "ended"));
+        // Unarmed again, and the warning can still be read.
+        Assert.Equal("Remove Studio" + "Studio" + Warning, Text(seen, "ended"));
         Assert.Equal(["Tap again to remove Laptop", "Remove Studio"], Lines(seen, "moved"));
         Assert.Empty(Lines(seen, "none"));
         Assert.Equal("Studio was removed.", Text(seen, "removed"));

@@ -436,6 +436,8 @@ let armedButton = null;
 let armTimer = null;
 // The armed Remove or "Turn all off" button: { button, label, note, until, timer }.
 let armedControl = null;
+// The line "All machines are off." as last written, or null when "Turn all off" was answered otherwise.
+let allOffLine = null;
 // The machines on the page: one without an id while this page server has a worker of its own or none is paired.
 let machines = [newMachine(null)];
 // The machine whose settings the form shows, and those settings as loaded.
@@ -458,7 +460,7 @@ let updateSettingsFailed = false;
 // tapped (sent) and how its loads went. nodes is null for the only machine, which uses the page's own elements.
 function newMachine(id) {
   return { id: id, name: "", nodes: null, block: null, settings: null, settingsFailure: "", sent: null, noData: false,
-    missing: false, unlisted: false, relisted: false, loading: false, again: false };
+    connected: false, missing: false, unlisted: false, relisted: false, loading: false, again: false };
 }
 
 function several() {
@@ -778,6 +780,7 @@ async function loadConnection() {
   showMachines(workers, shownNames(workers));
   renderPaired(listed);
 
+  workers.forEach((worker, index) => { machines[index].connected = worker.connected === true; });
   const connected = workers.filter(worker => worker.connected === true).length;
   let text = "";
   if (several()) {
@@ -999,18 +1002,22 @@ function fillMachineChoice() {
 // to a Remove stays readable without a machine, until the list gains one.
 function renderPaired(listed) {
   const paired = listed ? machines.filter(machine => machine.id !== null) : [];
+  const list = document.getElementById("paired-list");
+  const shown = JSON.stringify(paired.map(machine => [machine.id, machine.name]));
+  const changed = list.dataset.shown !== shown;
+  if (changed) {
+    if (armedControl !== null && armedControl.note.id === "paired-note") {
+      disarm();
+    }
+    clearWarning(document.getElementById("paired-note"));
+  }
   document.getElementById("paired").hidden = paired.length === 0
     && document.getElementById("paired-note").textContent === ""
     && document.getElementById("paired-error").textContent === "";
-  const list = document.getElementById("paired-list");
-  const shown = JSON.stringify(paired.map(machine => [machine.id, machine.name]));
-  if (list.dataset.shown === shown) {
+  if (!changed) {
     return;
   }
   list.dataset.shown = shown;
-  if (armedControl !== null && armedControl.note.id === "paired-note") {
-    disarm();
-  }
   if (paired.some(machine => !pairedIds.includes(machine.id))) {
     document.getElementById("paired-note").replaceChildren();
     showMessage("paired-error", "");
@@ -1082,6 +1089,16 @@ function offLines(data) {
   return lines.length === 0 ? [MachineTexts.allOff] : lines;
 }
 
+// Takes "All machines are off." (line, as it was when a load of machine started) away once that load shows that machine
+// is on. A machine that is away may show its state from before the tap, so it doesn't count.
+function clearAllOff(line, machine, limits) {
+  const state = limits && limits.headline ? limits.headline.state : "";
+  if (line !== null && line.isConnected && machine.connected && state !== "off"
+      && textFor(LimitStates, state, null) !== null) {
+    line.remove();
+  }
+}
+
 async function turnAllOff() {
   const button = document.getElementById("all-off-button");
   const note = document.getElementById("all-off-note");
@@ -1095,7 +1112,9 @@ async function turnAllOff() {
     data = null;
   }
   button.disabled = false;
-  note.replaceChildren(...offLines(data).map(line => element("p", "", line)));
+  const lines = offLines(data).map(line => element("p", "", line));
+  note.replaceChildren(...lines);
+  allOffLine = lines[0].textContent === MachineTexts.allOff ? lines[0] : null;
   for (const worker of data && Array.isArray(data.workers) ? data.workers : []) {
     const machine = machines.find(one => worker && one.id === worker.id);
     if (machine && worker.result === "off") {
@@ -1266,6 +1285,7 @@ async function noteRefusal(machine, response) {
 }
 
 async function loadLimits(machine) {
+  const offLine = allOffLine;
   let response;
   try {
     response = await authFetch(LimitsRoute + workerQuery(machine), { cache: "no-store" });
@@ -1278,7 +1298,9 @@ async function loadLimits(machine) {
     renderLimitsFailed(machine);
     return false;
   }
-  renderLimits(machine, await readJson(response));
+  const limits = await readJson(response);
+  renderLimits(machine, limits);
+  clearAllOff(offLine, machine, limits);
   return true;
 }
 
@@ -1471,7 +1493,8 @@ function disarm() {
   armedButton = null;
 }
 
-// Ends the armed window of Remove or "Turn all off": its first label is back and its warning is gone.
+// Ends the armed window of Remove or "Turn all off": its first label is back. Its warning stays, because 5 s are short
+// for reading it.
 function disarmControl() {
   if (armedControl === null) {
     return;
@@ -1481,7 +1504,13 @@ function disarmControl() {
   clearTimeout(control.timer);
   control.button.classList.remove("armed");
   control.button.textContent = control.label;
-  control.note.replaceChildren();
+}
+
+// Empties note if it still holds the warning of askFirst, and not an answer.
+function clearWarning(note) {
+  if (note.warning && note.warning.isConnected) {
+    note.replaceChildren();
+  }
 }
 
 // Makes button act on its second tap within ArmSeconds; the first one shows confirm on it and the warning in note.
@@ -1490,13 +1519,15 @@ function askFirst(button, note, confirm, warning, act) {
   button.addEventListener("click", () => {
     if (armedControl !== null && armedControl.button === button && Date.now() < armedControl.until) {
       disarm();
+      clearWarning(note);
       act();
       return;
     }
     disarm();
     button.classList.add("armed");
     button.textContent = confirm;
-    note.replaceChildren(element("p", "", warning()));
+    note.warning = element("p", "", warning());
+    note.replaceChildren(note.warning);
     armedControl = { button: button, label: label, note: note, until: Date.now() + ArmSeconds * 1000,
       timer: setTimeout(disarm, ArmSeconds * 1000) };
   });

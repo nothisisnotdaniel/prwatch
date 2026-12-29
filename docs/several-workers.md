@@ -82,7 +82,9 @@ the next one to pair needs no confirmation.
 - Settings has a choice of machine, and Save names it. An answer that arrives after the choice changed never fills the
   form. The list of machines with Remove is there too. The answer to a Remove stays until the list gains a machine. With
   several machines the Updates block says that it is for the machine that serves the page.
-- "Turn all off" shows only with several machines. It and Remove say what they do and need a second tap within 5 s.
+- "Turn all off" shows only with several machines. It and Remove say what they do and need a second tap within 5 s. The
+  warning stays readable after that, with the button unarmed. "All machines are off." goes when a load that started
+  after the answer shows a connected machine that is on.
 - `connection-line`, `other-version` and `pairing` are `role="status"` regions that are never hidden, because a screen
   reader reads a text only in a region that was there before it. Empty, they take no space. They are written only when the
   text differs. With several machines `connection-line` says how many are connected; the blocks' lines are no live
