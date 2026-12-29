@@ -9,4 +9,5 @@ The state holds titles and links of pull requests in private repositories. The p
 
 ## Decision
 
-The page server never writes the state a worker reports to disk. After a restart it says that it has no data until a worker is back.
+The page server never writes the state a worker reports to disk. After a restart it says that it has no data until a
+worker is back.

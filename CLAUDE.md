@@ -273,5 +273,6 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   the `brakeWait` field of `/api/prs` and its texts.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the
   load replay command.
-- `docs/decisions/README.md`: the index of the decision records (`docs/decisions/NNN-<slug>.md`) that `/factory grill` writes; read the records whose item or topic your job touches.
+- `docs/decisions/README.md`: the index of the decision records (`docs/decisions/NNN-<slug>.md`) that `/factory grill`
+  writes; read the records whose item or topic your job touches.
 - `docs/glossary.md`: the terms of the project and what each one means.

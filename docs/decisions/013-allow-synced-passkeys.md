@@ -9,4 +9,5 @@ The test on the iPhone (#133) created a synced passkey, which works on all Apple
 
 ## Decision
 
-Synced passkeys are accepted for confirming taps. The page says that the passkey works on all of the user's Apple devices.
+Synced passkeys are accepted for confirming taps. The page says that the passkey works on all of the user's Apple
+devices.

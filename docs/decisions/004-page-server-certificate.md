@@ -9,4 +9,5 @@ The worker must know that it reached the real page server.
 
 ## Decision
 
-The worker connects only to the exact address the user set on its machine, over HTTPS with a valid certificate for that name. The page server has no key of its own for this.
+The worker connects only to the exact address the user set on its machine, over HTTPS with a valid certificate for
+that name. The page server has no key of its own for this.
