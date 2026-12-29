@@ -4,7 +4,7 @@ The page server and its worker can run on two machines. The worker connects out 
 that its user set, after the two were paired once by a matching code. Without an address, and without the switch below,
 everything works as in [Worker link](worker-link.md).
 
-**Don't set an address for real use before #134.** Until then whoever controls the page server can send the worker taps,
+**Don't set an address for real use before #140.** Until then whoever controls the page server can send the worker taps,
 and the worker carries them out after its usual checks. One kind of tap is refused: while the Game Factory's signing key
 exists, a Merge or Consent for a `game` PR gets `409 remote_tap`, because the worker can't tell yet that it is the user's
 ([Signed requests](signed-requests.md)).

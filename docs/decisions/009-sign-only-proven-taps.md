@@ -21,4 +21,4 @@ from then on a tap is proven by the Face ID signature of [record 014](014-face-i
 
 Known limit until item 140: this refusal covers only the Game Factory. The Claude factory takes no signed requests, so
 a merge or a consent for a `claude` root that arrives through a remote page server runs unproven, and a consent runs an
-untrusted author's tests on the worker's machine.
+untrusted author's tests on the worker's machine. So set no address for real use before item 140.
