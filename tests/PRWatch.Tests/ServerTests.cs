@@ -69,6 +69,25 @@ public sealed class ServerTests
         Assert.Contains("\"version\":\"dev\"", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
+    /// <summary>Job 1090, AC-7: without <c>--RemoteWorkers</c> the routes for several machines don't exist.</summary>
+    [Theory]
+    [InlineData(PrWatchApp.AllOffRoute)]
+    [InlineData(PrWatchApp.RemoveWorkerRoute)]
+    public async Task TheRoutesForSeveralMachines_DontExistOnOne(string route)
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateTokenClient();
+        using StringContent body = new("{}", System.Text.Encoding.UTF8, "application/json");
+
+        using HttpResponseMessage response = await client.PostAsync(route, body);
+        using HttpResponseMessage nothing = await client.PostAsync("/api/no-such-route", body);
+
+        Assert.False(nothing.IsSuccessStatusCode);
+        Assert.Equal((nothing.StatusCode, await nothing.Content.ReadAsStringAsync()),
+            (response.StatusCode, await response.Content.ReadAsStringAsync()));
+        Assert.Equal("{\"remote\":false}", await client.GetStringAsync(PrWatchApp.ConnectionRoute));
+    }
+
     [Theory]
     [InlineData("127.0.0.1:8100")]
     [InlineData("localhost:8100")]

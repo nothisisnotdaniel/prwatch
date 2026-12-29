@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -35,12 +34,13 @@ internal sealed class RemoteHost
     }
 }
 
-/// <summary><c>GET /worker</c>, where a worker on another machine connects, and <c>GET /api/connection</c>, which tells
-/// the page about it. <c>/worker</c> doesn't ask for the page's access token: the worker proves itself with its own key
-/// (<see cref="RemoteKeys"/>). Before the connection opens it answers <c>403 forbidden</c> to a browser (any
-/// <c>Origin</c>) and to every <c>Host</c> but <see cref="RemoteHost"/>, <c>400 no_websocket</c>, <c>409
-/// other_version</c>, and <c>503 too_many</c> while <see cref="MaxWaiting"/> connections aren't accepted yet. After that a
-/// refusal is a <see cref="RemoteStates.Refused"/> message.</summary>
+/// <summary><c>GET /worker</c>, where workers on other machines connect, <c>GET /api/connection</c>, which tells the page
+/// about them, and the page's <c>POST</c> routes that turn all of them off or remove one. <c>/worker</c> doesn't ask for
+/// the page's access token: the worker proves itself with its own key (<see cref="RemoteKeys"/>). Before the connection
+/// opens it answers <c>403 forbidden</c> to a browser (any <c>Origin</c>) and to every <c>Host</c> but
+/// <see cref="RemoteHost"/>, <c>400 no_websocket</c>, <c>409 other_version</c>, and <c>503 too_many</c> while
+/// <see cref="MaxWaiting"/> connections aren't accepted yet. After that a refusal is a
+/// <see cref="RemoteStates.Refused"/> message.</summary>
 internal sealed class RemoteRoute
 {
     public const int MaxWaiting = 8;
@@ -48,11 +48,14 @@ internal sealed class RemoteRoute
     /// <summary>The longest wait for a worker's proof.</summary>
     public static readonly TimeSpan ProofTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long the page is told that a worker of another version was refused.</summary>
+    public static readonly TimeSpan OtherVersionShown = TimeSpan.FromMinutes(2);
+
+    private const int MaxRemoveBytes = 1024;
+
     private readonly RemoteHost host;
 
     private readonly string version;
-
-    private readonly IKnownWorkers known;
 
     private readonly Pairings pairings;
 
@@ -67,17 +70,22 @@ internal sealed class RemoteRoute
     /// <summary>The connections that aren't accepted yet.</summary>
     private int waiting;
 
+    /// <summary>When a worker of another version was refused last, in UTC ticks; 0 for never.</summary>
+    private long otherVersionTicks;
+
     private RemoteRoute(RemoteHost host, string version, IServiceProvider services)
     {
         this.host = host;
         this.version = version;
-        known = services.GetRequiredService<IKnownWorkers>();
         pairings = services.GetRequiredService<Pairings>();
         workers = services.GetRequiredService<RemoteWorkers>();
         random = services.GetRequiredService<RemoteRandom>();
         time = services.GetRequiredService<TimeProvider>();
         stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
     }
+
+    /// <summary>The one settings change that a worker takes from a remote page.</summary>
+    private static ReadOnlySpan<byte> OffBody => "{\"enabled\":false}"u8;
 
     /// <summary>How this end keeps a connection alive and notices a dead one.</summary>
     public static WebSocketAcceptContext AcceptOptions()
@@ -98,6 +106,8 @@ internal sealed class RemoteRoute
         routes.App.UseWebSockets();
         routes.App.MapGet(RemoteProtocol.Route, (HttpContext context) => route.ConnectAsync(context));
         routes.App.MapGet(PrWatchApp.ConnectionRoute, (HttpContext context) => Json(context, route.View()));
+        routes.MapPost(PrWatchApp.AllOffRoute, (HttpContext context) => route.TurnAllOffAsync(context));
+        routes.MapPost(PrWatchApp.RemoveWorkerRoute, (HttpContext context) => route.RemoveAsync(context));
     }
 
     /// <summary>Without the switch for workers on other machines: only says so.</summary>
@@ -108,23 +118,30 @@ internal sealed class RemoteRoute
             (HttpContext context) => Json(context, new JsonObject { ["remote"] = false }));
     }
 
-    private static IResult Json(HttpContext context, JsonObject body)
+    private static IResult Json(HttpContext context, JsonObject body, int status = StatusCodes.Status200OK)
     {
         context.Response.Headers.CacheControl = "no-store";
-        return Results.Text(body.ToJsonString(), "application/json; charset=utf-8");
+        return Results.Text(body.ToJsonString(), "application/json; charset=utf-8", statusCode: status);
+    }
+
+    private static JsonNode? Time(DateTimeOffset? at)
+    {
+        return at is null ? null : JsonSerializer.SerializeToNode(at.Value, PrWatchJson.Options);
     }
 
     private JsonObject View()
     {
-        RemoteView view = workers.View;
+        (KnownWorker Worker, RemoteMachine Machine)[] machines = Machines();
         Pairing? pairing = pairings.Current;
+        (KnownWorker? last, RemoteMachine? lastMachine) = machines.Where(one => one.Machine.ConnectNumber > 0)
+            .OrderByDescending(one => one.Machine.ConnectNumber).FirstOrDefault();
+        RemoteView view = lastMachine?.View ?? RemoteView.None;
         return new JsonObject
         {
             ["remote"] = true,
             ["connected"] = view.Connected,
-            ["name"] = view.Name,
-            ["lastConnectedAt"] = view.LastConnectedAt is { } last
-                ? JsonSerializer.SerializeToNode(last, PrWatchJson.Options) : null,
+            ["name"] = last?.Name,
+            ["lastConnectedAt"] = Time(view.LastConnectedAt),
             ["hasState"] = view.HasState,
             ["pairing"] = pairing is null ? null : new JsonObject
             {
@@ -132,6 +149,96 @@ internal sealed class RemoteRoute
                 ["code"] = pairing.Code,
                 ["needsConfirm"] = pairing.NeedsConfirm,
             },
+            ["workers"] = new JsonArray([.. machines.Select(one => MachineView(one.Worker, one.Machine.View))]),
+            ["otherVersionAt"] = Time(OtherVersionAt()),
+        };
+    }
+
+    private static JsonNode MachineView(KnownWorker worker, RemoteView view)
+    {
+        return new JsonObject
+        {
+            ["id"] = worker.GetId(),
+            ["name"] = worker.Name,
+            ["connected"] = view.Connected,
+            ["lastConnectedAt"] = Time(view.LastConnectedAt),
+            ["hasState"] = view.HasState,
+        };
+    }
+
+    /// <summary>The paired machines, by name (ignoring case), then id.</summary>
+    private (KnownWorker Worker, RemoteMachine Machine)[] Machines()
+    {
+        return
+        [
+            .. pairings.Known
+                .OrderBy(worker => worker.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(worker => worker.GetId(), StringComparer.Ordinal)
+                .Select(worker => (worker, workers.Of(worker.Key))),
+        ];
+    }
+
+    /// <summary>The time of the last refusal of another version while it is newer than
+    /// <see cref="OtherVersionShown"/>.</summary>
+    private DateTimeOffset? OtherVersionAt()
+    {
+        long ticks = Interlocked.Read(ref otherVersionTicks);
+        DateTimeOffset at = new(ticks, TimeSpan.Zero);
+        return ticks != 0 && time.GetUtcNow() - at < OtherVersionShown ? at : null;
+    }
+
+    /// <summary>Sends <see cref="OffBody"/> to every machine that is connected now, to all at once, and says for each
+    /// paired one what became of it. Nothing is kept for one that is away.</summary>
+    private async Task<IResult> TurnAllOffAsync(HttpContext context)
+    {
+        (KnownWorker Worker, RemoteMachine Machine)[] machines = Machines();
+        string[] results = await Task.WhenAll(machines.Select(one => TurnOffAsync(one.Machine)));
+        JsonNode[] answers =
+        [
+            .. machines.Zip(results, (one, result) => new JsonObject
+            {
+                ["id"] = one.Worker.GetId(),
+                ["name"] = one.Worker.Name,
+                ["result"] = result,
+            }),
+        ];
+        return Json(context, new JsonObject { ["workers"] = new JsonArray(answers) });
+    }
+
+    private static async Task<string> TurnOffAsync(RemoteMachine machine)
+    {
+        try
+        {
+            SettingsAnswer answer = await machine.ChangeSettingsAsync(new SettingsCommand { Body = OffBody.ToArray() });
+            return answer.Saved is { Enabled: false } ? OffResults.Off : OffResults.Failed;
+        }
+        catch (WorkerLinkException exception)
+        {
+            return exception.Code == LinkErrors.NoAnswer ? OffResults.NoAnswer : OffResults.NotConnected;
+        }
+    }
+
+    /// <summary>Removes the machine that the body names (<see cref="Pairings.Remove"/>).</summary>
+    private async Task<IResult> RemoveAsync(HttpContext context)
+    {
+        string id;
+        try
+        {
+            byte[]? body = await PageRoutes.ReadCapped(context.Request, MaxRemoveBytes);
+            id = LinkJson.Read<RemoveCommand>(body ?? []).Worker;
+        }
+        catch (JsonException)
+        {
+            return Json(context, new JsonObject { ["error"] = RequestErrors.Invalid }, StatusCodes.Status400BadRequest);
+        }
+
+        return pairings.Remove(id, workers.Drop) switch
+        {
+            null => Json(context, new JsonObject { ["id"] = id }),
+            WorkerChoice.Unknown => Json(context, new JsonObject { ["error"] = WorkerChoice.Unknown },
+                StatusCodes.Status404NotFound),
+            { } error => Json(context, new JsonObject { ["error"] = error },
+                StatusCodes.Status500InternalServerError),
         };
     }
 
@@ -151,6 +258,7 @@ internal sealed class RemoteRoute
 
         if (context.Request.Headers[LinkProtocol.VersionHeader] != version)
         {
+            Interlocked.Exchange(ref otherVersionTicks, time.GetUtcNow().UtcTicks);
             await WorkerRoute.Refuse(context, StatusCodes.Status409Conflict, WorkerRoute.OtherVersion);
             return;
         }
@@ -201,23 +309,29 @@ internal sealed class RemoteRoute
             return;
         }
 
-        ImmutableArray<KnownWorker>? all = known.Read();
-        if (all?.FirstOrDefault(worker => worker.Key == proof.Key) is not { } paired)
+        if (proof.Purpose == RemotePurposes.Confirm)
         {
-            await RefuseAsync(socket, all is null ? RemoteErrors.WorkersUnknown : RemoteErrors.UnknownKey);
+            if (pairings.Admit(proof.Key, paired => paired, out string unknown) is not { } confirmer)
+            {
+                await RefuseAsync(socket, unknown);
+                return;
+            }
+
+            await ConfirmAsync(socket, confirmer);
+            return;
         }
-        else if (proof.Purpose == RemotePurposes.Confirm)
+
+        if (pairings.Admit(proof.Key, paired => workers.Take(paired.Key, socket), out string error) is not { } place)
         {
-            await ConfirmAsync(socket, paired);
+            await RefuseAsync(socket, error);
+            return;
         }
-        else if (!await workers.RunAsync(paired, socket, () =>
+
+        await place.Machine.RunAsync(place, () =>
         {
             slot.Dispose();
             return SayAsync(socket, new RemoteNews { State = RemoteStates.Accepted });
-        }, stopping))
-        {
-            await RefuseAsync(socket, RemoteErrors.WorkerConnected);
-        }
+        }, stopping);
     }
 
     private bool IsGood(RemoteProof proof, string challenge)
@@ -319,6 +433,24 @@ internal sealed class RemoteRoute
             Error = error,
         });
         await LinkSocket.CloseAsync(socket, WebSocketCloseStatus.NormalClosure, stopping);
+    }
+
+    /// <summary>What became of one machine when all were turned off.</summary>
+    private static class OffResults
+    {
+        public const string Off = "off";
+
+        public const string NotConnected = "not_connected";
+
+        public const string NoAnswer = "no_answer";
+
+        public const string Failed = "failed";
+    }
+
+    /// <summary>The body of <see cref="PrWatchApp.RemoveWorkerRoute"/>.</summary>
+    private sealed record RemoveCommand
+    {
+        public required string Worker { get; init; }
     }
 
     /// <summary>One of the <see cref="MaxWaiting"/> places for a connection that isn't accepted yet.</summary>

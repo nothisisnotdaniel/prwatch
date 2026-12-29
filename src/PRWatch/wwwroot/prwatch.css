@@ -24,19 +24,18 @@
   }
 }
 
-/* A worker on another machine: its connection line and a waiting pairing. */
+/* Workers on other machines: the connection line and a waiting pairing. Screen readers need these live regions on the
+   page before their first text, so nothing hides them: without a text they have no height. */
 .connection {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--card);
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-.connection[hidden],
-.pairing[hidden] {
-  display: none;
+.connection-filled {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
 }
 
 .connection-line {
@@ -44,14 +43,24 @@
   font-size: 0.95rem;
 }
 
-.connection-line.warn {
+.other-version {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.other-version:not(:empty) {
+  margin: 10px 0 0;
+}
+
+.connection-line.warn,
+.other-version:not(:empty) {
   padding: 4px 8px;
   border-radius: 8px;
   background: var(--pr-warn-bg);
   color: var(--pr-warn-fg);
 }
 
-.pairing {
+.pairing:not(:empty) {
   margin-top: 10px;
 }
 
@@ -70,6 +79,65 @@
 .pairing-help {
   margin: 4px 0;
   font-size: 0.95rem;
+}
+
+/* Several machines: a block each, "Turn all off" above them and the list with Remove in Settings. */
+.all-off {
+  margin: 0 0 12px;
+}
+
+.note p {
+  margin: 8px 0 0;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.machine {
+  margin: 0 0 20px;
+  padding: 12px 0 0;
+  border-top: 2px solid var(--line);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.machine-name {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+}
+
+.machine .connection-line {
+  margin: 0 0 12px;
+}
+
+.paired {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.paired-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.paired-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.paired-machine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.paired-name {
+  overflow-wrap: anywhere;
 }
 
 /* The Limits panel: always visible above the PR list; every line wraps, nothing has a fixed width. */

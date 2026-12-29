@@ -8,7 +8,7 @@ namespace PRWatch;
 /// <summary>PRWatch's values for RoomKit's core: names, port, release repository and version, and the
 /// wiring of the page server: its routes (<see cref="PageRoutes"/>), the worker's connection
 /// (<see cref="WorkerConnection"/>) and the worker's starter (<see cref="WorkerStarter"/>). With
-/// <see cref="RemoteWorkersName"/> it starts no worker and serves one on another machine instead
+/// <see cref="RemoteWorkersName"/> it starts no worker and serves those on other machines instead
 /// (<see cref="RemoteWorkers"/>, <c>docs/remote-worker.md</c>). PRWatch has no factory module and no job
 /// format.</summary>
 internal static class PrWatchApp
@@ -30,9 +30,15 @@ internal static class PrWatchApp
     /// <summary>The updater's last result and last check, read-only (<see cref="UpdateInfo"/>).</summary>
     public const string UpdateResultRoute = "/api/update-result";
 
-    /// <summary>Whether a worker on another machine is connected, and the pairing that runs
+    /// <summary>The paired workers on other machines, which are connected, and the pairing that runs
     /// (<see cref="RemoteRoute"/>).</summary>
     public const string ConnectionRoute = "/api/connection";
+
+    /// <summary>Turns every connected worker on another machine off.</summary>
+    public const string AllOffRoute = "/api/workers/off";
+
+    /// <summary>Removes a paired worker.</summary>
+    public const string RemoveWorkerRoute = "/api/workers/remove";
 
     /// <summary>The switch for workers on other machines, read from the command line only.</summary>
     public const string RemoteWorkersName = "RemoteWorkers";
@@ -88,13 +94,12 @@ internal static class PrWatchApp
     }
 
     /// <summary>Registers the worker's connection as the page's <see cref="IWorkerLink"/> and the starter that keeps the
-    /// worker running, or, with <see cref="RemoteWorkersName"/>, what serves a worker on another machine. The clock comes
-    /// from RoomKit.</summary>
+    /// worker running, or, with <see cref="RemoteWorkersName"/>, what serves the workers on other machines. The clock
+    /// comes from RoomKit.</summary>
     public static void AddServices(RoomServices services)
     {
         ArgumentNullException.ThrowIfNull(services);
         IConfiguration configuration = services.Configuration;
-        services.Services.AddSingleton<WorkerConnection>();
         if (ServesRemoteWorkers(configuration) is not { } remote)
         {
             Refuse(BadRemoteWorkersText);
@@ -107,6 +112,7 @@ internal static class PrWatchApp
             return;
         }
 
+        services.Services.AddSingleton<WorkerConnection>();
         services.Services.AddSingleton<IWorkerLink>(provider => provider.GetRequiredService<WorkerConnection>());
         services.Services.AddSingleton<Func<IWorkerRun?>>(() => WorkerProcess.Start(WorkerProcess.StartInfo(
             Environment.ProcessPath, AppContext.BaseDirectory, configuration, Dev,
@@ -144,7 +150,6 @@ internal static class PrWatchApp
         services.AddSingleton(RemoteRandom.Secure);
         services.AddSingleton<Pairings>();
         services.AddSingleton<RemoteWorkers>();
-        services.AddSingleton<IWorkerLink>(provider => provider.GetRequiredService<RemoteWorkers>());
     }
 
     /// <summary>Ends the process with a fixed text, as <see cref="DevOptions.ReadOrExit"/> does.</summary>

@@ -2,7 +2,8 @@
 
 PRWatch is two programs. The page server (`PRWatch`) serves the page and its routes; the worker (`PRWatch.Worker`)
 keeps everything that needs the Mac. They meet only at `IWorkerLink`, over one connection that the worker opens. This
-page is about both on one machine; [A worker on another machine](remote-worker.md) has what differs there.
+page is about both on one machine; [A worker on another machine](remote-worker.md) has what differs there, and
+[Several machines on one page](several-workers.md) which worker a request means.
 
 ## The two programs
 

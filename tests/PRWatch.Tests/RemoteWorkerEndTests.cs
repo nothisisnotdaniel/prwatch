@@ -322,6 +322,11 @@ public sealed class RemoteWorkerEndTests : IDisposable
 
         Assert.Equal(texts.Count, texts.Distinct().Count());
         Assert.Equal(RemoteCommands.BadMessageText, texts[^1]);
+        // Job 1090, AC-12 and AC-13: these two say what to do.
+        Assert.Contains("Another machine is paired under this name. Choose another name with --name, or remove the old "
+            + "machine on the page.", texts);
+        Assert.Contains("The page server has as many paired machines as it takes. Remove one on the page, then try again.",
+            texts);
         Assert.Same(PageTarget.Loopback, files.ReadTarget());
     }
 

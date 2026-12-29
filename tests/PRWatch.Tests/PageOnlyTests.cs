@@ -75,6 +75,43 @@ public sealed class PageOnlyTests
         rig.AssertNoWorker();
     }
 
+    /// <summary>Job 1090, AC-8: on one machine there is no other worker to name, whatever the query holds.</summary>
+    [Theory]
+    [InlineData("?worker=")]
+    [InlineData("?worker=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    [InlineData("?worker=a&worker=b")]
+    public async Task ARequestThatNamesAWorker_Is404_AndReachesNone(string query)
+    {
+        using Rig rig = new();
+        List<HttpResponseMessage> responses = [];
+        foreach (string route in new[]
+        {
+            PrWatchApp.StatusRoute, PrWatchApp.PrsRoute, PrWatchApp.LimitsRoute, PrWatchApp.SettingsRoute,
+        })
+        {
+            responses.Add(await rig.Client.GetAsync(route + query));
+        }
+
+        foreach (string route in new[]
+        {
+            PrWatchApp.ReviewRoute, PrWatchApp.MergeRoute, PrWatchApp.CancelRoute, PrWatchApp.SettingsRoute,
+        })
+        {
+            responses.Add(await rig.Post(route + query, LinkSamples.RawBody));
+        }
+
+        foreach (HttpResponseMessage response in responses)
+        {
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("{\"error\":\"unknown_worker\"}", await response.Content.ReadAsStringAsync());
+            response.Dispose();
+        }
+
+        Assert.Empty(rig.Worker.Requests);
+        Assert.Empty(rig.Worker.Changes);
+        rig.AssertNoWorker();
+    }
+
     [Theory]
     [InlineData("invalid_request", 400)]
     [InlineData("root_not_ready", 409)]
