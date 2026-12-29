@@ -88,7 +88,10 @@ internal sealed class RemoteCommands
             "The page server refused this worker's proof. The address must be the one the page server was started with.",
         [RemoteErrors.UnknownKey] = "The page server doesn't know this worker. Run the command 'connect' again.",
         [RemoteErrors.WorkersUnknown] = "The page server can't read its list of paired workers, so it pairs none.",
-        [RemoteErrors.WorkerConnected] = "Another worker is connected to the page server.",
+        [RemoteErrors.NameTaken] = "Another machine is paired under this name. Choose another name with --name, or remove "
+            + "the old machine on the page.",
+        [RemoteErrors.TooManyWorkers] =
+            "The page server has as many paired machines as it takes. Remove one on the page, then try again.",
         [RemoteErrors.PairingBusy] = "Another pairing is running. Try again when it is done.",
         [RemoteErrors.NoPairing] = "No worker waits for a confirmation.",
         [RemoteErrors.CodeEnded] = "The pairing ended. Start again with the command 'connect'.",

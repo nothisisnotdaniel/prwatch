@@ -14,8 +14,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - **Two programs:** the page server `PRWatch` (page, routes, port) starts the worker `PRWatch.Worker` (polls, checks,
   runs, settings, status; no port). "PRWatch" below means both unless a line names one; the rules on roots, requests,
   runs, the check, the brake and the data files bind the worker, those on access and shown text the page server, and
-  the secrets rule both. With `--RemoteWorkers true` the page server starts no worker and serves one on another machine.
-  See `docs/worker-link.md` and `docs/remote-worker.md`.
+  the secrets rule both. With `--RemoteWorkers true` the page server starts no worker and serves those on other
+  machines. See `docs/worker-link.md`, `docs/remote-worker.md` and `docs/several-workers.md`.
 - **Stack:** .NET 10 ASP.NET Core minimal API on the **RoomKit core only** (the `RoomKit` NuGet package from the
   `nothisisnotdaniel/roomkit` repo, restored from GitHub Packages, source `github` =
   `https://nuget.pkg.github.com/nothisisnotdaniel/index.json` in `nuget.config`, which maps only `RoomKit` there and
@@ -331,6 +331,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
 - [A worker on another machine](docs/remote-worker.md): the switch and the commands, pairing, the key and address
   files, the `/worker` route, `/api/connection`, what stays in memory and the known gaps until #134 and #135.
+- [Several machines on one page](docs/several-workers.md): which machine a request means (`?worker=`), turning all off,
+  removing a machine, names and the limit of 20, and what the page shows for each.
 - [Folder paths](docs/settings-paths.md): the command `paths`, which settings changes a page may make, the settings file's
   lock, its kinds (valid, stale, missing, unusable, linked) and how a running worker takes it up.
 - [Signed requests](docs/signed-requests.md): which taps for the Game Factory are signed or refused, the key file and

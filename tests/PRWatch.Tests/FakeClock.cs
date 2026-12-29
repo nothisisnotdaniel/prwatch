@@ -52,6 +52,16 @@ internal sealed class FakeClock : TimeProvider
         }
     }
 
+    /// <summary>How many timers are armed that are due exactly <paramref name="by"/> from now. A wait that ended has
+    /// none any more.</summary>
+    public int TimersIn(TimeSpan by)
+    {
+        lock (gate)
+        {
+            return timers.Count(timer => timer.Due == now + by);
+        }
+    }
+
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
         ArgumentNullException.ThrowIfNull(callback);
