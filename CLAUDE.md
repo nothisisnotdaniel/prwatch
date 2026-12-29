@@ -330,7 +330,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and
   restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
 - [A worker on another machine](docs/remote-worker.md): the switch and the commands, pairing, the key and address
-  files, the `/worker` route, `/api/connection`, what stays in memory and the known gaps until #134 and #135.
+  files, the `/worker` route, `/api/connection`, what stays in memory and the known gaps until #140 and #135.
 - [Several machines on one page](docs/several-workers.md): which machine a request means (`?worker=`), turning all off,
   removing a machine, names and the limit of 20, and what the page shows for each.
 - [Folder paths](docs/settings-paths.md): the command `paths`, which settings changes a page may make, the settings file's

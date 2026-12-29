@@ -93,7 +93,7 @@ the next one to pair needs no confirmation.
 - Names and all other text of a machine are set with `textContent` only. A name is shown only when `WorkerName` accepts
   it, and an id is used only as 64 hex digits.
 
-Until #134 and #135 whoever has the page's token can turn every machine off or remove one, and whoever controls the page
+Until #140 and #135 whoever has the page's token can turn every machine off or remove one, and whoever controls the page
 server can send taps to every connected machine.
 
 ## The tests
