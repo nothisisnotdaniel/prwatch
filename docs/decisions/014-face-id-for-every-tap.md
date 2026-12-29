@@ -24,5 +24,6 @@ one.
 
 Known limit: a tampered page could show one pull request and have another one signed.
 
-Open: what the Mac setup does after the last device is removed, or when its list of devices can't be read. Item 140
-has to settle this before it is built.
+Once a device was registered on the Mac, the token alone never accepts one of these taps again, also after the last
+device is removed or when the list of devices can't be read. Open for item 140: how the user registers a device again
+then.
