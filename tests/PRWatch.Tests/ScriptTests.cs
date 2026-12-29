@@ -20,6 +20,10 @@ public sealed partial class ScriptTests
 
     private const string PathsEnd = "# prwatch:paths-end\n\n";
 
+    private const string WorkerBegin = "    # prwatch:worker-begin\n";
+
+    private const string WorkerEnd = "    # prwatch:worker-end\n";
+
     private static readonly TimeSpan ScriptTimeout = TimeSpan.FromSeconds(30);
 
     private static readonly string[] Block =
@@ -55,8 +59,10 @@ public sealed partial class ScriptTests
         string package = Path.Combine(PackageFolder(), "scripts", name);
         byte[] theirs = File.ReadAllBytes(package);
 
-        // PRWatch's own command is a second block, which only this file has (docs/settings-paths.md).
-        byte[] roomKits = name == "launch-agent.sh" ? Cut(ours, PathsBegin, PathsEnd).Outside : ours;
+        // The check of the worker's signature is a block in both (docs/signing.md). PRWatch's own command is one more,
+        // which only launch-agent.sh has (docs/settings-paths.md).
+        byte[] roomKits = Cut(ours, WorkerBegin, WorkerEnd).Outside;
+        roomKits = name == "launch-agent.sh" ? Cut(roomKits, PathsBegin, PathsEnd).Outside : roomKits;
         (byte[] ourRest, string ourBlock) = Cut(roomKits);
         (byte[] theirRest, _) = Cut(theirs);
         Assert.Equal(theirRest, ourRest);
@@ -65,6 +71,26 @@ public sealed partial class ScriptTests
         {
             Assert.Equal(Executable, File.GetUnixFileMode(RepoFiles.PathOf("scripts/" + name)));
         }
+    }
+
+    // --- job 1103, AC-9: the worker's signature -------------------------------------------------
+
+    [Fact]
+    public void WorkerBlock_IsTheSameInBothScripts_AtTheEndOfVerifySignature()
+    {
+        List<string> blocks = [];
+        foreach (string name in new[] { "launch-agent.sh", "updater.sh" })
+        {
+            byte[] file = File.ReadAllBytes(RepoFiles.PathOf("scripts/" + name));
+            string text = Encoding.Latin1.GetString(file);
+            string function = text[text.IndexOf("\nverify_signature() {\n", StringComparison.Ordinal)..];
+            function = function[..(function.IndexOf("\n}\n", StringComparison.Ordinal) + 1)];
+            Assert.EndsWith(WorkerEnd, function, StringComparison.Ordinal);
+            Assert.Contains("    done\n" + WorkerBegin, function, StringComparison.Ordinal);
+            blocks.Add(Cut(file, WorkerBegin, WorkerEnd).Inside);
+        }
+
+        Assert.Equal(blocks[0], blocks[1]);
     }
 
     // --- job 1083, AC-3 and AC-15: launch-agent.sh paths ------------------------------------------

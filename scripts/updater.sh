@@ -737,6 +737,17 @@ verify_signature() {
         "$CODESIGN" --verify --strict "-R=certificate leaf = H\"$SIGNING_CERT_SHA1\"" "$signed" >/dev/null 2>&1 \
             || fail "$RELEASE_BAD"
     done
+    # prwatch:worker-begin
+    # PRWatch's second program (docs/signing.md): the pinned certificate must have signed it too, so a release
+    # without it is refused.
+    if [ ! -f "$WORK/out/$TOP/PRWatch.Worker" ] || [ -L "$WORK/out/$TOP/PRWatch.Worker" ] \
+        || [ ! -x "$WORK/out/$TOP/PRWatch.Worker" ]; then
+        fail "$RELEASE_BAD"
+    fi
+    "$CODESIGN" --verify --strict \
+        "-R=identifier \"PRWatch.Worker\" and certificate leaf = H\"$SIGNING_CERT_SHA1\"" \
+        "$WORK/out/$TOP/PRWatch.Worker" >/dev/null 2>&1 || fail "$RELEASE_BAD"
+    # prwatch:worker-end
 }
 
 # XML-escapes one value (no control characters, checked before).
