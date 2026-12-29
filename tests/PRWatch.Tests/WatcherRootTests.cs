@@ -194,7 +194,7 @@ public sealed class WatcherRootTests
 
         Assert.Equal(["Kessa-2"], rig.Check.Calls);
         ReviewPick pick = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("game", "Kessa", 2, Sha, true, null), pick);
+        Assert.Equal(new ReviewPick("game", "Kessa", 2, Sha, true, null, Url: WatcherRig.Url(2)), pick);
         Status status = rig.Status.Current;
         Assert.Equal(("game", "Kessa", 2), (status.Pick?.Root, status.Pick?.Project, status.Pick?.Number));
         Assert.True(status.Runs.ContainsKey("game/Kessa-2"));

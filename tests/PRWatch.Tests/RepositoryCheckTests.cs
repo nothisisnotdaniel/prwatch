@@ -8,6 +8,14 @@ namespace PRWatch.Tests;
 /// test's own folder, a <see cref="FakeClock"/> and no network.</summary>
 public sealed class RepositoryCheckTests : IDisposable
 {
+    /// <summary>The upper bound of a wait that includes program starts: up to three python programs, one after the
+    /// other, each of which a loaded machine can hold up for seconds.</summary>
+    private static readonly TimeSpan StartBound = TimeSpan.FromSeconds(60);
+
+    /// <summary>The upper bound of each wait after a kill. Two in a row stay well below the 120 s after which a hanging
+    /// <see cref="FakeGit"/> ends by itself, so only a kill can end it in time.</summary>
+    private static readonly TimeSpan KillBound = TimeSpan.FromSeconds(30);
+
     private readonly string folder = Path.Combine(Path.GetTempPath(), "prwatch-check-" + Guid.NewGuid().ToString("N"));
 
     private readonly string root;
@@ -131,7 +139,8 @@ public sealed class RepositoryCheckTests : IDisposable
         using WatcherRig rig = new();
         WriteGitFolder(Path.Combine(rig.Root, "Alpha", ".git"));
         rig.Output([WatcherRig.Pr("Alpha", 1, request: "review")]);
-        using Watcher watcher = new(rig.Settings, rig.Status, rig.Poller(), NewCheck(), rig.Runner, rig.Ledger, clock);
+        using Watcher watcher = new(
+            rig.Settings, rig.Status, rig.Poller(), NewCheck(), rig.Tag, rig.Runner, rig.Ledger, clock);
 
         await watcher.PollOnceAsync(CancellationToken.None);
 
@@ -215,14 +224,15 @@ public sealed class RepositoryCheckTests : IDisposable
         FakeGit.WriteScript(bin, "git", "#!/bin/sh\n: > '" + bin + "/git-in'\nuntil [ -e '" + bin
             + "/git-go' ]; do sleep 0.02; done\n");
         Task<string?> check = Check("Alpha", 7);
-        await WatcherRig.WaitFor(() => Task.FromResult(File.Exists(Path.Combine(bin, "git-in"))), "git to start");
+        await WatcherRig.WaitFor(() => Task.FromResult(File.Exists(Path.Combine(bin, "git-in"))), "git to start",
+            StartBound);
         clock.Advance(TimeSpan.FromSeconds(14));
         Set("git-go", "");
         int[] pids = await WaitForStart("gh");
 
         clock.Advance(TimeSpan.FromSeconds(1));
 
-        Assert.Equal(PrWaiting.Timeout, await check.WaitAsync(WatcherRig.Bound));
+        Assert.Equal(PrWaiting.Timeout, await check.WaitAsync(KillBound));
         await WaitUntilGone(pids);
     }
 
@@ -270,7 +280,7 @@ public sealed class RepositoryCheckTests : IDisposable
     {
         Set(program + "-flood", "");
 
-        Assert.Equal(PrWaiting.Unreachable, await Check("Alpha", 7).WaitAsync(WatcherRig.Bound));
+        Assert.Equal(PrWaiting.Unreachable, await Check("Alpha", 7).WaitAsync(StartBound));
     }
 
     [Theory]
@@ -287,7 +297,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.False(check.IsCompleted);
         clock.Advance(TimeSpan.FromMilliseconds(1));
 
-        Assert.Equal(PrWaiting.Timeout, await check.WaitAsync(WatcherRig.Bound));
+        Assert.Equal(PrWaiting.Timeout, await check.WaitAsync(KillBound));
         await WaitUntilGone(pids);
     }
 
@@ -303,7 +313,7 @@ public sealed class RepositoryCheckTests : IDisposable
 
         await stop.CancelAsync();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check.WaitAsync(WatcherRig.Bound));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check.WaitAsync(KillBound));
         await WaitUntilGone(pids);
     }
 
@@ -376,12 +386,14 @@ public sealed class RepositoryCheckTests : IDisposable
 
     private async Task<int[]> WaitForStart(string program)
     {
-        await WatcherRig.WaitFor(() => Task.FromResult(FakeGit.Started(bin, program) is not null), "the fake git to start");
+        await WatcherRig.WaitFor(() => Task.FromResult(FakeGit.Started(bin, program) is not null),
+            "the fake " + program + " to start", StartBound);
         return FakeGit.Started(bin, program)!;
     }
 
     private static Task WaitUntilGone(int[] pids)
     {
-        return WatcherRig.WaitFor(() => Task.FromResult(!pids.Any(WatcherRig.IsRunning)), "the processes to be gone");
+        return WatcherRig.WaitFor(() => Task.FromResult(!pids.Any(WatcherRig.IsRunning)), "the processes to be gone",
+            KillBound);
     }
 }

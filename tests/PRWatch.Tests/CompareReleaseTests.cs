@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace PRWatch.Tests;
@@ -14,7 +16,10 @@ public sealed class CompareReleaseTests : IDisposable
     private const string Endpoints = Top + "/PRWatch.staticwebassets.endpoints.json";
     private const UnixFileMode FileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
     private const UnixFileMode ExecMode = FileMode | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
-    private static readonly TimeSpan ProcessLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>Only ends a script that hangs: it takes about 0.1 s, but a loaded machine can hold up its start for
+    /// seconds.</summary>
+    private static readonly TimeSpan ProcessLimit = TimeSpan.FromSeconds(60);
 
     private readonly string folder = Directory.CreateTempSubdirectory("prwatch-compare-").FullName;
 
@@ -327,7 +332,147 @@ public sealed class CompareReleaseTests : IDisposable
         (int code, _, string error) = Run([.. Enumerable.Repeat(archive, count)]);
 
         Assert.Equal(2, code);
-        Assert.Equal("usage: compare-release.py <built.tar.gz> <downloaded.tar.gz>\n", error);
+        Assert.Equal("usage: compare-release.py [--signed] <built.tar.gz> <downloaded.tar.gz>\n", error);
+
+        (int signedCode, _, string signedError) = Run(["--signed", .. Enumerable.Repeat(archive, count)]);
+
+        Assert.Equal(2, signedCode);
+        Assert.Equal(error, signedError);
+    }
+
+    // --- job 1103, AC-6: --signed ------------------------------------------------------------------
+
+    /// <summary>Another signature of another size, with every size that follows from it.</summary>
+    [Theory]
+    [InlineData("PRWatch")]
+    [InlineData("PRWatch.Worker")]
+    [InlineData("createdump")]
+    [InlineData("libcoreclr.dylib")]
+    public void Signed_AFileThatDiffersOnlyInItsSignature_PassesOnlyWithTheOption(string name)
+    {
+        List<Member> built = WithFile(name, MachO(signatureSize: 48, signatureByte: 1));
+        List<Member> downloaded = WithFile(name, MachO(signatureSize: 4096, signatureByte: 2));
+
+        (int code, string output, string error) = Compare(built, downloaded, signed: true);
+        (int plainCode, _, string plainError) = Compare(built, downloaded);
+
+        Assert.Equal("", error);
+        Assert.Equal("", output);
+        Assert.Equal(0, code);
+        Assert.Equal(1, plainCode);
+        Assert.Equal("file bytes differ: \"" + Top + "/" + name + "\"\n", plainError);
+    }
+
+    [Theory]
+    [InlineData("PRWatch.dll")]
+    [InlineData("wwwroot/PRWatch")]
+    [InlineData("wwwroot/lib.dylib")]
+    [InlineData("libcoreclr.dylib.txt")]
+    public void Signed_AnyOtherFile_MustHaveTheSameBytes(string name)
+    {
+        List<Member> built = WithFile(name, MachO(signatureSize: 48, signatureByte: 1));
+        List<Member> downloaded = WithFile(name, MachO(signatureSize: 48, signatureByte: 2));
+
+        (int code, _, string error) = Compare(built, downloaded, signed: true);
+
+        Assert.Equal(1, code);
+        Assert.Equal("file bytes differ: \"" + Top + "/" + name + "\"\n", error);
+    }
+
+    [Theory]
+    [InlineData("header byte", "file bytes differ outside the signature")]
+    [InlineData("code byte", "file bytes differ outside the signature")]
+    [InlineData("symbol byte", "file bytes differ outside the signature")]
+    [InlineData("segment protection", "file bytes differ outside the signature")]
+    [InlineData("longer code", "signature offset differs")]
+    [InlineData("data after the signature", "downloaded has a Mach-O file with a signature that does not end at the end of the file")]
+    [InlineData("signature past the end", "downloaded has a Mach-O file with a signature that does not end at the end of the file")]
+    [InlineData("short linkedit", "downloaded has a Mach-O file with a __LINKEDIT segment that does not end at the end of the file")]
+    [InlineData("signature before linkedit", "downloaded has a Mach-O file with a signature outside __LINKEDIT")]
+    [InlineData("signature over the commands", "downloaded has a Mach-O file with a signature outside __LINKEDIT")]
+    [InlineData("vm size below", "downloaded has a Mach-O file with a wrong vm size of __LINKEDIT")]
+    [InlineData("vm size above", "downloaded has a Mach-O file with a wrong vm size of __LINKEDIT")]
+    [InlineData("no signature", "downloaded has a Mach-O file with no LC_CODE_SIGNATURE command")]
+    [InlineData("two signatures", "downloaded has a Mach-O file with two LC_CODE_SIGNATURE commands")]
+    [InlineData("no linkedit", "downloaded has a Mach-O file with no __LINKEDIT segment")]
+    [InlineData("two linkedits", "downloaded has a Mach-O file with two __LINKEDIT segments")]
+    [InlineData("commands past the end", "downloaded has a Mach-O file with malformed load commands")]
+    [InlineData("empty command", "downloaded has a Mach-O file with malformed load commands")]
+    [InlineData("command past the others", "downloaded has a Mach-O file with malformed load commands")]
+    [InlineData("too many commands", "downloaded has a Mach-O file with malformed load commands")]
+    [InlineData("too few commands", "downloaded has a Mach-O file with malformed load commands")]
+    [InlineData("universal", "downloaded has a file that is not a 64-bit thin Mach-O")]
+    [InlineData("32-bit", "downloaded has a file that is not a 64-bit thin Mach-O")]
+    [InlineData("big-endian", "downloaded has a file that is not a 64-bit thin Mach-O")]
+    [InlineData("cut header", "downloaded has a file that is not a 64-bit thin Mach-O")]
+    [InlineData("empty", "downloaded has a file that is not a 64-bit thin Mach-O")]
+    public void Signed_AnyOtherDifferenceOrFault_FailsWithOneLineNamingTheMember(string fault, string line)
+    {
+        List<Member> built = WithFile("PRWatch.Worker", MachO());
+        List<Member> downloaded = WithFile("PRWatch.Worker", Faulty(fault));
+
+        (int code, string output, string error) = Compare(built, downloaded, signed: true);
+
+        Assert.Equal(1, code);
+        Assert.Equal("", output);
+        Assert.Equal(line + ": \"" + Top + "/PRWatch.Worker\"\n", error);
+    }
+
+    /// <summary>A fault that both sides share is a fault too.</summary>
+    [Fact]
+    public void Signed_TheSameFaultOnBothSides_FailsNamingBuilt()
+    {
+        List<Member> members = WithFile("PRWatch.Worker", Faulty("vm size above"));
+
+        (int code, _, string error) = Compare(members, members, signed: true);
+
+        Assert.Equal(1, code);
+        Assert.StartsWith("built has a Mach-O file with a wrong vm size", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Signed_TheLargestVmSize_Passes()
+    {
+        byte[] file = MachO();
+        Put64(file, LinkeditVmSize, (ulong)(file.Length - LinkeditStart) + 16383);
+
+        (int code, _, string error) = Compare(
+            WithFile("PRWatch.Worker", MachO()), WithFile("PRWatch.Worker", file), signed: true);
+
+        Assert.Equal("", error);
+        Assert.Equal(0, code);
+    }
+
+    /// <summary>A library of the running .NET runtime, signed again ad hoc in the test's folder.</summary>
+    [Fact]
+    public void Signed_ARealLibrarySignedAgain_Passes()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        byte[] original = System.IO.File.ReadAllBytes(
+            Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "libSystem.Native.dylib"));
+        string copy = Path.Combine(folder, "lib.dylib");
+        System.IO.File.WriteAllBytes(copy, original);
+        using (Process process = Process.Start("/usr/bin/codesign",
+            ["--force", "--options", "runtime", "--timestamp=none", "--sign", "-", "--identifier", new string('x', 90), copy]))
+        {
+            Assert.True(process.WaitForExit(ProcessLimit));
+            Assert.Equal(0, process.ExitCode);
+        }
+
+        byte[] again = System.IO.File.ReadAllBytes(copy);
+        List<Member> built = WithFile("libSystem.Native.dylib", original);
+        List<Member> downloaded = WithFile("libSystem.Native.dylib", again);
+
+        (int code, _, string error) = Compare(built, downloaded, signed: true);
+        (int plainCode, _, _) = Compare(built, downloaded);
+
+        Assert.Equal("", error);
+        Assert.Equal(0, code);
+        Assert.Equal(1, plainCode);
     }
 
     [Fact]
@@ -341,16 +486,191 @@ public sealed class CompareReleaseTests : IDisposable
 
         (int same, _, _) = Run([built, built], work);
         (int differs, _, _) = Run([built, other], work);
+        (int signedDiffers, _, _) = Run(["--signed", built, other], work);
 
         Assert.Equal(0, same);
         Assert.Equal(1, differs);
+        Assert.Equal(1, signedDiffers);
         Assert.Empty(Directory.EnumerateFileSystemEntries(work));
         Assert.Equal(
             ["built.tar.gz", "downloaded.tar.gz", "work"],
             Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal));
     }
 
-    private sealed record Member(string Name, TarEntryType Type, UnixFileMode Mode, string Content, string Link);
+    private sealed record Member(string Name, TarEntryType Type, UnixFileMode Mode, string Content, string Link)
+    {
+        /// <summary>The content of a binary file; null means <see cref="Content"/> as UTF-8.</summary>
+        public byte[]? Bytes { get; init; }
+
+        public MemoryStream Open()
+        {
+            return new MemoryStream(Bytes ?? Encoding.UTF8.GetBytes(Content));
+        }
+    }
+
+    // Where MachO() puts its parts: the header, three load commands, code, and __LINKEDIT with symbols and signature.
+    private const int TextCommand = 32;
+    private const int LinkeditCommand = TextCommand + 72;
+    private const int LinkeditVmSize = LinkeditCommand + 32;
+    private const int LinkeditFileStart = LinkeditCommand + 40;
+    private const int LinkeditFileSize = LinkeditCommand + 48;
+    private const int SignatureCommand = LinkeditCommand + 72;
+    private const int CodeStart = SignatureCommand + 16;
+    private const int LinkeditStart = 256;
+    private const int SymbolsLength = 64;
+
+    /// <summary>A small 64-bit thin Mach-O file: <c>__TEXT</c>, <c>__LINKEDIT</c> and <c>LC_CODE_SIGNATURE</c>, the
+    /// signature at the end.</summary>
+    private static byte[] MachO(int signatureSize = 48, byte signatureByte = 1, int symbols = SymbolsLength)
+    {
+        int signatureStart = LinkeditStart + symbols;
+        byte[] file = new byte[signatureStart + signatureSize];
+        Put32(file, 0, 0xFEEDFACF);
+        Put32(file, 4, 0x0100000C);
+        Put32(file, 12, 2);
+        Put32(file, 16, 3);
+        Put32(file, 20, CodeStart - TextCommand);
+        PutSegment(file, TextCommand, "__TEXT", 0, LinkeditStart);
+        PutSegment(file, LinkeditCommand, "__LINKEDIT", LinkeditStart, symbols + signatureSize);
+        Put32(file, SignatureCommand, 0x1D);
+        Put32(file, SignatureCommand + 4, 16);
+        Put32(file, SignatureCommand + 8, (uint)signatureStart);
+        Put32(file, SignatureCommand + 12, (uint)signatureSize);
+        file.AsSpan(CodeStart, signatureStart - CodeStart).Fill(0xC0);
+        file.AsSpan(signatureStart).Fill(signatureByte);
+        return file;
+    }
+
+    private static void PutSegment(byte[] file, int at, string name, int start, int size)
+    {
+        Put32(file, at, 0x19);
+        Put32(file, at + 4, 72);
+        Encoding.ASCII.GetBytes(name).CopyTo(file, at + 8);
+        Put64(file, at + 32, (ulong)((size + 16383) / 16384 * 16384));
+        Put64(file, at + 40, (ulong)start);
+        Put64(file, at + 48, (ulong)size);
+    }
+
+    private static void Put32(byte[] file, int at, uint value)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(at), value);
+    }
+
+    private static void Put64(byte[] file, int at, ulong value)
+    {
+        BinaryPrimitives.WriteUInt64LittleEndian(file.AsSpan(at), value);
+    }
+
+    private static byte[] Faulty(string fault)
+    {
+        byte[] file = MachO();
+        int signatureStart = LinkeditStart + SymbolsLength;
+        switch (fault)
+        {
+            case "header byte":
+                file[24] ^= 1;
+                break;
+            case "code byte":
+                file[CodeStart] ^= 1;
+                break;
+            case "symbol byte":
+                file[signatureStart - 1] ^= 1;
+                break;
+            case "segment protection":
+                file[LinkeditCommand + 56] ^= 1;
+                break;
+            case "longer code":
+                return MachO(symbols: SymbolsLength + 16);
+            case "data after the signature":
+                file = [.. file, 0];
+                Put64(file, LinkeditFileSize, (ulong)(file.Length - LinkeditStart));
+                break;
+            case "signature past the end":
+                Put32(file, SignatureCommand + 12, 49);
+                break;
+            case "short linkedit":
+                Put64(file, LinkeditFileSize, (ulong)(file.Length - LinkeditStart - 1));
+                break;
+            case "signature before linkedit":
+                Put64(file, LinkeditFileStart, (ulong)signatureStart + 8);
+                Put64(file, LinkeditFileSize, (ulong)(file.Length - signatureStart - 8));
+                break;
+            case "signature over the commands":
+                Put32(file, SignatureCommand + 8, 40);
+                Put32(file, SignatureCommand + 12, (uint)file.Length - 40);
+                break;
+            case "vm size below":
+                Put64(file, LinkeditVmSize, (ulong)(file.Length - LinkeditStart - 1));
+                break;
+            case "vm size above":
+                Put64(file, LinkeditVmSize, (ulong)(file.Length - LinkeditStart) + 16384);
+                break;
+            case "no signature":
+                Put32(file, SignatureCommand, 0x1B);
+                break;
+            case "two signatures":
+                // __TEXT makes room for a second LC_CODE_SIGNATURE and one other command.
+                Put32(file, TextCommand, 0x1D);
+                Put32(file, TextCommand + 4, 16);
+                Put32(file, TextCommand + 16, 0x1B);
+                Put32(file, TextCommand + 20, 56);
+                Put32(file, 16, 4);
+                break;
+            case "no linkedit":
+                Encoding.ASCII.GetBytes("__LINKEDIX").CopyTo(file, LinkeditCommand + 8);
+                break;
+            case "two linkedits":
+                Encoding.ASCII.GetBytes("__LINKEDIT").CopyTo(file, TextCommand + 8);
+                break;
+            case "commands past the end":
+                Put32(file, 20, (uint)file.Length);
+                break;
+            case "empty command":
+                Put32(file, LinkeditCommand + 4, 0);
+                break;
+            case "command past the others":
+                Put32(file, SignatureCommand + 4, 24);
+                break;
+            case "too many commands":
+                Put32(file, 16, 4);
+                break;
+            case "too few commands":
+                Put32(file, 16, 2);
+                break;
+            case "universal":
+                BinaryPrimitives.WriteUInt32BigEndian(file, 0xCAFEBABE);
+                break;
+            case "32-bit":
+                Put32(file, 0, 0xFEEDFACE);
+                break;
+            case "big-endian":
+                BinaryPrimitives.WriteUInt32BigEndian(file, 0xFEEDFACF);
+                break;
+            case "cut header":
+                return file[..31];
+            case "empty":
+                return [];
+            default:
+                throw new ArgumentOutOfRangeException(nameof(fault));
+        }
+
+        return file;
+    }
+
+    /// <summary><see cref="Base"/> with one more file, or with <c>PRWatch</c> replaced; <c>PRWatch</c> is always a
+    /// Mach-O file.</summary>
+    private static List<Member> WithFile(string name, byte[] bytes)
+    {
+        List<Member> members = Base();
+        members.RemoveAll(member => member.Name == Top + "/PRWatch");
+        if (name != "PRWatch")
+        {
+            members.Add(File(Top + "/PRWatch", "", ExecMode) with { Bytes = MachO() });
+        }
+
+        members.Add(File(Top + "/" + name, "", ExecMode) with { Bytes = bytes });
+        return members;
+    }
 
     private static Member File(string name, string content, UnixFileMode mode = FileMode)
     {
@@ -410,7 +730,7 @@ public sealed class CompareReleaseTests : IDisposable
                     UstarTarEntry entry = new(item.Type, item.Name) { Mode = item.Mode };
                     if (item.Type == TarEntryType.RegularFile)
                     {
-                        entry.DataStream = new MemoryStream(Encoding.UTF8.GetBytes(item.Content));
+                        entry.DataStream = item.Open();
                     }
 
                     writer.WriteEntry(entry);
@@ -475,7 +795,7 @@ public sealed class CompareReleaseTests : IDisposable
 
             if (member.Type == TarEntryType.RegularFile)
             {
-                entry.DataStream = new MemoryStream(Encoding.UTF8.GetBytes(member.Content));
+                entry.DataStream = member.Open();
             }
 
             writer.WriteEntry(entry);
@@ -484,9 +804,10 @@ public sealed class CompareReleaseTests : IDisposable
         return path;
     }
 
-    private (int Code, string Stdout, string Stderr) Compare(List<Member> built, List<Member> downloaded)
+    private (int Code, string Stdout, string Stderr) Compare(List<Member> built, List<Member> downloaded, bool signed = false)
     {
-        return Run([WriteArchive("built.tar.gz", built), WriteArchive("downloaded.tar.gz", downloaded)]);
+        string[] option = signed ? ["--signed"] : [];
+        return Run([.. option, WriteArchive("built.tar.gz", built), WriteArchive("downloaded.tar.gz", downloaded)]);
     }
 
     private (int Code, string Stdout, string Stderr) Run(string[] args, string? cwd = null)

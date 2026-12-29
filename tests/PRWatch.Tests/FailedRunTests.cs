@@ -167,7 +167,7 @@ public sealed class FailedRunTests
         Seed(rig, Run());
         string factory = Path.Combine(rig.Root, "factory");
         string file = Path.Combine(factory, "prs", Folder, "state.json");
-        WriteState(rig.Root, Waiting + (at == "large" ? new string(' ', RunJudge.MaxStateBytes) : ""));
+        WriteState(rig.Root, Waiting + (at == "large" ? new string(' ', RunVerdicts.MaxStateBytes) : ""));
         string moved = Path.Combine(rig.Folder, "moved");
         switch (at)
         {
@@ -196,7 +196,7 @@ public sealed class FailedRunTests
         if (at == "factory")
         {
             // The poll itself may refuse such a root, so the judge is asked directly.
-            Assert.False(RunJudge.IsStoppedOnPurpose(rig.Root, Key, Run()));
+            Assert.False(RunVerdicts.IsStoppedOnPurpose(rig.Root, Key, Run()));
             return;
         }
 
@@ -221,7 +221,8 @@ public sealed class FailedRunTests
 
         await rig.Poll();
 
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, request, Retry: true), Assert.Single(rig.Runner.Calls));
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, request, Retry: true, Url: WatcherRig.Url(1)),
+            Assert.Single(rig.Runner.Calls));
         Assert.True(rig.Status.Current.Runs[Key].Retried);
 
         End(rig);
@@ -249,7 +250,8 @@ public sealed class FailedRunTests
         });
         await rig.Poll();
 
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, "review"), Assert.Single(rig.Runner.Calls));
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Head, true, "review", Url: WatcherRig.Url(1)),
+            Assert.Single(rig.Runner.Calls));
         Assert.True(rig.Status.Current.Runs[Key].Retried);
 
         End(rig);

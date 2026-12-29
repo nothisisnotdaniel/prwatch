@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PRWatch</RootNamespace>
+    <!-- The version is only the passed -p:Version, never with a +sha suffix. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <!-- A build without -p:Version reports "dev", as the page server does. -->
+  <PropertyGroup Condition="'$(Version)' == ''">
+    <InformationalVersion>dev</InformationalVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PRWatch.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The generic host comes with the shared framework. The worker has no Kestrel and listens on nothing. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- For RoomKit's safe file reads and project list; the same pin as in src/PRWatch/PRWatch.csproj. -->
+    <PackageReference Include="RoomKit" Version="[0.1.0]" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PRWatch.Link\PRWatch.Link.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="RoomKit" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+</Project>

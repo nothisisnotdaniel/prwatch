@@ -49,6 +49,22 @@ public sealed class ProjectFilesTests
         Assert.Equal("Microsoft.NET.Sdk.Web", (string?)project.Root!.Attribute("Sdk"));
     }
 
+    /// <summary>The worker takes RoomKit at the page server's own pin; the shared code takes no
+    /// package at all.</summary>
+    [Fact]
+    public void WorkerCsproj_PinsRoomKitAsThePageServer_AndLinkTakesNoPackage()
+    {
+        string? pin = (string?)XDocument.Parse(RepoFiles.Read("src/PRWatch/PRWatch.csproj"))
+            .Descendants("PackageReference").Single().Attribute("Version");
+        XElement roomKit = Assert.Single(XDocument.Parse(RepoFiles.Read("src/PRWatch.Worker/PRWatch.Worker.csproj"))
+            .Descendants("PackageReference"));
+
+        Assert.Equal("RoomKit", (string?)roomKit.Attribute("Include"));
+        Assert.Equal(pin, (string?)roomKit.Attribute("Version"));
+        Assert.Empty(XDocument.Parse(RepoFiles.Read("src/PRWatch.Link/PRWatch.Link.csproj"))
+            .Descendants("PackageReference"));
+    }
+
     [Fact]
     public void RoomKit_IsTheRestoredPackage010()
     {
@@ -209,7 +225,10 @@ public sealed class ProjectFilesTests
 
         Assert.Equal(4, Count(all, Credential));
         Assert.Equal(4, Count(all, "NuGetPackageSourceCredentials_github: "));
-        Assert.Equal(4, Count(all, "secrets."));
+        // The other two secrets are the release certificate's (docs/signing.md), pinned in ReleaseWorkflowTests.
+        Assert.Equal(4, Count(all, "secrets.GITHUB_TOKEN"));
+        Assert.Equal(2, Count(all, "secrets.SIGNING_CERT_"));
+        Assert.Equal(6, Count(all, "secrets."));
         Assert.Equal(4, Count(all, "      - name: Restore\n        env:\n          " + Credential + "\n        run: dotnet restore"));
         Assert.Equal(4, Count(all, "      packages: read\n"));
         Assert.DoesNotContain("packages: write", all, StringComparison.Ordinal);

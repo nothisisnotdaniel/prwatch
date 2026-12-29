@@ -43,7 +43,8 @@ public sealed class WatcherCheckTests
         rig.Check.Answer = _ => null;
         await rig.Poll();
 
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaA, true, request), Assert.Single(rig.Runner.Calls));
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaA, true, request, Url: WatcherRig.Url(1)),
+            Assert.Single(rig.Runner.Calls));
         Assert.Null(Assert.Single(rig.Status.Current.Prs).Waiting);
         Assert.Equal("Alpha", rig.Status.Current.Pick?.Project);
         Assert.Equal("{\"kept\":true}", File.ReadAllText(requestFile));

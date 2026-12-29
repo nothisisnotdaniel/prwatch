@@ -4,10 +4,31 @@ A small app on the Mac that watches the open pull requests of the factory and it
 the factory (`/factory pr --headless`) and shows them in a web app on the Mac and the iPhone. The conventions and
 safety rules are in `CLAUDE.md`.
 
+It is two programs in one folder. `PRWatch` serves the web app and starts `PRWatch.Worker`, which polls, checks and runs
+the reviews and listens on no port. They stop together, and a worker that ends on its own is started again; until then
+the page says that the review worker isn't running. See `docs/worker-link.md`.
+
+The page and the worker can also run on two machines, paired once by a matching code (`PRWatch.Worker connect
+https://<host>`). Don't set an address for real use before #134: until then whoever controls the page server can send
+the worker taps. Of the settings it can only switch PRWatch off (until #135). Also, while no worker is known, any machine
+that reaches the page server can pair first. See `docs/remote-worker.md`.
+
+The page shows the factory roots and the `claude` program but can't change them. Change them on the worker's machine, for
+example with `scripts/launch-agent.sh paths --claude-root <folder>`; it shows the old and new value and asks first. An
+installed version from before this command doesn't know it, so update PRWatch first. See `docs/settings-paths.md`.
+
 Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
 for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the
 next poll tries again. The check and the review's git reach GitHub over HTTPS with the login of the GitHub CLI, not
 over SSH: `gh` must be installed and logged in (`gh auth status`).
+
+Several machines can watch the same repositories. Before a review or merge PRWatch puts its own label on the pull
+request, for example `prwatch: pi 3f2a91bc`, and takes it off afterwards, so only one machine works on it at a time.
+The login of the GitHub CLI must be allowed to create and set labels. A pull request that another machine reviewed is
+not reviewed again until you push or tap Review, and a later review gets the other machine's findings. Don't set or
+remove these labels by hand: a review whose label is gone stops, and for a trusted author PRWatch then tries once
+more. If a row keeps saying that the tag couldn't be read or set, see "If a row stays on `tag_failed`" in
+`docs/review-tag.md`.
 
 A review run that ends without a finished review shows as failed, with a short reason. For a trusted author PRWatch
 tries once more on its own; after that, Review again in the PR's row starts another run. PRWatch reviews only pull
@@ -62,9 +83,12 @@ CI does not need a token of yours: it uses `GITHUB_TOKEN` only on the `Restore` 
 against `roomkit.sha256` and its build-provenance attestation from roomkit's `release.yml` on `main` before anything
 is built.
 
-The version is pinned exactly in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`). A version bump changes the
-csproj and `roomkit.sha256` in the same commit, and refreshes `scripts/launch-agent.sh` and `scripts/updater.sh`
-from the new package (only the block between `# roomkit:app-begin` and `# roomkit:app-end` is PRWatch's).
+The version is pinned exactly in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), and the same in
+`src/PRWatch.Worker/PRWatch.Worker.csproj`. A version bump changes both and `roomkit.sha256` in the same commit, and
+refreshes `scripts/launch-agent.sh` and `scripts/updater.sh` from the new package. Three blocks are PRWatch's and must
+be kept: the one between `# roomkit:app-begin` and `# roomkit:app-end`, the one between `# prwatch:worker-begin` and
+`# prwatch:worker-end` at the end of `verify_signature`, and in `launch-agent.sh` also the one between
+`# prwatch:paths-begin` and `# prwatch:paths-end`, right before the first `case ${1:-}`.
 
 ## Releases and prereleases
 
@@ -74,4 +98,6 @@ highest release and `N` the number of the Release run; a push that changes only 
 makes none. The stable update channel ignores prereleases. After a release `vX.Y.Z` the prereleases at or below it are
 deleted with their tags (pruning); if that fails, the release still counts.
 
-Prereleases are built like releases: ad-hoc signed, with `SHA256SUMS` and a build-provenance attestation for the tarball.
+Prereleases are built like releases, with `SHA256SUMS` and a build-provenance attestation for the tarball. Both are ad-hoc
+signed until `signing-cert.sha1` is committed, then signed with the certificate `PRWatch Release`
+([docs/signing.md](docs/signing.md)).

@@ -26,6 +26,10 @@
   </header>
   <nav class="nav tab-bar" aria-label="Sections" hidden></nav>
   <main id="home">
+    <section class="connection" id="connection" aria-label="Review worker" hidden>
+      <p class="connection-line" id="connection-line" role="status"></p>
+      <div class="pairing" id="pairing" role="status" hidden></div>
+    </section>
     <section class="limits" id="limits" aria-label="Limits">
       <h2 class="limits-title">Limits</h2>
       <p class="limits-headline" id="limits-headline" role="status">Loading…</p>
@@ -54,10 +58,11 @@
       <p class="field-error" id="error-roots" role="alert" hidden></p>
       <fieldset class="root-settings" id="root-claude">
         <legend>Claude root</legend>
-        <div class="field">
-          <label for="field-roots-claude-path">Factory root</label>
-          <input id="field-roots-claude-path" name="roots-claude-path" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <p class="field-help">The folder that holds factory/tools/job.py, for example /Users/you/Claude. Leave it empty to stop watching this root.</p>
+        <div class="field" role="group" aria-labelledby="label-roots-claude-path">
+          <p class="field-label" id="label-roots-claude-path">Factory root</p>
+          <p class="path-value" id="value-roots-claude-path">not set</p>
+          <p class="field-help">The folder that holds factory/tools/job.py. To change it, run this command in PRWatch's repo folder on the worker's machine, with none instead of the folder to stop watching this root:</p>
+          <p class="path-command"><code>scripts/launch-agent.sh paths --claude-root &lt;folder&gt;</code></p>
           <p class="field-error" id="error-roots-claude-path" role="alert" hidden></p>
         </div>
         <div class="field">
@@ -74,6 +79,7 @@
         <div class="field field-check">
           <input id="field-roots-claude-autoMergeTrusted" name="roots-claude-autoMergeTrusted" type="checkbox">
           <label for="field-roots-claude-autoMergeTrusted">Merge clean and low-nit rounds of trusted authors on their own</label>
+          <p class="field-help">A new folder turns this off again.</p>
           <p class="field-error" id="error-roots-claude-autoMergeTrusted" role="alert" hidden></p>
         </div>
         <div class="field">
@@ -85,10 +91,11 @@
       </fieldset>
       <fieldset class="root-settings" id="root-game">
         <legend>Game root</legend>
-        <div class="field">
-          <label for="field-roots-game-path">Factory root</label>
-          <input id="field-roots-game-path" name="roots-game-path" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <p class="field-help">The GameFactory folder that holds factory/tools/job.py. Leave it empty to stop watching this root.</p>
+        <div class="field" role="group" aria-labelledby="label-roots-game-path">
+          <p class="field-label" id="label-roots-game-path">Factory root</p>
+          <p class="path-value" id="value-roots-game-path">not set</p>
+          <p class="field-help">The GameFactory folder that holds factory/tools/job.py. To change it, run this command in PRWatch's repo folder on the worker's machine, with none instead of the folder to stop watching this root:</p>
+          <p class="path-command"><code>scripts/launch-agent.sh paths --game-root &lt;folder&gt;</code></p>
           <p class="field-error" id="error-roots-game-path" role="alert" hidden></p>
         </div>
         <div class="field">
@@ -105,7 +112,7 @@
         <div class="field field-check">
           <input id="field-roots-game-autoMergeTrusted" name="roots-game-autoMergeTrusted" type="checkbox">
           <label for="field-roots-game-autoMergeTrusted">Merge clean and low-nit rounds of trusted authors on their own</label>
-          <p class="field-help">Turn this on in a later save, after the game root is saved.</p>
+          <p class="field-help">A new folder turns this off again.</p>
           <p class="field-error" id="error-roots-game-autoMergeTrusted" role="alert" hidden></p>
         </div>
         <div class="field">
@@ -155,10 +162,11 @@
         <input id="field-brakeRunsPerHour" name="brakeRunsPerHour" type="number" inputmode="decimal" min="1" max="60" step="1">
         <p class="field-error" id="error-brakeRunsPerHour" role="alert" hidden></p>
       </div>
-      <div class="field">
-        <label for="field-claudePath">claude path</label>
-        <input id="field-claudePath" name="claudePath" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <p class="field-help">The absolute path of the claude program, for example /Users/you/.local/bin/claude.</p>
+      <div class="field" role="group" aria-labelledby="label-claudePath">
+        <p class="field-label" id="label-claudePath">Claude program</p>
+        <p class="path-value" id="value-claudePath">not set</p>
+        <p class="field-help">The program that runs the reviews. To change it, run this command in PRWatch's repo folder on the worker's machine:</p>
+        <p class="path-command"><code>scripts/launch-agent.sh paths --claude-program &lt;file&gt;</code></p>
         <p class="field-error" id="error-claudePath" role="alert" hidden></p>
       </div>
         <p class="error" id="settings-error" role="alert" hidden></p>

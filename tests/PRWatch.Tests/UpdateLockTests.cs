@@ -51,7 +51,7 @@ public sealed class UpdateLockTests
                     "the fake claude to run");
 
                 JsonObject running = await Status(client);
-                Assert.Equal(UpdateLock.Run, (string?)running["updateLock"]);
+                Assert.Equal(LockHolder.Run, (string?)running["updateLock"]);
                 Assert.Null(Run(running)!["endedAt"]);
                 Assert.True(Directory.Exists(updateLock.Path));
                 Assert.True(File.Exists(updateLock.MarkerPath));
@@ -130,7 +130,7 @@ public sealed class UpdateLockTests
 
             Assert.Equal(Encoding.ASCII.GetBytes(Environment.ProcessId + " " + ticks + "\n"),
                 File.ReadAllBytes(updateLock.MarkerPath));
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
             if (!OperatingSystem.IsWindows())
             {
                 Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
@@ -169,7 +169,7 @@ public sealed class UpdateLockTests
             Assert.NotEmpty(check.Calls);
 
             JsonObject status = await Status(client);
-            Assert.Equal(UpdateLock.Run, (string?)status["updateLock"]);
+            Assert.Equal(LockHolder.Run, (string?)status["updateLock"]);
             Assert.Null(Run(status));
             Assert.Empty(FakeJobPy.Calls(Path.Combine(folder, "claude-calls.jsonl")));
             Assert.Equal(marker, File.ReadAllBytes(updateLock.MarkerPath));
@@ -256,7 +256,7 @@ public sealed class UpdateLockTests
             Assert.False(updateLock.Release());
             Assert.False(updateLock.ReleaseLeftBehind());
             Assert.Equal(marker, File.ReadAllBytes(updateLock.MarkerPath));
-            Assert.Equal(UpdateLock.Run, updateLock.Holder());
+            Assert.Equal(LockHolder.Run, updateLock.Holder());
 
             File.Delete(updateLock.MarkerPath);
             Directory.Delete(updateLock.Path);
@@ -309,7 +309,7 @@ public sealed class UpdateLockTests
             File.WriteAllBytes(target, marker);
             File.CreateSymbolicLink(updateLock.MarkerPath, target);
 
-            Assert.Equal(UpdateLock.Updater, updateLock.Holder());
+            Assert.Equal(LockHolder.Updater, updateLock.Holder());
             Assert.False(updateLock.ReleaseLeftBehind());
             Assert.False(updateLock.Release());
 
@@ -385,7 +385,7 @@ public sealed class UpdateLockTests
         byte[] targetBytes = File.Exists(target) ? File.ReadAllBytes(target) : [];
         using HttpClient client = factory.CreateTokenClient();
 
-        Assert.Equal(UpdateLock.Updater, (string?)(await Status(client))["updateLock"]);
+        Assert.Equal(LockHolder.Updater, (string?)(await Status(client))["updateLock"]);
         switch (how)
         {
             case "folder-without-marker":
@@ -424,7 +424,7 @@ public sealed class UpdateLockTests
             Assert.NotEmpty(check.Calls);
 
             JsonObject status = await Status(client);
-            Assert.Equal(UpdateLock.Updater, (string?)status["updateLock"]);
+            Assert.Equal(LockHolder.Updater, (string?)status["updateLock"]);
             Assert.Null(Run(status));
             Assert.Empty(FakeJobPy.Calls(Path.Combine(folder, "claude-calls.jsonl")));
             Assert.True(Directory.Exists(updateLock.Path));

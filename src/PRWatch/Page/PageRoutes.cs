@@ -1,0 +1,187 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using PRWatch.Link;
+
+namespace PRWatch.Page;
+
+/// <summary>PRWatch's routes: body caps, HTTP codes, headers and the JSON the web app reads. They get everything from
+/// the worker's state and send every tap and settings change as a command (<see cref="IWorkerLink"/>); the link and
+/// the clock are the only services they take.</summary>
+internal static class PageRoutes
+{
+    private const string JsonType = "application/json; charset=utf-8";
+
+    /// <summary>Maps <c>GET</c>/<c>POST /api/settings</c>, <c>GET /api/status</c>, <c>GET /api/prs</c>,
+    /// <c>GET /api/limits</c> (<see cref="Limits.Build"/> at the clock's time), <c>GET /api/update-result</c>
+    /// (<see cref="UpdateInfo.Read"/> on <paramref name="dataFolder"/> at the clock's time; it reads the updater's two
+    /// files, never writes) and the request routes <c>POST /api/prs/review</c>, <c>/api/prs/merge</c> and
+    /// <c>/api/prs/cancel</c>.</summary>
+    public static void Map(RoomRoutes routes, string dataFolder)
+    {
+        ArgumentNullException.ThrowIfNull(routes);
+        ArgumentNullException.ThrowIfNull(dataFolder);
+        routes.App.MapGet(PrWatchApp.SettingsRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
+        {
+            WorkerState state = await worker.GetStateAsync();
+            return Json(context, SettingsView.Build(state.Settings, state.Roots).ToJsonString(),
+                StatusCodes.Status200OK);
+        }));
+        routes.MapPost(PrWatchApp.SettingsRoute, (HttpContext context, IWorkerLink worker) =>
+            Answer(context, () => ChangeSettings(context, worker)));
+        routes.App.MapGet(PrWatchApp.StatusRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
+        {
+            WorkerState state = await worker.GetStateAsync();
+            return Json(context, JsonSerializer.Serialize(state.Status, PrWatchJson.Options),
+                StatusCodes.Status200OK);
+        }));
+        routes.App.MapGet(PrWatchApp.PrsRoute, (HttpContext context, IWorkerLink worker) => Answer(context, async () =>
+        {
+            WorkerState state = await worker.GetStateAsync();
+            return Json(context, PrsView.Build(state.Status, state.Settings).ToJsonString(),
+                StatusCodes.Status200OK);
+        }));
+        routes.App.MapGet(PrWatchApp.LimitsRoute, (HttpContext context, IWorkerLink worker,
+            TimeProvider time) => Answer(context, async () =>
+        {
+            WorkerState state = await worker.GetStateAsync();
+            LimitsView limits = Limits.Build(
+                state.Status, state.Ledger, state.Settings, state.Status.UpdateLock, time.GetUtcNow());
+            return Json(context, JsonSerializer.Serialize(limits, PrWatchJson.Options), StatusCodes.Status200OK);
+        }));
+        routes.App.MapGet(PrWatchApp.UpdateResultRoute, (HttpContext context, TimeProvider time) =>
+            Json(context, UpdateInfo.Read(dataFolder, time.GetUtcNow()).ToJsonString(), StatusCodes.Status200OK));
+        routes.MapPost(PrWatchApp.ReviewRoute, (HttpContext context, IWorkerLink worker) =>
+            Answer(context, () => SubmitRequest(context, PrActions.Review, worker)));
+        routes.MapPost(PrWatchApp.MergeRoute, (HttpContext context, IWorkerLink worker) =>
+            Answer(context, () => SubmitRequest(context, PrActions.Merge, worker)));
+        routes.MapPost(PrWatchApp.CancelRoute, (HttpContext context, IWorkerLink worker) =>
+            Answer(context, () => SubmitRequest(context, PrActions.Cancel, worker)));
+    }
+
+    /// <summary>The route's own answer, or the fixed code of a call that got none from the worker: <c>503
+    /// worker_not_running</c> when nothing was sent, <c>504 worker_no_answer</c> when a tap or settings change
+    /// was.</summary>
+    private static async Task<IResult> Answer(HttpContext context, Func<Task<IResult>> route)
+    {
+        try
+        {
+            return await route();
+        }
+        catch (WorkerLinkException exception)
+        {
+            return Json(context, new JsonObject { ["error"] = exception.Code }.ToJsonString(),
+                exception.Code == LinkErrors.NoAnswer
+                    ? StatusCodes.Status504GatewayTimeout
+                    : StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    /// <summary>Sends the tap to the worker and answers the accepted request, or the worker's fixed error code with its
+    /// HTTP code. A body over the cap is <c>400 invalid_request</c> and is not sent. Only fixed texts go into an error
+    /// response.</summary>
+    private static async Task<IResult> SubmitRequest(HttpContext context, string action, IWorkerLink worker)
+    {
+        byte[]? body = await ReadCapped(context.Request, RequestCommand.MaxBodyBytes);
+        if (body is null)
+        {
+            return RequestError(context, RequestErrors.Invalid);
+        }
+
+        RequestAnswer answer = await worker.SubmitRequestAsync(new RequestCommand { Action = action, Body = body });
+        if (answer.Accepted is not { } accepted)
+        {
+            return RequestError(context, answer.Error);
+        }
+
+        JsonObject done = new()
+        {
+            ["root"] = accepted.Root,
+            ["action"] = accepted.Action,
+            ["project"] = accepted.Project,
+            ["number"] = accepted.Number,
+            ["headSha"] = accepted.HeadSha,
+        };
+        return Json(context, done.ToJsonString(), StatusCodes.Status200OK);
+    }
+
+    private static IResult RequestError(HttpContext context, string? code)
+    {
+        int status = code switch
+        {
+            RequestErrors.Invalid => StatusCodes.Status400BadRequest,
+            RequestErrors.RootNotReady or RequestErrors.Stale or RequestErrors.BaseRefused
+                or RequestErrors.RemoteTap or RequestErrors.KeyNotPrivate or RequestErrors.KeyInvalid =>
+                StatusCodes.Status409Conflict,
+            RequestErrors.UnknownPr => StatusCodes.Status404NotFound,
+            RequestErrors.WriteFailed => StatusCodes.Status500InternalServerError,
+            _ => throw new InvalidOperationException("The worker's answer has no known error code."),
+        };
+        return Json(context, new JsonObject { ["error"] = code }.ToJsonString(), status);
+    }
+
+    /// <summary>Sends the settings change to the worker and answers the saved settings, <c>400 invalid_settings</c>
+    /// with the invalid fields (none for a body over the cap, which is not sent), <c>409
+    /// paths_only_on_machine</c> or <c>remote_settings</c>, or <c>500 save_failed</c>.</summary>
+    private static async Task<IResult> ChangeSettings(HttpContext context, IWorkerLink worker)
+    {
+        byte[]? body = await ReadCapped(context.Request, SettingsCommand.MaxBodyBytes);
+        if (body is null)
+        {
+            return InvalidSettings(context, []);
+        }
+
+        SettingsAnswer answer = await worker.ChangeSettingsAsync(new SettingsCommand { Body = body });
+        return answer switch
+        {
+            { Error: SettingsErrors.Invalid } => InvalidSettings(context, answer.Fields),
+            { Error: SettingsErrors.SaveFailed } => Json(context,
+                new JsonObject { ["error"] = SettingsErrors.SaveFailed }.ToJsonString(),
+                StatusCodes.Status500InternalServerError),
+            { Error: SettingsErrors.PathsOnlyOnMachine or SettingsErrors.RemoteSettings } => Json(context,
+                new JsonObject { ["error"] = answer.Error }.ToJsonString(), StatusCodes.Status409Conflict),
+            { Error: null, Saved: { } saved, Roots: { } roots } =>
+                Json(context, SettingsView.Build(saved, roots).ToJsonString(), StatusCodes.Status200OK),
+            _ => throw new InvalidOperationException("The worker's answer has no known error code."),
+        };
+    }
+
+    private static IResult InvalidSettings(HttpContext context, IReadOnlyList<string> fields)
+    {
+        JsonObject error = new()
+        {
+            ["error"] = SettingsErrors.Invalid,
+            ["fields"] = new JsonArray([.. fields.Select(field => (JsonNode?)JsonValue.Create(field))]),
+        };
+        return Json(context, error.ToJsonString(), StatusCodes.Status400BadRequest);
+    }
+
+    private static IResult Json(HttpContext context, string body, int status)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Text(body, JsonType, statusCode: status);
+    }
+
+    /// <summary>The body when it is at most <paramref name="max"/> bytes, else <c>null</c>.</summary>
+    private static async Task<byte[]?> ReadCapped(HttpRequest request, int max)
+    {
+        if (request.ContentLength > max)
+        {
+            return null;
+        }
+
+        using MemoryStream buffer = new();
+        byte[] chunk = new byte[4096];
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk)) > 0)
+        {
+            if (buffer.Length + read > max)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
+    }
+}

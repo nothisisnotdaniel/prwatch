@@ -540,7 +540,7 @@ public sealed class WatcherTests
         await rig.Poll();
 
         ReviewPick call = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 5, Sha, true, null), call);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 5, Sha, true, null, Url: WatcherRig.Url(5)), call);
         Assert.Equal(["claude/Alpha-5"], rig.Status.Current.Runs.Keys);
     }
 
@@ -777,7 +777,7 @@ public sealed class WatcherTests
 
         ReviewPick? pick = Watcher.Choose(status, settings, new HashSet<string>(), now);
 
-        Assert.Equal(!picked, Watcher.IsRequestUsed(status, pr));
+        Assert.Equal(!picked, PrRules.IsRequestUsed(status, pr));
         if (picked)
         {
             Assert.Equal(new ReviewPick("claude", "Alpha", 4, Sha, condition != "untrusted", "review"), pick);
@@ -833,7 +833,7 @@ public sealed class WatcherTests
         await rig.Poll();
 
         ReviewPick first = Assert.Single(rig.Runner.Calls);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Sha, false, "review"), first);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, Sha, false, "review", Url: WatcherRig.Url(1)), first);
         Assert.Equal("review", rig.Status.Current.Runs["claude/Alpha-1"].Request);
         EndRun(rig, "claude/Alpha-1");
         for (int poll = 0; poll < 3; poll++)
@@ -892,7 +892,8 @@ public sealed class WatcherTests
         await rig.Poll();
 
         Assert.Equal(2, rig.Runner.Calls.Count);
-        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaB, false, "review"), rig.Runner.Calls[1]);
+        Assert.Equal(new ReviewPick("claude", "Alpha", 1, WatcherRig.ShaB, false, "review", Url: WatcherRig.Url(1)),
+            rig.Runner.Calls[1]);
     }
 
     [Fact]
@@ -1062,13 +1063,14 @@ public sealed class WatcherTests
     {
         using PrWatchFactory factory = Host(out string root, out string calls, out string claude);
         string hash = TestFactoryRoot.Hash(root);
+        File.WriteAllText(Path.Combine(factory.CreateDataFolder(), SettingsStore.FileName),
+            new JsonObject { ["factoryRoot"] = root, ["claudePath"] = claude }.ToJsonString());
         using HttpClient client = factory.CreateTokenClient();
         using JsonDocument first = JsonDocument.Parse(await client.GetStringAsync("/api/status"));
         Assert.Equal(JsonValueKind.Null, first.RootElement.GetProperty("lastPoll").ValueKind);
         Assert.False(File.Exists(calls));
 
-        using HttpResponseMessage posted = await PostSettings(
-            client, "{\"enabled\":true,\"claudePath\":" + JsonSerializer.Serialize(claude) + "}");
+        using HttpResponseMessage posted = await PostSettings(client, "{\"enabled\":true}");
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
 
         await WatcherRig.WaitFor(() => Task.FromResult(FakeJobPy.Calls(calls).Count >= 1), "the first poll");

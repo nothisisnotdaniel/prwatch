@@ -9,7 +9,7 @@ namespace PRWatch.Tests;
 /// temp folder with only <c>PATH=/usr/bin:/bin</c> (and fakes) in its environment.</summary>
 /// <remarks>These tests need <c>/bin/bash</c> and Unix file modes, so they do not run on Windows. CI and releases
 /// run on macOS only.</remarks>
-public sealed class ReleaseWorkflowTests : IDisposable
+public sealed partial class ReleaseWorkflowTests : IDisposable
 {
     /// <summary>The Test step of <c>ci.yml</c> and <c>release.yml</c>: a test that hangs for 5 min fails the run
     /// and the log names it, with no dump.</summary>
@@ -353,7 +353,11 @@ public sealed class ReleaseWorkflowTests : IDisposable
         Assert.Contains("name: macos-release", save, StringComparison.Ordinal);
         Assert.Contains("path: dist/prwatch-${{ env.RELEASE_VERSION }}-osx-arm64.tar.gz\n", save, StringComparison.Ordinal);
         Assert.Contains("if-no-files-found: error", save, StringComparison.Ordinal);
-        AssertInOrder(macos, ["- name: Publish", "- name: Smoke check", "- name: Pack", "- name: Hash", "- name: Save"]);
+        AssertInOrder(macos,
+            [
+                "- name: Publish", "- name: Sign", "- name: Verify signature", "- name: Remove signing keychain",
+                "- name: Smoke check", "- name: Pack", "- name: Hash", "- name: Save",
+            ]);
     }
 
     [Fact]
@@ -364,7 +368,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string work = Path.Combine(folder, "work");
         Directory.CreateDirectory(Path.Combine(temp, "publish", "wwwroot"));
         File.WriteAllText(Path.Combine(temp, "publish", "wwwroot", "index.html"), "<!doctype html>\n");
-        File.WriteAllText(Path.Combine(temp, "publish", "PRWatch"), "app\n");
+        WritePrograms(Path.Combine(temp, "publish"), "PRWatch", "PRWatch.Worker");
         Directory.CreateDirectory(Path.Combine(work, "scripts"));
         string scriptFile = WriteScript(pack);
         Dictionary<string, string> env = new() { ["RELEASE_VERSION"] = "0.1.0", ["RUNNER_TEMP"] = temp, ["COPYFILE_DISABLE"] = "1" };
@@ -384,6 +388,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         Directory.Delete(Path.Combine(temp, "pack"), recursive: true);
         Directory.CreateDirectory(Path.Combine(temp, "publish", "wwwroot"));
         File.WriteAllText(Path.Combine(temp, "publish", "wwwroot", "index.html"), "<!doctype html>\n");
+        WritePrograms(Path.Combine(temp, "publish"), "PRWatch", "PRWatch.Worker");
         File.WriteAllText(Path.Combine(work, "scripts", "updater.sh"), "#!/bin/sh\n");
 
         (int withCode, string withOutput, _) = Run(["/bin/bash", "-e", scriptFile], "", env, work);
@@ -420,6 +425,112 @@ public sealed class ReleaseWorkflowTests : IDisposable
         Assert.False(File.Exists(Path.Combine(work, "dist", "prwatch-0.1.0-osx-arm64.tar.gz")));
     }
 
+    [Theory]
+    [InlineData("PRWatch")]
+    [InlineData("PRWatch.Worker")]
+    public void Pack_WithoutOneOfThePrograms_Fails(string missing)
+    {
+        foreach (string job in new[] { "macos", "verify" })
+        {
+            string pack = RunScript(Step(Job(Workflow(), job), "Pack"));
+            string temp = Path.Combine(folder, job);
+            string work = Path.Combine(folder, job + "-work");
+            string publish = Path.Combine(temp, "publish");
+            Directory.CreateDirectory(Path.Combine(publish, "wwwroot"));
+            File.WriteAllText(Path.Combine(publish, "wwwroot", "index.html"), "<!doctype html>\n");
+            WritePrograms(publish, missing == "PRWatch" ? "PRWatch.Worker" : "PRWatch");
+            Directory.CreateDirectory(work);
+            Dictionary<string, string> env = new() { ["RELEASE_VERSION"] = "0.1.0", ["RUNNER_TEMP"] = temp };
+
+            (int code, _, string error) = Run(["/bin/bash", "-e", WriteScript(pack)], "", env, work);
+
+            Assert.Equal(1, code);
+            Assert.Contains("no program " + missing + "\n", error, StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(work, "dist", "prwatch-0.1.0-osx-arm64.tar.gz")));
+        }
+    }
+
+    /// <summary>The smoke check itself, run in both jobs over stand-in programs: each prints its version and ends with
+    /// 2 for the development values, unless the scene breaks one of them.</summary>
+    [Theory]
+    [InlineData("good", "", 0)]
+    [InlineData("missing", "PRWatch.Worker", 1)]
+    [InlineData("version", "PRWatch", 1)]
+    [InlineData("version", "PRWatch.Worker", 1)]
+    [InlineData("--Port", "PRWatch", 1)]
+    [InlineData("--Port", "PRWatch.Worker", 1)]
+    [InlineData("--ToolPath", "PRWatch", 1)]
+    [InlineData("--ToolPath", "PRWatch.Worker", 1)]
+    public void SmokeCheck_ChecksBothPrograms(string broken, string program, int exit)
+    {
+        foreach (string job in new[] { "macos", "verify" })
+        {
+            string smoke = RunScript(Step(Job(Workflow(), job), "Smoke check the published app"));
+            string temp = Path.Combine(folder, job);
+            string publish = Path.Combine(temp, "publish");
+            Directory.CreateDirectory(publish);
+            foreach (string name in new[] { "PRWatch", "PRWatch.Worker" })
+            {
+                string scene = name == program ? broken : "";
+                if (scene == "missing")
+                {
+                    continue;
+                }
+
+                WriteExecutable(Path.Combine(publish, name), "#!/bin/sh\ncase \"$1\" in\n"
+                    + "  version) echo \"" + name + " " + (scene == "version" ? "9.9.9" : "0.1.0") + "\" ;;\n"
+                    + "  --Port=*) exit " + (scene == "--Port" ? "0" : "2") + " ;;\n"
+                    + "  --ToolPath=*) exit " + (scene == "--ToolPath" ? "0" : "2") + " ;;\n"
+                    + "  *) exit 9 ;;\nesac\n");
+            }
+
+            Dictionary<string, string> env = new() { ["RELEASE_VERSION"] = "0.1.0", ["RUNNER_TEMP"] = temp };
+
+            (int code, _, string error) = Run(["/bin/bash", "-e", WriteScript(smoke)], "", env, temp);
+
+            Assert.True(exit == 0 ? code == 0 : code != 0, job + " ended with " + code + ": " + error);
+            if (exit != 0)
+            {
+                Assert.Contains(program, error, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public void SmokeCheck_GivesEachProgramEachDevelopmentValue()
+    {
+        foreach (string job in new[] { "macos", "verify" })
+        {
+            AssertInOrder(Step(Job(Workflow(), job), "Smoke check the published app"),
+            [
+                "ACTUAL=\"$(\"$RUNNER_TEMP/publish/PRWatch.Worker\" version)\"",
+                "if [ \"$ACTUAL\" != \"PRWatch.Worker $RELEASE_VERSION\" ]; then",
+                "for PROGRAM in PRWatch PRWatch.Worker; do",
+                "for VALUE in \"--Port=8199\" \"--ToolPath=$REFUSED\"; do",
+                "\"$RUNNER_TEMP/publish/$PROGRAM\" \"$VALUE\" \"--TokenFile=$REFUSED/PRWatch/access-token\"",
+                "if [ \"$CODE\" -ne 2 ]; then",
+                "exit 1",
+            ]);
+        }
+    }
+
+    private static void WritePrograms(string publish, params string[] names)
+    {
+        foreach (string name in names)
+        {
+            WriteExecutable(Path.Combine(publish, name), "app\n");
+        }
+    }
+
+    private static void WriteExecutable(string file, string text)
+    {
+        File.WriteAllText(file, text);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     [Fact]
     public void Pack_WithASymlinkedUpdater_Fails()
     {
@@ -428,6 +539,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string work = Path.Combine(folder, "work");
         Directory.CreateDirectory(Path.Combine(temp, "publish", "wwwroot"));
         File.WriteAllText(Path.Combine(temp, "publish", "wwwroot", "index.html"), "<!doctype html>\n");
+        WritePrograms(Path.Combine(temp, "publish"), "PRWatch", "PRWatch.Worker");
         Directory.CreateDirectory(Path.Combine(work, "scripts"));
         string real = Path.Combine(folder, "elsewhere.sh");
         File.WriteAllText(real, "#!/bin/sh\n");
@@ -576,7 +688,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
             [
                 "Check out the release commit", "Set up .NET 10", "Restore", "Check the RoomKit package", "Publish",
                 "Smoke check the published app", "Pack", "Collect the build artifact", "Check and hash the downloaded tarball",
-                "Compare the tarballs",
+                "Compare the tarballs", "Verify the downloaded signature",
             ],
             StepNames(verify));
         string download = Step(verify, "Collect the build artifact");
@@ -585,10 +697,12 @@ public sealed class ReleaseWorkflowTests : IDisposable
         Assert.Contains("          path: downloaded\n", download, StringComparison.Ordinal);
         Assert.Contains("        id: check\n", Step(verify, "Check and hash the downloaded tarball"), StringComparison.Ordinal);
         Assert.Contains("      tarball_sha256: ${{ steps.check.outputs.tarball_sha256 }}\n", verify, StringComparison.Ordinal);
-        Assert.Equal(
-            "      - name: Compare the tarballs\n        run: python3 -I .github/scripts/compare-release.py " +
+        // The comparison and the signature check are run in ReleaseWorkflowSigningTests.
+        Assert.Contains(
+            "\n          python3 -I .github/scripts/compare-release.py ${SHA1:+--signed} " +
                 "\"dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz\" \"downloaded/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz\"\n",
-            Step(verify, "Compare the tarballs"));
+            Step(verify, "Compare the tarballs"),
+            StringComparison.Ordinal);
 
         // Read-only: no upload, no release, no attestation and no token beyond Restore and the RoomKit check.
         Assert.DoesNotContain("upload-artifact", verify, StringComparison.Ordinal);
@@ -691,7 +805,7 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string workflow = Workflow();
 
         List<string> runs = RunBlocks(workflow);
-        Assert.Equal(23, runs.Count);
+        Assert.Equal(27, runs.Count);
         foreach (string run in runs)
         {
             Assert.DoesNotContain("${{", run, StringComparison.Ordinal);
@@ -718,8 +832,9 @@ public sealed class ReleaseWorkflowTests : IDisposable
             Assert.Contains(uses, line => line.EndsWith(pin, StringComparison.Ordinal));
         }
 
-        // The only secret is the job token, on the three Restore steps.
-        Assert.Equal(3, Count(workflow, "secrets."));
+        // The job token on the three Restore steps, and the two signing secrets on the Sign step.
+        Assert.Equal(5, Count(workflow, "secrets."));
+        Assert.Equal(2, Count(Step(Job(workflow, "macos"), "Sign"), "secrets.SIGNING_CERT_"));
         Assert.Equal(3, Count(workflow, "Password=${{ secrets.GITHUB_TOKEN }}\n"));
         Assert.DoesNotContain("pull_request_target", workflow, StringComparison.Ordinal);
         int checkouts = Count(workflow, "uses: actions/checkout@");
@@ -959,9 +1074,12 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string workflow = Workflow();
         string[] jobs = ["macos-tests", "macos", "verify", "release", "prune"];
 
+        // The one step that runs after a failed one only removes the signing keychain; it can't make the job pass.
+        const string Remove = "      - name: Remove signing keychain\n        if: always()\n";
+        Assert.Equal(1, Count(Job(workflow, "macos"), Remove));
         foreach (string job in jobs)
         {
-            Assert.DoesNotMatch(@"(?m)^\s+(- )?if:", Job(workflow, job));
+            Assert.DoesNotMatch(@"(?m)^\s+(- )?if:", Job(workflow, job).Replace(Remove, "", StringComparison.Ordinal));
         }
 
         foreach (string job in jobs.Take(4))
@@ -1055,7 +1173,10 @@ public sealed class ReleaseWorkflowTests : IDisposable
         string work = Path.Combine(folder, "checkout");
         string scripts = Path.Combine(work, ".github", "scripts");
         Directory.CreateDirectory(scripts);
-        foreach (string path in new[] { ScriptPath, DevelopScriptPath, OldPrereleasesPath })
+        foreach (string path in new[]
+        {
+            ScriptPath, DevelopScriptPath, OldPrereleasesPath, SigningCertPath, SigningKeychainPath, VerifySignaturePath,
+        })
         {
             File.WriteAllText(Path.Combine(scripts, Path.GetFileName(path)), RepoFiles.Read(path));
         }
@@ -1161,10 +1282,16 @@ public sealed class ReleaseWorkflowTests : IDisposable
         return blocks;
     }
 
-    /// <summary>The script of a step's <c>run: |</c> block, its common indent removed.</summary>
+    /// <summary>The script of a step: its one-line <c>run:</c>, or its <c>run: |</c> block with the common indent
+    /// removed.</summary>
     private static string RunScript(string step)
     {
         string block = RunBlocks(step).Single();
+        if (!block.Contains('\n'))
+        {
+            return block["run: ".Length..] + "\n";
+        }
+
         Assert.StartsWith("run: |\n", block, StringComparison.Ordinal);
         string[] lines = block.Split('\n')[1..];
         int indent = lines.Where(line => line.Trim().Length > 0).Min(line => line.Length - line.TrimStart().Length);
@@ -1202,7 +1329,8 @@ public sealed class ReleaseWorkflowTests : IDisposable
         return path;
     }
 
-    private (int Code, string Stdout, string Stderr) Run(string[] argv, string stdin, Dictionary<string, string> env, string? cwd = null)
+    private (int Code, string Stdout, string Stderr) Run(string[] argv, string stdin, Dictionary<string, string> env,
+        string? cwd = null, TimeSpan? limit = null)
     {
         ProcessStartInfo start = new(argv[0])
         {
@@ -1237,10 +1365,11 @@ public sealed class ReleaseWorkflowTests : IDisposable
             // A script that refuses its argument exits without reading stdin.
         }
 
-        if (!process.WaitForExit(ProcessLimit))
+        TimeSpan bound = limit ?? ProcessLimit;
+        if (!process.WaitForExit(bound))
         {
             process.Kill(entireProcessTree: true);
-            Assert.Fail(argv[0] + " did not exit within " + ProcessLimit.TotalSeconds + " s");
+            Assert.Fail(argv[0] + " did not exit within " + bound.TotalSeconds + " s");
         }
 
         process.WaitForExit();

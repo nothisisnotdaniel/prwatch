@@ -1,0 +1,116 @@
+# A worker on another machine
+
+The page server and its worker can run on two machines. The worker connects out to the page server at an HTTPS address
+that its user set, after the two were paired once by a matching code. Without an address, and without the switch below,
+everything works as in [Worker link](worker-link.md).
+
+**Don't set an address for real use before #134.** Until then whoever controls the page server can send the worker taps,
+and the worker carries them out after its usual checks. One kind of tap is refused: while the Game Factory's signing key
+exists, a Merge or Consent for a `game` PR gets `409 remote_tap`, because the worker can't tell yet that it is the user's
+([Signed requests](signed-requests.md)).
+
+Of the settings a remote page server can only switch PRWatch off; every other change gets `409 remote_settings`, until
+#135 adds signed settings changes. To switch it on again or change anything else, run `PRWatch.Worker disconnect` on the
+worker's machine and use its own page. The folder paths and the `claude` program change only with a command on that
+machine ([Folder paths](settings-paths.md)).
+
+## Set it up
+
+1. On the machine with the page: start `PRWatch` with `--RemoteWorkers true --TailnetHost <host>`, reached over HTTPS
+   through `tailscale serve`. It then starts no worker of its own. Only the command line counts, never the environment or
+   a config file. Another value than `true` or `false`, or no `--TailnetHost`, prints a fixed text and exits 2.
+2. On the worker's machine: `PRWatch.Worker connect https://<host>[:<port>] [--name <name>]`. It shows a name and a code
+   of 8 digits; the page shows the same two, up to 30 s later, because it refreshes every 30 s. Answer `y` only if both
+   are the same. Without `--name` the name is the machine's.
+3. If a worker is paired already, also run `PRWatch.Worker confirm` on a machine that is. It shows the waiting name and
+   code and asks for a `y` too.
+
+`PRWatch.Worker` is not on the `PATH`: it is in PRWatch's app folder, beside the page server (after an install on a Mac,
+`~/Library/Application Support/PRWatch/server`). Run it there as `./PRWatch.Worker <command>`.
+
+`PRWatch.Worker disconnect` removes the address: the worker goes back to the page server on its own machine. The key
+stays, and the page server still knows it. Each command takes `--TokenFile`, as the worker does; its folder is the data
+folder. A running worker follows a set, changed or removed address within 10 s.
+
+**The first pairing:** while no worker is known, any machine that reaches the page server can pair first. The page then
+shows a name and a code that aren't yours. Do nothing with them: the check is that both ends show the same.
+
+While the worker is connected elsewhere, the page on its own machine says that the review worker isn't running.
+
+## The address and the key
+
+- An address is exactly `https://<host>` or `https://<host>:<port>`: no user, path, query or fragment. The connection
+  uses .NET's own check of the certificate and its name, no proxy, no redirect and no cookie, and never carries the
+  page's access token (`RemoteDial`).
+- `page-address.json` (address and name) and `worker-key.pem` (an ECDSA P-256 key made at the first `connect`) are in the
+  worker's data folder, mode `0600` (`RemoteFiles`). They are read only when the folder is a real one of the user with mode
+  `0700` and the file is a plain one of the user with mode `0600`, checked on the opened descriptors (`PrivateFolder`).
+  The private key never leaves the machine.
+- The worker uses the page server on its own machine only when there is truly no entry `page-address.json`, whatever the
+  folder is. An entry that can't be used means no connection at all, never a fall back.
+- With an address the worker waits 1 s after a failed try, then twice as long each time up to 30 s, and 1 s again once it
+  was accepted. It polls only after its page server accepted it once; in later breaks the reviews go on.
+
+## The connection
+
+One WebSocket at `GET /worker`, outside `/api/`, because RoomKit asks for the page's token there and a worker on another
+machine must not have it. The route exists only with the switch; `/api/worker` is then gone.
+
+| Answer | When |
+|---|---|
+| 421 `bad_host` | a `Host` that RoomKit doesn't know |
+| 403 `forbidden` | any `Origin` (a browser), or a `Host` other than the tailnet name with its port |
+| 400 `no_websocket` | a plain request |
+| 409 `other_version` | a worker of another version |
+| 503 `too_many` | 8 connections wait for their proof or their pairing already |
+
+1. The page server sends 32 random bytes (`RemoteChallenge`).
+2. The worker answers within 10 s with a purpose, its public key, its name and a signature (`RemoteProof`). It signs a
+   fixed context, the purpose, the address's host and port, those bytes, its public key, its name and its version
+   (`RemoteKeys.Text`), so a signature counts for nothing else.
+3. The page server says what follows (`RemoteNews`), by the purpose:
+   - `work`: a known key is accepted, and the calls of [Worker link](worker-link.md) follow. One worker is connected at a
+     time: another one is refused (`worker_connected`), and the same key takes the place of its old connection.
+   - `pair`: a code, and the user's answer to it (`RemoteReply`).
+   - `confirm`: the waiting name and code, for a known key only, and that user's answer. Neither takes the worker's place.
+
+Messages up to there have at most 4 KiB. Both ends ping every 15 s and give up 15 s later. The worker prints a name or a
+code only in its exact form; anything else ends the command.
+
+A connect that is refused by its status gets a fixed text too: 404 (no `--RemoteWorkers true`), 403 and 421 (not the
+tailnet name), 409 (another version) and 503 (busy). A running worker logs that text, or the refusal's, once for each
+reason.
+
+One pairing runs at a time (`pairing_busy`). Its code works once and ends after 10 minutes, with an `n`, or with its
+connection. An answer names the code it was given for, so a late one can't count for the next pairing. A machine that is
+paired already may pair again, for a new name, without `confirm`.
+
+## What the page server keeps
+
+- `workers.json` in its data folder: the names and public keys of paired workers, nothing else (`KnownWorkersFile`, the
+  same file rules as above). Only a file that truly isn't there means that none is known. One that can't be read or
+  isn't valid means that the workers are unknown, and everything is refused (`workers_unknown`).
+- In memory only: the pairing and the last state, which it asks for on connect and every 60 s. No state, tap or code is
+  written to disk or logged. After a restart there is no data until a worker connects.
+
+## The page
+
+`GET /api/connection` (with the page's token) is `{"remote":false}` without the switch, else:
+
+| Field | Value |
+|---|---|
+| `connected`, `name` | whether a worker is connected, and the name of that or the last one |
+| `lastConnectedAt` | the end of the last connection; `null` while connected |
+| `hasState` | whether there is a state to show |
+| `pairing` | `{"name","code","needsConfirm"}` while a pairing runs, else `null` |
+
+While the worker is away the page shows its last state with that time, and taps and settings changes get
+`503 worker_not_running`. A Merge or Consent for a `game` PR gets `409 remote_tap` while the worker's machine has the
+Game Factory's signing key; the page shows a fixed text for it.
+
+## The tests
+
+- `RemoteWorkerTests`: the page server's end in memory, with a fake clock and fixed codes.
+- `RemoteFilesTests`, `RemoteWorkerEndTests`: the worker's files, waits and commands.
+- `RemoteWorkerHttpsTests`: the real page server program on a free port of `127.0.0.1` behind a TLS stand-in
+  (`TlsFront`) with the test's own certificate authority. `TwoProgramsTests` checks the real worker with a set address.
