@@ -39,7 +39,9 @@ internal sealed class PollOutcome : IDisposable
 /// stdin closed and only <c>HOME</c>, <c>USER</c>, <c>TMPDIR</c> and <c>PATH</c> (= <see cref="FixedPath"/>) in the
 /// environment. A run over the timeout is killed with its process tree. Stdout is capped at
 /// <see cref="MaxOutputBytes"/>; stderr is read up to <see cref="MaxErrorBytes"/> and thrown away, never stored or
-/// logged.</summary>
+/// logged. On Windows (<see cref="Windows"/>) the programs come from <see cref="WindowsPrograms"/>, the cwd is the
+/// system folder and the environment is <see cref="ChildEnvironment.WindowsVariables"/> with a fixed <c>PATH</c>,
+/// <c>PATHEXT</c> and <c>PYTHONUTF8</c>; the worker's job object ends what a killed worker leaves.</summary>
 internal sealed class PollRunner
 {
     /// <summary>ControlRoom's <c>FIXED_PATH</c>.</summary>
@@ -84,12 +86,15 @@ internal sealed class PollRunner
     /// Only the tests set it (through <c>InternalsVisibleTo</c>), so they never write the process environment.</summary>
     internal Func<string, string?> ReadVariable { get; init; } = Environment.GetEnvironmentVariable;
 
+    /// <summary>Finds the poll's programs on Windows; <c>null</c> on the Mac.</summary>
+    internal WindowsPrograms? Windows { get; init; }
+
     /// <summary>A runner with the timeout from the config value <c>PollTimeoutSeconds</c> (default 120).</summary>
-    public static PollRunner FromConfiguration(IConfiguration configuration)
+    public static PollRunner FromConfiguration(IConfiguration configuration, WindowsPrograms? windows = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         int seconds = configuration.GetValue("PollTimeoutSeconds", DefaultTimeoutSeconds);
-        return new PollRunner(TimeSpan.FromSeconds(seconds > 0 ? seconds : DefaultTimeoutSeconds));
+        return new PollRunner(TimeSpan.FromSeconds(seconds > 0 ? seconds : DefaultTimeoutSeconds)) { Windows = windows };
     }
 
     /// <summary>The first executable <c>python3</c> in the absolute folders of <paramref name="path"/>, or
@@ -105,7 +110,13 @@ internal sealed class PollRunner
     public async Task<PollOutcome> RunAsync(string root, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(root);
-        string? python = FindPython(searchPath);
+        PollPrograms? windows = Windows?.Look();
+        if (windows?.Missing is { } missing)
+        {
+            return PollOutcome.Failed(missing);
+        }
+
+        string? python = windows is null ? FindPython(searchPath) : windows.Python;
         if (python is null)
         {
             return PollOutcome.Failed(StatusError.PythonMissing);
@@ -113,7 +124,7 @@ internal sealed class PollRunner
 
         ProcessStartInfo start = new(python)
         {
-            WorkingDirectory = root,
+            WorkingDirectory = windows?.SystemFolder ?? root,
             UseShellExecute = false,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -124,7 +135,7 @@ internal sealed class PollRunner
         start.ArgumentList.Add("pr");
         start.ArgumentList.Add("poll");
         start.Environment.Clear();
-        foreach (string name in PassedVariables)
+        foreach (string name in windows is null ? PassedVariables : ChildEnvironment.WindowsVariables)
         {
             string? value = ReadVariable(name);
             if (!string.IsNullOrEmpty(value))
@@ -133,7 +144,13 @@ internal sealed class PollRunner
             }
         }
 
-        start.Environment["PATH"] = FixedPath;
+        start.Environment["PATH"] = windows?.SearchPath ?? FixedPath;
+        if (windows is not null)
+        {
+            // Plain "git" is only ever git.exe, never a script, and the output is UTF-8 whatever the code page.
+            start.Environment["PATHEXT"] = ".EXE";
+            start.Environment["PYTHONUTF8"] = "1";
+        }
 
         // The timeout is armed before the start, so it is running by the time the poll can do anything.
         using CancellationTokenSource timeout = new(Timeout, time);

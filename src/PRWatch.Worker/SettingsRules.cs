@@ -17,12 +17,22 @@ internal static class SettingsRules
     /// <summary>The field of the <c>claude</c> program's path.</summary>
     public const string ClaudePathKey = "claudePath";
 
-    /// <summary>The top-level fields.</summary>
+    public const string PythonPathKey = "pythonPath";
+
+    public const string GitPathKey = "gitPath";
+
+    public const string GhPathKey = "ghPath";
+
+    /// <summary>The top-level fields (on Windows also <see cref="WindowsProgramKeys"/>).</summary>
     public static readonly string[] FieldNames =
     [
         "enabled", RootsKey, "pollMinutes", "quietMinutes", "maxBudgetUsd", "brakeFiveHourPercent",
         "brakeSevenDayPercent", "brakeFiveHourUsd", "brakeSevenDayUsd", "brakeRunsPerHour", ClaudePathKey,
     ];
+
+    /// <summary>The fields of the programs of the poll, known only on Windows. Whether such a file works is asked at
+    /// every poll (<see cref="WindowsPrograms"/>), so one that is gone doesn't make the settings unusable.</summary>
+    public static readonly string[] WindowsProgramKeys = [PythonPathKey, GitPathKey, GhPathKey];
 
     /// <summary>The fields of one root in <c>roots.&lt;kind&gt;</c>.</summary>
     public static readonly string[] RootFieldNames =
@@ -53,16 +63,18 @@ internal static class SettingsRules
     /// <c>autoMergeTrusted</c> becomes false, and the object may not turn it on in the same change
     /// (<c>roots.&lt;kind&gt;.autoMergeTrusted</c>). Returns the merged settings, or <c>null</c> with the sorted
     /// field names in <paramref name="fields"/>.</summary>
-    public static Settings? Merge(Settings current, JsonElement body, out IReadOnlyList<string> fields)
+    public static Settings? Merge(Settings current, JsonElement body, out IReadOnlyList<string> fields,
+        HostSystem? system = null)
     {
+        system ??= HostSystem.Current;
         SortedSet<string> errors = new(StringComparer.Ordinal);
-        if (Apply(current, body, file: false, legacy: false, errors) is not { } merged)
+        if (Apply(current, body, file: false, legacy: false, errors, system) is not { } merged)
         {
             fields = [];
             return null;
         }
 
-        errors.UnionWith(Check(merged));
+        errors.UnionWith(Check(merged, system));
         fields = [.. errors];
         return errors.Count == 0 ? merged : null;
     }
@@ -75,17 +87,18 @@ internal static class SettingsRules
     /// other fault: the projects and the mode of such a root can't be checked. Any other fault gives
     /// <c>null</c>.</summary>
     public static Settings? MergeFile(Settings defaults, JsonElement body, out IReadOnlyList<string> stalePaths,
-        out bool migrated)
+        out bool migrated, HostSystem? system = null)
     {
+        system ??= HostSystem.Current;
         stalePaths = [];
         migrated = body.ValueKind == JsonValueKind.Object && !body.TryGetProperty(RootsKey, out _);
         SortedSet<string> errors = new(StringComparer.Ordinal);
-        if (Apply(defaults, body, file: true, legacy: migrated, errors) is not { } merged || errors.Count > 0)
+        if (Apply(defaults, body, file: true, legacy: migrated, errors, system) is not { } merged || errors.Count > 0)
         {
             return null;
         }
 
-        errors.UnionWith(Check(merged));
+        errors.UnionWith(Check(merged, system));
         List<string> stale = [];
         foreach (string kind in RootKinds.Names)
         {
@@ -123,10 +136,12 @@ internal static class SettingsRules
 
     /// <summary>True when the body has <c>claudePath</c>, or a <c>path</c> in any entry of <c>roots</c>, whatever its
     /// value: also one that is repeated, unchanged or <c>null</c>. A page may never name one.</summary>
-    public static bool NamesPath(JsonElement body)
+    public static bool NamesPath(JsonElement body, HostSystem? system = null)
     {
+        system ??= HostSystem.Current;
         return body.ValueKind == JsonValueKind.Object
             && body.EnumerateObject().Any(property => property.Name == ClaudePathKey
+                || (system.IsWindows && WindowsProgramKeys.Contains(property.Name, StringComparer.Ordinal))
                 || (property.Name == RootsKey
                     && property.Value.ValueKind == JsonValueKind.Object
                     && property.Value.EnumerateObject().Any(root => root.Value.ValueKind == JsonValueKind.Object
@@ -142,7 +157,8 @@ internal static class SettingsRules
 
     /// <summary>The settings with the object's fields applied, not yet checked; <c>null</c> when
     /// <paramref name="body"/> is no object. Wrong fields go into <paramref name="errors"/>.</summary>
-    private static Settings? Apply(Settings current, JsonElement body, bool file, bool legacy, SortedSet<string> errors)
+    private static Settings? Apply(Settings current, JsonElement body, bool file, bool legacy, SortedSet<string> errors,
+        HostSystem system)
     {
         if (body.ValueKind != JsonValueKind.Object)
         {
@@ -157,7 +173,9 @@ internal static class SettingsRules
         {
             bool isLegacy = legacy && LegacyFields.ContainsKey(property.Name);
             bool isRoots = !legacy && property.Name == RootsKey;
-            if (!isLegacy && (!FieldNames.Contains(property.Name, StringComparer.Ordinal)
+            bool isKnown = FieldNames.Contains(property.Name, StringComparer.Ordinal)
+                || (system.IsWindows && WindowsProgramKeys.Contains(property.Name, StringComparer.Ordinal));
+            if (!isLegacy && (!isKnown
                 || (legacy && property.Name == RootsKey)))
             {
                 errors.Add(UnknownKey);
@@ -285,11 +303,13 @@ internal static class SettingsRules
     /// <summary>The fields of <paramref name="settings"/> that break a rule: per root its path, its known projects
     /// and modes (read from that root only), the ranges, the <c>claude</c> path, and <c>enabled</c> only with a
     /// <c>claude</c> path and at least one root.</summary>
-    public static IReadOnlyList<string> Check(Settings settings)
+    public static IReadOnlyList<string> Check(Settings settings, HostSystem? system = null)
     {
+        system ??= HostSystem.Current;
         List<string> errors = [];
         bool anyRoot = false;
-        foreach (string kind in RootKinds.Names)
+        // A root that this system doesn't watch is neither read nor a reason to refuse the rest.
+        foreach (string kind in RootKinds.Names.Where(system.Watches))
         {
             RootSettings root = settings.Root(kind);
             bool rootValid = root.Path is null || IsFactoryRoot(root.Path);
@@ -327,7 +347,7 @@ internal static class SettingsRules
             errors.Add(ClaudePathKey);
         }
 
-        if (settings.Enabled && (!anyRoot || settings.ClaudePath is null))
+        if (settings.Enabled && (!anyRoot || (system.HasReviews && settings.ClaudePath is null)))
         {
             errors.Add("enabled");
         }
@@ -346,6 +366,14 @@ internal static class SettingsRules
 
         try
         {
+            if (OperatingSystem.IsWindows()
+                && (FolderHandleWriter.ReadNoFollow(path, ["factory", "tools"], "job.py", 0) is null
+                    || FolderHandleWriter.ReadNoFollow(path, ["factory"], "modes.json", 0) is null))
+            {
+                // A symbolic link or junction at a folder in between counts there too.
+                return false;
+            }
+
             DirectoryInfo root = new(path);
             return root.Exists
                 && root.LinkTarget is null
@@ -440,6 +468,9 @@ internal static class SettingsRules
                 ? settings with { BrakeSevenDayUsd = sevenUsd } : null,
             "brakeRunsPerHour" => ReadInt(value) is int runs ? settings with { BrakeRunsPerHour = runs } : null,
             ClaudePathKey => ReadText(value, out string? claude) ? settings with { ClaudePath = claude } : null,
+            PythonPathKey => ReadText(value, out string? python) ? settings with { PythonPath = python } : null,
+            GitPathKey => ReadText(value, out string? git) ? settings with { GitPath = git } : null,
+            GhPathKey => ReadText(value, out string? gh) ? settings with { GhPath = gh } : null,
             _ => null,
         };
     }

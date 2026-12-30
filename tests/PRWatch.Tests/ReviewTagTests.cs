@@ -30,7 +30,7 @@ public sealed class ReviewTagTests : IDisposable
 
     // --- AC-1, AC-14: whole machines -----------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task TwoMachines_PickTheSamePrAtTheSameMoment_ExactlyOneReviewsIt()
     {
         using TagMachine first = new(gitHub, "studio", realRunner: false);
@@ -75,7 +75,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Null(Assert.Single(winner.Rig.Status.Current.Prs).Waiting);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task OneMachine_StartsThePrsOfBefore_InTheSameOrder()
     {
         gitHub.Push(2);
@@ -107,7 +107,7 @@ public sealed class ReviewTagTests : IDisposable
 
     // --- AC-2: taking over ---------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(false, 0)]
     [InlineData(true, 0)]
     [InlineData(false, -300)]
@@ -153,7 +153,7 @@ public sealed class ReviewTagTests : IDisposable
 
     /// <summary>One machine stops at a call: before it, between its effect and its answer, or the call is killed and lands
     /// later. The other goes as far as it can, time passes, and the first goes on or starts again.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [MemberData(nameof(Stops))]
     public async Task WhereverOneMachineStops_NeverDoBothHaveARun(string phase, int call)
     {
@@ -179,7 +179,7 @@ public sealed class ReviewTagTests : IDisposable
 
     /// <summary>A take-off that was killed may land up to 15 s later, on the label of the machine's next claim: the second
     /// read comes after that, so no run starts on a tag that is about to vanish.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task AKilledTakeOff_ThatLandsInTheNextClaim_LeavesNoRunWithoutItsTag()
     {
         Machine first = New("studio");
@@ -200,7 +200,7 @@ public sealed class ReviewTagTests : IDisposable
 
     // --- AC-5: a claim that can't be made ------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("ReadLabel", 1, false)]
     [InlineData("ReadPull", 1, false)]
     [InlineData("ReadLabels", 1, false)]
@@ -234,7 +234,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Empty(gitHub.LabelsOn(1));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("no-url")]
     [InlineData("other-url")]
     [InlineData("head")]
@@ -288,7 +288,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Equal(what == "lost-label", machine.Calls.Calls.Contains("AddLabel"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task APrWithoutAClaim_KeepsItsTap_AndTheNextPrStartsInTheSamePoll(bool tagged)
@@ -335,7 +335,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Equal((null, null), (started.Waiting, started.WaitingOn));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task SettingsChangedDuringTheClaim_StartNothing_AndTheLabelComesOff()
     {
         using TagMachine machine = new(gitHub, "studio", realRunner: false);
@@ -359,7 +359,7 @@ public sealed class ReviewTagTests : IDisposable
 
     // --- AC-6, AC-7: the run and its tag ---------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("over")]
     [InlineData("gone")]
     public async Task Run_IsKilled_WhenItsTagIsOverOrGone(string end)
@@ -384,7 +384,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Empty(gitHub.LabelsOn(1));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task ARunKilledForItsTag_IsRetriedOnce_ThroughANewClaim()
     {
         using TagMachine machine = new(gitHub, "studio");
@@ -409,7 +409,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Empty(gitHub.LabelsOn(1));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("claude")]
     [InlineData("lock")]
     public async Task ARefusalThatLasts_SetsNoLabel(string what)
@@ -444,7 +444,7 @@ public sealed class ReviewTagTests : IDisposable
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task OneFailedRenewal_EndsNothing_AndTheNextOneCounts()
     {
         using TagMachine machine = new(gitHub, "studio");
@@ -468,7 +468,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Equal(RunStatus.Ok, machine.Rig.Status.Current.Runs[RunKey].Result);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("done", false)]
     [InlineData("done", true)]
     [InlineData("failed", false)]
@@ -509,7 +509,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Equal(left, gitHub.LabelsOn(1));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task ARunThatDoesNotStart_GivesTheLabelBack()
     {
         using TagMachine machine = new(gitHub, "studio", realRunner: false);
@@ -522,7 +522,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Empty(gitHub.LabelsOn(1));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task ALeftoverOwnLabel_DoesNotBlockItsMachine()
     {
         Machine machine = New("studio");
@@ -535,7 +535,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Single(gitHub.LabelsOn(1));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void TryStart_WithoutAClaim_OrWithOneThatIsOver_StartsNoClaude()
     {
         using TagMachine machine = new(gitHub, "studio");
@@ -551,7 +551,7 @@ public sealed class ReviewTagTests : IDisposable
 
     // --- AC-8: the label -------------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task TheGuid_SurvivesARestart_AndTwoMachinesWithOneNameHaveTwoLabels()
     {
         Machine first = New("studio");
@@ -577,7 +577,7 @@ public sealed class ReviewTagTests : IDisposable
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("pi", "prwatch: pi 3f2a91bc")]
     [InlineData("  my   pi ", "prwatch: my pi 3f2a91bc")]
     [InlineData("   ", "prwatch: worker 3f2a91bc")]
@@ -592,7 +592,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.InRange(TagLabel.Describe(Guid.Empty, int.MaxValue, FakeClock.DefaultNow).Length, 1, 100);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("prwatch: my pi 3f2a91bc", "my pi")]
     [InlineData("prwatch: <b>x</b>\u202e 3f2a91bc", null)]
     [InlineData("prwatch: 3f2a91bc", null)]
@@ -603,7 +603,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Equal(expected, TagLabel.MachineOf(label));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("#1 2026-11-26T10:00:00Z", true)]
     [InlineData("#2 2026-11-26T10:00:00Z", false)]
     [InlineData("#1 26.11.2026 10:00:00", false)]
@@ -615,7 +615,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.Equal(read ? FakeClock.DefaultNow : null, at);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task ATimeInTheFuture_DoesNotKeepAnOldTagAlive()
     {
         gitHub.Tag(1, Foreign);
@@ -625,7 +625,7 @@ public sealed class ReviewTagTests : IDisposable
         Assert.NotNull((await New("studio").Claim()).Claim);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task TheOwnLabelWithAnotherGuid_StartsNothing_AndWritesNothing()
     {
         Machine machine = New("studio");

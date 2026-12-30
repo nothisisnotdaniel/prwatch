@@ -41,7 +41,7 @@ internal sealed class SettingsLock : IDisposable
             return null;
         }
 
-        if (Flock(file, Exclusive | NonBlocking) == 0)
+        if (TryLock(file))
         {
             return new SettingsLock(file);
         }
@@ -51,7 +51,7 @@ internal sealed class SettingsLock : IDisposable
         using ITimer timer = time.CreateTimer(_ => late.Set(), null, Wait, Timeout.InfiniteTimeSpan);
         while (!late.Wait(Retry))
         {
-            if (Flock(file, Exclusive | NonBlocking) == 0)
+            if (TryLock(file))
             {
                 return new SettingsLock(file);
             }
@@ -64,12 +64,20 @@ internal sealed class SettingsLock : IDisposable
     public void Dispose()
     {
         // Named, not left to the close: a child that is just being started may still have a copy of the descriptor.
-        if (!file.IsClosed)
+        // Windows gives it back with the handle, which no child has.
+        if (!OperatingSystem.IsWindows() && !file.IsClosed)
         {
             _ = Flock(file, Unlock);
         }
 
         file.Dispose();
+    }
+
+    private static bool TryLock(SafeFileHandle file)
+    {
+        return OperatingSystem.IsWindows()
+            ? WindowsFiles.TryLock(file)
+            : Flock(file, Exclusive | NonBlocking) == 0;
     }
 
     [DllImport("libc", EntryPoint = "flock", SetLastError = true)]

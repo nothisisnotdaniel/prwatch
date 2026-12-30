@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PRWatch;
 
 /// <summary>PRWatch's settings (<c>prwatch-settings.json</c> in the data folder): the shared fields and one
@@ -25,6 +27,19 @@ internal sealed record Settings
     public int BrakeRunsPerHour { get; init; } = 3;
 
     public string? ClaudePath { get; init; }
+
+    /// <summary>The <c>python.exe</c> of the poll on Windows; <c>null</c>: looked up in its usual folders. It and the
+    /// two below exist only there, so they are left out of the file while they are unset.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PythonPath { get; init; }
+
+    /// <summary>The <c>git.exe</c> of the poll on Windows.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GitPath { get; init; }
+
+    /// <summary>The <c>gh.exe</c> of the poll on Windows.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GhPath { get; init; }
 
     /// <summary>The defaults, with <c>roots.claude.path</c> from the config value <c>FactoryRoot</c> (or
     /// none).</summary>

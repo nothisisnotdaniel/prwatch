@@ -24,14 +24,9 @@ public sealed partial class ReleaseWorkflowTests
 
     private string ServerPlist => Path.Combine(Home, "Library", "LaunchAgents", "local.prwatch.server.plist");
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void Updater_BringsTheWorkerToAnInstallOfOneProgram()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         ArrangeUpdate(healthy: true);
         string plist = File.ReadAllText(ServerPlist);
 
@@ -51,14 +46,9 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Equal("v" + NewVersion + "\n", File.ReadAllText(Path.Combine(Support, "installed-release")));
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void Updater_AfterAFailedHealthCheck_PutsTheOldFolderBackWhole()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         ArrangeUpdate(healthy: false);
         string plist = File.ReadAllText(ServerPlist);
 
@@ -92,15 +82,10 @@ public sealed partial class ReleaseWorkflowTests
         return cases;
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [MemberData(nameof(BadWorkers))]
     public void WithAFingerprint_ABadWorkerIsRefused_AndTheInstalledVersionStays(string script, string worker)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         ArrangeUpdate(healthy: true, worker);
         WriteCodesign(worker);
 
@@ -112,16 +97,11 @@ public sealed partial class ReleaseWorkflowTests
             CallsOf("codesign").Count(call => call.EndsWith("/PRWatch.Worker|", StringComparison.Ordinal)));
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("updater")]
     [InlineData("installer")]
     public void WithAFingerprint_ASignedWorkerIsInstalled(string script)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         ArrangeUpdate(healthy: true);
         WriteCodesign("good");
 
@@ -136,16 +116,11 @@ public sealed partial class ReleaseWorkflowTests
             call, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("updater")]
     [InlineData("installer")]
     public void WithoutAFingerprint_AnUnsignedReleaseIsInstalled_WithNoCodesignCall(string script)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         ArrangeUpdate(healthy: true);
         WriteCodesign("unsigned");
 
@@ -170,15 +145,10 @@ public sealed partial class ReleaseWorkflowTests
         return cases;
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [MemberData(nameof(BadFingerprintsPerScript))]
     public void WithABrokenFingerprint_NothingIsDownloaded_AndTheInstalledVersionStays(string script, string kind)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         ArrangeUpdate(healthy: true);
         WriteCodesign("good");
 

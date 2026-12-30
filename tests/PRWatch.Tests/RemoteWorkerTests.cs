@@ -57,7 +57,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     // --- the route -------------------------------------------------------------------------------
 
     /// <summary>AC-9.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(Host, "https://" + Host, HttpStatusCode.Forbidden, "forbidden")]
     [InlineData(Host, "null", HttpStatusCode.Forbidden, "forbidden")]
     [InlineData("127.0.0.1:8101", null, HttpStatusCode.Forbidden, "forbidden")]
@@ -83,7 +83,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
     /// <summary>AC-9: the name with its port; without a port, or with the one of HTTPS, the port may be left
     /// out.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(null, Host, true)]
     [InlineData(null, Host + ":443", true)]
     [InlineData(null, Host + ":8443", false)]
@@ -101,7 +101,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-9.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("0.0.1")]
     [InlineData("")]
     [InlineData(null)]
@@ -114,7 +114,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-6: with the switch there is no worker of this machine and no route for one.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task WithTheSwitch_NoWorkerIsStarted_AndItsRouteIsGone()
     {
         Assert.DoesNotContain(factory.Services.GetServices<IHostedService>(), service => service is WorkerStarter);
@@ -123,7 +123,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-6.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(null)]
     [InlineData("false")]
     public async Task WithoutTheSwitch_ThereIsNoRoute_AndThePageIsTold(string? value)
@@ -149,7 +149,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-6: only the command line counts.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("true", true)]
     [InlineData("True", true)]
     [InlineData("false", false)]
@@ -168,7 +168,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
     /// <summary>AC-12: both ends ping every 15 s and give up after 15 s (the worker's end:
     /// <see cref="RemoteDial.SetOptions"/>).</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public void BothEnds_PingEvery15Seconds()
     {
         TimeSpan expected = TimeSpan.FromSeconds(15);
@@ -184,7 +184,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     // --- the proof -------------------------------------------------------------------------------
 
     /// <summary>AC-2, AC-9: a signature by another key, or for anything but this connection.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("key")]
     [InlineData("address")]
     [InlineData("port")]
@@ -224,7 +224,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-2, AC-9.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(RemotePurposes.Work)]
     [InlineData(RemotePurposes.Confirm)]
     public async Task AnUnknownKey_IsRefused(string purpose)
@@ -240,7 +240,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     // --- limits before a worker is accepted --------------------------------------------------------
 
     /// <summary>AC-9.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AMessageOver4KiB_EndsTheConnection()
     {
         using WebSocket socket = await OpenAsync();
@@ -253,7 +253,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-9.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AProofThatDoesntCome_EndsTheConnectionAfter10Seconds()
     {
         using WebSocket socket = await OpenAsync();
@@ -269,7 +269,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
     /// <summary>AC-9: the ninth is refused until one has gone, and an accepted worker takes none of the 8
     /// places.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AtMost8Connections_WaitForTheirProof()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
@@ -305,7 +305,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     // --- pairing ---------------------------------------------------------------------------------
 
     /// <summary>AC-15, AC-16: the code is on the page only while its pairing runs.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task TheFirstWorker_PairsByItsCode_AndIsThenAccepted()
     {
         Assert.Equal(
@@ -335,7 +335,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-2, AC-11: one tick before 10 minutes the code still counts, at 10 minutes it doesn't.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ACode_EndsAfter10Minutes()
     {
         using WebSocket socket = await PairAsync(key, "studio", FirstCode);
@@ -351,7 +351,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-2, AC-11: a code that was used pairs nobody again.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AUsedCode_IsRefused()
     {
         using (WebSocket first = await PairAsync(key, "studio", FirstCode))
@@ -370,7 +370,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-11: no, or the end of its connection.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ACode_EndsWithANo_OrItsConnection(bool cut)
@@ -391,7 +391,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-11.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ASecondPairing_MeanwhileIsBusy()
     {
         using WebSocket first = await PairAsync(key, "studio", FirstCode);
@@ -405,7 +405,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
     /// <summary>AC-3, AC-12: the second worker's own yes isn't enough and an unknown one can't confirm it. The confirming
     /// machine's worker stays connected.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ASecondWorker_IsPairedOnlyOnceAPairedOneConfirmsIt()
     {
         using ECDsa strange = RemoteKeys.Create();
@@ -441,7 +441,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>A key that is paired already pairs again without a confirmation: only its name changes.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task APairedKey_PairsAgainUnderANewName_WithoutAConfirmation()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"),
@@ -456,7 +456,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-3: whatever the order, a no or a yes for another code pairs nobody.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(FirstCode, false)]
     [InlineData(SecondCode, true)]
     public async Task AConfirmation_WithANoOrAnotherCode_PairsNobody(string code, bool yes)
@@ -487,7 +487,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     public static TheoryData<string> BadEntries => [.. RemoteSamples.BadEntries];
 
     /// <summary>AC-10.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [MemberData(nameof(BadEntries))]
     public async Task WorkersThatCantBeRead_AreUnknown_AndEverythingIsRefused(string how)
     {
@@ -504,7 +504,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-10: a list that isn't one of paired workers.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("{\"workers\":[{\"key\":\"AAAA\",\"name\":\"studio\"}]}")]
     [InlineData("{\"workers\":[{\"key\":\"KEY\",\"name\":\"<b>\"}]}")]
     [InlineData("{\"workers\":[{\"key\":\"KEY\",\"name\":\"a\"},{\"key\":\"KEY\",\"name\":\"b\"}]}")]
@@ -524,7 +524,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     }
 
     /// <summary>AC-10: a list that breaks between the code and the yes.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AListThatBreaksWhileACodeIsOpen_PairsNobody()
     {
         using WebSocket socket = await PairAsync(key, "studio", FirstCode);
@@ -536,7 +536,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     // --- the connected worker ----------------------------------------------------------------------
 
     /// <summary>AC-9, AC-12: another machine keeps its own connection.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task OneWorkerIsConnected_AndTheSameKeyTakesItsOwnPlace()
     {
         SaveBoth();
@@ -568,7 +568,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
     /// <summary>AC-4: the last state and time stay, taps and settings are refused, and the state is asked for every
     /// 60 s while connected.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AWorkerThatIsAway_LeavesItsLastState_AndTapsAreRefused()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));

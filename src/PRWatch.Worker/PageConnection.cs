@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using PRWatch.Link;
 
@@ -306,7 +307,10 @@ internal sealed class PageConnection : IDisposable
     /// <summary>The token in the token file, or <c>null</c> for a file that can't be read or holds no token.</summary>
     private string? ReadToken()
     {
-        string? token = SafeFileReader.ReadText(tokenFile, MaxTokenBytes)?.Trim();
+        string? text = OperatingSystem.IsWindows()
+            ? StoredFile.ReadBytes(tokenFile, MaxTokenBytes) is { } bytes ? Encoding.UTF8.GetString(bytes) : null
+            : SafeFileReader.ReadText(tokenFile, MaxTokenBytes);
+        string? token = text?.Trim();
         return token is { Length: > 0 } && token.All(character => character is > ' ' and < '\x7f') ? token : null;
     }
 

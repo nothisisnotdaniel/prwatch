@@ -310,7 +310,7 @@ internal static class PageStandIn
           if (refused) { return refusal(...refused); }
           if (method === "GET" ? !one.hasState : !one.connected) { return refusal(503, "worker_not_running"); }
           switch (method + " " + route) {
-            case "GET /api/prs": return reply(200, { prs: one.prs });
+            case "GET /api/prs": return reply(200, { prs: one.prs, ...one.answer });
             case "GET /api/status": return reply(200, { brake: { holding: false }, login: { state: "ok" }, skipped: [],
               rootPolls: {}, rootErrors: {}, lastPoll: null, lastError: null });
             case "GET /api/limits": return reply(200, { headline: { state: one.settings.enabled ? "ready" : "off" },

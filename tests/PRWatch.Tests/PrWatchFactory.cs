@@ -100,6 +100,10 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     /// the host starts.</summary>
     public bool WithoutWorker { get; set; }
 
+    /// <summary>The system the page and the worker's services take themselves to be on: the Mac's, on whichever system
+    /// the test runs; set before the host starts.</summary>
+    public HostSystem System { get; set; } = HostSystem.Mac;
+
     /// <summary>Extra test services, added after the app's own (so they win), set before the host starts.</summary>
     public Action<IServiceCollection>? TestServices { get; set; }
 
@@ -130,19 +134,10 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
     /// <summary>The app's clock.</summary>
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
 
-    /// <summary>Makes the data folder (<c>0700</c>) before the host starts, for files a test writes first.</summary>
+    /// <summary>Makes the private data folder before the host starts, for files a test writes first.</summary>
     public string CreateDataFolder()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(DataFolder);
-        }
-        else
-        {
-            Directory.CreateDirectory(
-                DataFolder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
+        Assert.True(PrivateFolder.MakeOrCheck(DataFolder));
         return DataFolder;
     }
 
@@ -179,6 +174,7 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<TimeProvider>(Clock);
+            services.AddSingleton(System);
             // With --RemoteWorkers there is none to take out.
             if (services.SingleOrDefault(service => service.ImplementationType == typeof(WorkerStarter)) is { } starter)
             {

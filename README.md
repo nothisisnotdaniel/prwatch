@@ -41,6 +41,10 @@ failed without it. Nothing is shown yet about a whole review while the screen is
 
 Build and test from this folder with `dotnet test` (after the RoomKit setup below).
 
+On Windows x64 PRWatch builds from source and shows the open pull requests of a Claude factory on the same PC; reviews and
+actions don't work there yet. See [docs/windows.md](docs/windows.md) for how to build and start it, including the token
+for RoomKit.
+
 ## RoomKit
 
 PRWatch is built on the shared library RoomKit from the repo `nothisisnotdaniel/roomkit`. It ships as the NuGet

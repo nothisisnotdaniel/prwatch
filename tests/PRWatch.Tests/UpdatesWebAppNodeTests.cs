@@ -286,7 +286,7 @@ public sealed partial class UpdatesWebAppTests
     /// finish in time.</summary>
     private static async Task<string> RunNode(string script, string? path = null)
     {
-        string node = ProgramPath.Find("node", path ?? Environment.GetEnvironmentVariable("PATH") ?? "")
+        string node = TestPrograms.Find("node", path)
             ?? throw new InvalidOperationException("node was not found on PATH. These tests need node installed.");
         DirectoryInfo folder = Directory.CreateTempSubdirectory("prwatch-node-");
         try

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 
@@ -33,7 +34,8 @@ internal static class FolderHandleWriter
     /// <summary>The platform's flag values and <c>struct stat</c> layout.</summary>
     private static readonly Layout Flags = CreateLayout();
 
-    /// <summary>True on macOS (x64, arm64) and on Linux glibc x64/arm64.</summary>
+    /// <summary>True on macOS (x64, arm64) and on Linux glibc x64/arm64. Elsewhere, on Windows too, nothing is written
+    /// or removed; Windows has only the reads and the lock file.</summary>
     public static bool IsSupported => Flags.Supported;
 
     /// <summary>Test-only: called by both <see cref="ReadNoFollow(string, string, int)"/> overloads with the full
@@ -210,11 +212,17 @@ internal static class FolderHandleWriter
     /// (<c>fstatat</c>). The opened descriptor is then checked again with <c>fstat</c>, which decides: anything but a
     /// regular file is closed unread and the result is null, so a file swapped between the name check and the open
     /// (<see cref="BeforeOpen"/>) is never read. Returns the bytes, up to <paramref name="max"/> + 1 so a caller can
-    /// tell a longer file, or null when anything fails or the platform is not supported.</summary>
+    /// tell a longer file, or null when anything fails or the platform is not supported. On Windows
+    /// <see cref="WindowsFiles"/> opens the folder and the file as themselves and checks their handles.</summary>
     public static byte[]? ReadNoFollow(string folderPath, string fileName, int max)
     {
         ArgumentNullException.ThrowIfNull(folderPath);
         ArgumentNullException.ThrowIfNull(fileName);
+        if (OperatingSystem.IsWindows())
+        {
+            return ReadOnWindows(WindowsFiles.OpenFolder(folderPath, follow: false), folderPath, [], fileName, max);
+        }
+
         if (!Flags.Supported || max < 0)
         {
             return null;
@@ -233,6 +241,11 @@ internal static class FolderHandleWriter
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(folders);
         ArgumentNullException.ThrowIfNull(fileName);
+        if (OperatingSystem.IsWindows())
+        {
+            return ReadOnWindows(WindowsFiles.OpenFolder(root, follow: true), root, folders, fileName, max);
+        }
+
         if (!Flags.Supported || max < 0)
         {
             return null;
@@ -279,11 +292,17 @@ internal static class FolderHandleWriter
     /// <summary>Opens the lock file <c>&lt;folder&gt;/&lt;fileName&gt;</c>, made as <c>0600</c> when it is missing, or
     /// gives <c>null</c>: for a link, anything but a regular file (checked on the opened descriptor), a file of another
     /// account or a failed call. The descriptor is closed in every program this process starts, so a child never keeps
-    /// the lock.</summary>
+    /// the lock. On Windows the folder and the file must be private (<see cref="WindowsFiles"/>).</summary>
     public static SafeFileHandle? OpenLockFile(string folderPath, string fileName)
     {
         ArgumentNullException.ThrowIfNull(folderPath);
         ArgumentNullException.ThrowIfNull(fileName);
+        if (OperatingSystem.IsWindows())
+        {
+            using SafeFileHandle? opened = WindowsFiles.OpenPrivateFolder(folderPath);
+            return opened is null ? null : WindowsFiles.OpenLockIn(opened, fileName);
+        }
+
         if (!Flags.Supported)
         {
             return null;
@@ -316,6 +335,41 @@ internal static class FolderHandleWriter
         finally
         {
             _ = Close(folder);
+        }
+    }
+
+    /// <summary>Reads below the open <paramref name="folder"/>, which it closes; no name below it may be a
+    /// link.</summary>
+    [SupportedOSPlatform("windows")]
+    private static byte[]? ReadOnWindows(SafeFileHandle? folder, string basePath, string[] folders, string fileName,
+        int max)
+    {
+        try
+        {
+            foreach (string name in folders)
+            {
+                if (folder is null)
+                {
+                    return null;
+                }
+
+                SafeFileHandle? next = WindowsFiles.OpenFolderIn(folder, name);
+                folder.Dispose();
+                folder = next;
+            }
+
+            if (folder is null || max < 0)
+            {
+                return null;
+            }
+
+            BeforeOpen?.Invoke(Path.Combine([basePath, .. folders, fileName]));
+            return WindowsFiles.ReadIn(folder, fileName, max, mustBePrivate: false, out byte[] bytes)
+                == PrivateEntry.Read ? bytes : null;
+        }
+        finally
+        {
+            folder?.Dispose();
         }
     }
 

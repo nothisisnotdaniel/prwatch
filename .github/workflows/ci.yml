@@ -2,7 +2,7 @@ name: CI
 
 # Every push and pull request gets a run (no path filter), so the factory's CI wait finds a run for each commit.
 # The first job, changes, runs .github/scripts/ci_changes.py: when a commit changes only the backlog (backlog.md,
-# backlog/) or the ## Lessons section of a CLAUDE.md, it says tests=false and the test job is skipped, which
+# backlog/) or the ## Lessons section of a CLAUDE.md, it says tests=false and the test jobs are skipped, which
 # GitHub counts as success. Any doubt says tests=true.
 on:
   push:
@@ -82,6 +82,72 @@ jobs:
           # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
           # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
           # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
+          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
+            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
+            exit 1
+          fi
+
+      - name: Build
+        run: dotnet build -warnaserror --no-restore
+
+      # A test that runs for 5 min fails the run and the log names it. No dump: a dump of the test host would hold
+      # its environment and memory.
+      - name: Test
+        run: dotnet test --no-build --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none
+
+  # The same steps on Windows (docs/windows.md). A test that can't run there is skipped with its reason, never left out.
+  test-windows:
+    name: Build and test on Windows
+    needs: changes
+    if: needs.changes.outputs.tests == 'true'
+    runs-on: windows-2025
+    # GitHub Packages needs a token even to read RoomKit; only the Restore step gets it.
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        env:
+          NuGetPackageSourceCredentials_github: Username=github;Password=${{ secrets.GITHUB_TOKEN }}
+        run: dotnet restore
+
+      - name: Check the RoomKit package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
+          if [ -z "$version" ]; then
+            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
+            exit 1
+          fi
+          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
+          if [ ! -f "$package" ] || [ -L "$package" ]; then
+            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
+            exit 1
+          fi
+          actual=$(sha256sum "$package" | awk '{ print $1 }')
+          pinned=""
+          if [ -f roomkit.sha256 ]; then
+            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
+          fi
+          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
+            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
+            exit 1
+          fi
+          # As in the job above.
           if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
             echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
             exit 1

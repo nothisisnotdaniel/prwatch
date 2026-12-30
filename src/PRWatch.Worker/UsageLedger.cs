@@ -127,7 +127,7 @@ internal sealed class UsageLedger
 
     private static List<LedgerEntry> Load(string path)
     {
-        byte[]? bytes = SafeFileReader.ReadBytes(path, MaxFileBytes);
+        byte[]? bytes = StoredFile.ReadBytes(path, MaxFileBytes);
         if (bytes is null)
         {
             return [];

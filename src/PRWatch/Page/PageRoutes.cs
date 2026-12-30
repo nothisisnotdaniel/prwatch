@@ -38,7 +38,7 @@ internal static class PageRoutes
         routes.App.MapGet(PrWatchApp.PrsRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
         {
             WorkerState state = await worker.GetStateAsync();
-            return Json(context, PrsView.Build(state.Status, state.Settings).ToJsonString(),
+            return Json(context, PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable).ToJsonString(),
                 StatusCodes.Status200OK);
         })));
         routes.App.MapGet(PrWatchApp.LimitsRoute, (HttpContext context, TimeProvider time) =>
@@ -120,7 +120,8 @@ internal static class PageRoutes
         {
             RequestErrors.Invalid => StatusCodes.Status400BadRequest,
             RequestErrors.RootNotReady or RequestErrors.Stale or RequestErrors.BaseRefused
-                or RequestErrors.RemoteTap or RequestErrors.KeyNotPrivate or RequestErrors.KeyInvalid =>
+                or RequestErrors.RemoteTap or RequestErrors.NotOnWindows or RequestErrors.KeyNotPrivate
+                or RequestErrors.KeyInvalid =>
                 StatusCodes.Status409Conflict,
             RequestErrors.UnknownPr => StatusCodes.Status404NotFound,
             RequestErrors.WriteFailed => StatusCodes.Status500InternalServerError,

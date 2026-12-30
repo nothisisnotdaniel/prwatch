@@ -36,7 +36,7 @@ public sealed partial class ReleaseWorkflowTests
         return [.. BadFingerprints];
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Sign_SignsTheLibrariesAndCreatedumpThenTheWorkerThenTheServer()
     {
         ArrangeSigning(Fingerprint + "\n");
@@ -64,7 +64,7 @@ public sealed partial class ReleaseWorkflowTests
         AssertSecretsStayHidden(output + error);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Sign_KeepsThePrivateKeyInAPrivateFileAndATemporaryKeychain()
     {
         ArrangeSigning(Fingerprint);
@@ -84,7 +84,7 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Equal([Keychain, LoginKeychain], SearchList());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("", FakePassword)]
     [InlineData(FakeP12, "")]
     [InlineData("", "")]
@@ -99,7 +99,7 @@ public sealed partial class ReleaseWorkflowTests
         AssertNoSigningCalls();
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Sign_WithTheSecretsOfAnotherCertificate_FailsBeforeAnyCodesign()
     {
         ArrangeSigning(Fingerprint, identity: OtherFingerprint);
@@ -113,7 +113,7 @@ public sealed partial class ReleaseWorkflowTests
         AssertSecretsStayHidden(output + error);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Sign_WithoutTheFingerprint_OnlyWarns()
     {
         ArrangeSigning(null);
@@ -130,7 +130,7 @@ public sealed partial class ReleaseWorkflowTests
         AssertNoSigningCalls();
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [MemberData(nameof(BadFingerprintKinds))]
     public void ABrokenFingerprint_FailsTheSigningAndTheVerifySteps(string kind)
     {
@@ -150,7 +150,7 @@ public sealed partial class ReleaseWorkflowTests
 
     /// <summary>A step that fails halfway leaves no p12, and the last step takes away the keychain and nothing
     /// else.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("set-keychain-settings")]
     [InlineData("import")]
     [InlineData("set-key-partition-list")]
@@ -190,7 +190,7 @@ public sealed partial class ReleaseWorkflowTests
 
     /// <summary>With the fingerprint the signed files may differ in their signature; without it the call is the one
     /// from before.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData(null, "")]
     [InlineData(Fingerprint, "--signed|")]
     public void Verify_ComparesWithTheOptionOnlyForASignedRelease(string? fingerprint, string option)
@@ -207,7 +207,7 @@ public sealed partial class ReleaseWorkflowTests
             CallsOf("python3"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData(null, "", 0)]
     [InlineData(Fingerprint, "", 0)]
     [InlineData(Fingerprint, "PRWatch.Worker", 1)]

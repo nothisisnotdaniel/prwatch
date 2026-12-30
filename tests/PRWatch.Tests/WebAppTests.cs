@@ -1144,7 +1144,7 @@ public sealed partial class WebAppTests
 
     /// <summary>AC-5: with the token, the panel is computed at the fake clock's now from the stored status, the
     /// ledger file and the settings.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Limits_WithToken_IsTheHeadlineBrakesAndBlockers_FromStatusLedgerAndSettings()
     {
         using PrWatchFactory factory = new();

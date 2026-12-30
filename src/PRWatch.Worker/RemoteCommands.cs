@@ -22,6 +22,10 @@ internal sealed class RemoteCommands
         + "       confirm [--TokenFile <file>]\n"
         + "       disconnect [--TokenFile <file>]";
 
+    /// <summary>The answer to every one of the commands on Windows, which reads and writes nothing.</summary>
+    public const string NotOnWindowsText =
+        "On Windows the worker connects only to the page server on the same PC. Nothing was changed.";
+
     public const string BadAddressText =
         "The address must be https://<host> or https://<host>:<port>, with nothing after it.";
 
@@ -124,7 +128,9 @@ internal sealed class RemoteCommands
 
     private readonly string version;
 
-    public RemoteCommands(TextReader input, TextWriter output, string version)
+    private readonly HostSystem system;
+
+    public RemoteCommands(TextReader input, TextWriter output, string version, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -132,6 +138,7 @@ internal sealed class RemoteCommands
         this.input = input;
         this.output = output;
         this.version = version;
+        this.system = system ?? HostSystem.Current;
     }
 
     /// <summary>Test-only: opens the connection; always <see cref="RemoteDial.OpenAsync"/> in production.</summary>
@@ -152,6 +159,11 @@ internal sealed class RemoteCommands
         if (!IsCommand(args) || !TryRead(args, out string? address, out string? name, out string? tokenFile))
         {
             return Say(Usage, DevOptions.RefusedExitCode);
+        }
+
+        if (system.IsWindows)
+        {
+            return Say(NotOnWindowsText, 1);
         }
 
         RemoteFiles files = new(DataPaths.DataFolder(tokenFile));

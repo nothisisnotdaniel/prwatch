@@ -24,8 +24,11 @@ internal sealed class WorkerLink : ITapLink
     /// production.</summary>
     internal Action? BeforeStore { get; set; }
 
+    private readonly HostSystem system;
+
     public WorkerLink(SettingsStore settings, StatusStore status, UsageLedger ledger, UpdateLock updateLock,
-        Watcher watcher, TimeProvider time)
+        Watcher watcher, TimeProvider time,
+        HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
@@ -39,6 +42,7 @@ internal sealed class WorkerLink : ITapLink
         this.updateLock = updateLock;
         this.watcher = watcher;
         this.time = time;
+        this.system = system ?? HostSystem.Current;
     }
 
     public Task<WorkerState> GetStateAsync()
@@ -56,6 +60,7 @@ internal sealed class WorkerLink : ITapLink
             Settings = current,
             Ledger = ledger.Entries,
             Roots = ReadRoots(current),
+            ReviewsUnavailable = !system.HasReviews,
         });
     }
 
@@ -91,6 +96,11 @@ internal sealed class WorkerLink : ITapLink
     /// clock's time) in the status and, while <c>enabled</c> is on, has the watcher poll at once.</summary>
     private RequestAnswer Submit(RequestCommand command, TapOrigin origin)
     {
+        if (!system.HasReviews)
+        {
+            return Refused(RequestErrors.NotOnWindows);
+        }
+
         Settings current = settings.Current;
         PrRequest? request = RequestWriter.Parse(command.Action, command.Body, kind =>
             current.Root(kind).Path is { } path && SettingsRules.IsFactoryRoot(path)
@@ -229,7 +239,7 @@ internal sealed class WorkerLink : ITapLink
                 return new SettingsAnswer { Error = SettingsErrors.RemoteSettings };
             }
 
-            if (SettingsRules.NamesPath(body))
+            if (SettingsRules.NamesPath(body, system))
             {
                 return new SettingsAnswer { Error = SettingsErrors.PathsOnlyOnMachine };
             }
@@ -267,12 +277,14 @@ internal sealed class WorkerLink : ITapLink
         return pr.Root == request.Root && pr.Project == request.Project && pr.Number == request.Number;
     }
 
-    private static RootInfos ReadRoots(Settings settings)
+    private RootInfos ReadRoots(Settings settings)
     {
         return new RootInfos
         {
             Claude = FactoryInfoReader.Read(settings.Root(RootKinds.Claude).Path),
-            Game = FactoryInfoReader.Read(settings.Root(RootKinds.Game).Path),
+            Game = system.Watches(RootKinds.Game)
+                ? FactoryInfoReader.Read(settings.Root(RootKinds.Game).Path)
+                : FactoryInfo.Empty,
         };
     }
 }

@@ -57,7 +57,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     // --- the running worker ------------------------------------------------------------------------
 
     /// <summary>AC-13: 1 s doubled up to 30 s, and 1 s again after an accepted connection.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task WithAnAddress_TheWaitDoublesUpTo30Seconds_AndStartsAgainOnceAccepted()
     {
         SetAddress(Address);
@@ -93,7 +93,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-13.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task WithoutAnAddress_TheWaitIsAlwaysOneSecond()
     {
         WriteToken();
@@ -110,7 +110,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-13: set, changed and removed under a running worker, each within 10 s.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AChangedAddress_TakesEffectInARunningWorker()
     {
         WriteToken();
@@ -127,7 +127,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-13: also while the worker waits for its next try, however long that is.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AChangedAddress_EndsALongWait()
     {
         SetAddress(Address);
@@ -145,7 +145,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-7: an address entry that can't be used, or no key, means no connection at all.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("dangling link")]
     [InlineData("broken")]
     [InlineData("group-readable data folder")]
@@ -177,7 +177,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-14: the page server's word counts only when it says accepted.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("refused")]
     [InlineData("paired")]
     [InlineData("bad challenge")]
@@ -212,7 +212,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
 
     /// <summary>AC-8, AC-15: the proof names the address and holds the public key only, and the log says nothing of
     /// either.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task TheProof_IsForThisAddress_AndNoSecretIsSentOrLogged()
     {
         WriteToken();
@@ -232,7 +232,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     // --- the commands ------------------------------------------------------------------------------
 
     /// <summary>AC-1, AC-15: the address counts only after the pairing.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task Connect_ShowsTheNameAndCode_AndSavesTheAddressOnceItIsPaired()
     {
         FakeSocket socket = Challenge();
@@ -256,7 +256,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>Everything but a yes is a no.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("n\n")]
     [InlineData("\n")]
     [InlineData("")]
@@ -277,7 +277,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-14: a name or code in another form ends the command and is not printed.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("connect", "1234567", null)]
     [InlineData("connect", "1234567\u001b", null)]
     [InlineData("connect", null, null)]
@@ -307,7 +307,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-14: the page server's reasons are shown as fixed texts, an unknown one not at all.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ARefusal_IsAFixedText()
     {
         List<string> texts = [];
@@ -331,7 +331,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-11: a code that ends while the question is open ends the command, with no answer given.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ACodeThatEnds_EndsTheOpenQuestion()
     {
         FakeSocket socket = Challenge();
@@ -348,7 +348,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-3: <c>confirm</c> shows the other worker's name and code and sends the answer for it.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task Confirm_ShowsTheOtherWorker_AndConfirmsIt()
     {
         SetAddress(Address);
@@ -367,7 +367,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
             RemoteCommands.AskText + RemoteCommands.ConfirmedText);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task Disconnect_RemovesTheAddress_AndKeepsTheKey()
     {
         SetAddress(Address);
@@ -385,7 +385,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-7, AC-8: refused before any connection.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(2, RemoteCommands.Usage, "connect")]
     [InlineData(2, RemoteCommands.Usage, "connect", Address, "more")]
     [InlineData(2, RemoteCommands.Usage, "connect", Address, "--other")]
@@ -407,7 +407,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     /// <summary>AC-8.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("group-readable data folder", RemoteCommands.FolderText)]
     [InlineData("linked data folder", RemoteCommands.FolderText)]
     [InlineData("link", RemoteCommands.KeyText)]
@@ -423,7 +423,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
         Assert.Equal(text + Environment.NewLine, output.ToString());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(false, RemoteCommands.NoAnswerText)]
     [InlineData(true, RemoteCommands.OtherVersionText)]
     public async Task APageServerThatDoesntConnect_IsAFixedText(bool otherVersion, string text)
@@ -439,7 +439,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
         Assert.Equal(text + Environment.NewLine, output.ToString());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(HttpStatusCode.NotFound, RemoteCommands.NoRouteText)]
     [InlineData(HttpStatusCode.Forbidden, RemoteCommands.WrongHostText)]
     [InlineData(HttpStatusCode.MisdirectedRequest, RemoteCommands.WrongHostText)]
@@ -456,7 +456,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
         Assert.Equal(text + Environment.NewLine, output.ToString());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public void OnlyTheThreeWords_AreCommands()
     {
         Assert.All(new[] { "connect", "confirm", "disconnect" }, word => Assert.True(RemoteCommands.IsCommand([word])));

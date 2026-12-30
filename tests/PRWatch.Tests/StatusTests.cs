@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Net;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +9,7 @@ namespace PRWatch.Tests;
 
 /// <summary><c>GET /api/status</c> and <c>status.json</c>: the initial state, updates through
 /// <see cref="StatusStore"/>, concurrent updates, symlinks and loading at start.</summary>
+[UnsupportedOSPlatform("windows")]
 public sealed class StatusTests
 {
     private const string Route = "/api/status";
@@ -18,7 +20,7 @@ public sealed class StatusTests
         + "\"login\":{\"state\":\"unknown\",\"credentialExpiresAt\":null,\"expiresSoon\":false},"
         + "\"planUsage\":null,\"updateLock\":null,\"lastError\":null,\"rootErrors\":{}}";
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_OnAFreshHost_IsTheInitialStatus()
     {
         using PrWatchFactory factory = new();
@@ -31,7 +33,7 @@ public sealed class StatusTests
         Assert.False(File.Exists(StatusFile(factory)));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Update_ShowsInTheRoute_WithUtcTimesFromTheClock()
     {
         using PrWatchFactory factory = new();
@@ -68,7 +70,7 @@ public sealed class StatusTests
         Assert.Equal("2026-11-26T10:00:00.000Z", file.RootElement.GetProperty("lastPoll").GetString());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task FiftyParallelUpdates_LoseNothing_InMemoryOrInTheFile()
     {
         using PrWatchFactory factory = new();
@@ -90,7 +92,7 @@ public sealed class StatusTests
         Assert.Empty(Directory.EnumerateFiles(factory.DataFolder, "*.tmp"));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task SymlinkedStatusFile_IsNotWrittenThrough_AndTheStatusKeepsWorkingInMemory()
     {
         using PrWatchFactory factory = new();
@@ -111,7 +113,7 @@ public sealed class StatusTests
         Assert.Equal("2026-11-26T10:00:00.000Z", error.GetProperty("at").GetString());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ExistingValidFile_IsLoadedAtStart()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-status-" + Guid.NewGuid().ToString("N"));
@@ -142,7 +144,7 @@ public sealed class StatusTests
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{not json")]
     [InlineData("{\"login\":{\"state\":\"maybe\"}}")]
     [InlineData("{\"surprise\":1}")]
@@ -155,7 +157,7 @@ public sealed class StatusTests
         Assert.Equal(Initial, await client.GetStringAsync(Route));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("\"x\"", false)]
     [InlineData("null", false)]
     [InlineData("\"runs_per_hour\"", true)]
@@ -187,7 +189,7 @@ public sealed class StatusTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void OldShapeFile_WithoutStageTestsOrMergeable_LoadsWithNulls()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-status-" + Guid.NewGuid().ToString("N"));
@@ -215,7 +217,7 @@ public sealed class StatusTests
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("\"stage\":\"open\"", "")]
     [InlineData("", ",\"tests\":\"skipped\"")]
     public void StoredPrs_WithAnUnknownStageOrTests_LoadAsEmpty(string stage, string tests)
@@ -245,7 +247,7 @@ public sealed class StatusTests
 
     // --- job 449: runs with their request and the taps -------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void RunAndTap_SurviveARestart()
     {
         using TempFolder folder = new();
@@ -264,7 +266,7 @@ public sealed class StatusTests
         Assert.Equal(new TapStatus { Action = "merge", HeadSha = head, At = at }, Assert.Single(loaded.Taps).Value);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("bad-sha")]
     [InlineData("unknown-action")]
     [InlineData("missing-action")]
@@ -316,7 +318,7 @@ public sealed class StatusTests
         Assert.Equal(FakeClock.DefaultNow.AddHours(-1), loaded.LastPoll);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void ARunWithAnUnknownRequest_IsDropped()
     {
         using TempFolder folder = new();
@@ -330,7 +332,7 @@ public sealed class StatusTests
         Assert.Equal(["claude/Alpha-5"], loaded.Runs.Keys);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void Store_KeepsRunKeysInOrdinalOrder()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-status-" + Guid.NewGuid().ToString("N"));
@@ -360,7 +362,7 @@ public sealed class StatusTests
     /// <summary>AC-11: a status file of the shape before roots (keys <c>&lt;project&gt;-&lt;n&gt;</c>, entries without
     /// <c>root</c>) loads with every entry as root <c>claude</c>, losing no run, tap or reason; the run without
     /// <c>endedAt</c> is marked <c>stopped</c> at start.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task OldShapeFile_LoadsEveryEntryAsClaude_AndMarksTheOpenRunStopped()
     {
         using PrWatchFactory factory = new();
@@ -407,7 +409,7 @@ public sealed class StatusTests
 
     /// <summary>AC-1, AC-7: <c>rootPolls</c> written for both kinds survives a restart and shows in
     /// <c>/api/status</c> next to an unchanged <c>lastPoll</c>.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task RootPolls_SurviveARestart_AndShowInTheRoute_NextToLastPoll()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-status-" + Guid.NewGuid().ToString("N"));
@@ -444,7 +446,7 @@ public sealed class StatusTests
 
     /// <summary>AC-10: a stored <c>rootPolls</c> with an unknown kind, a value that is no time or no object loads as
     /// empty, and the rest of the file still loads; a file without the field loads empty too.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{\"other\":\"2026-11-26T09:00:00.000Z\"}")]
     [InlineData("{\"claude\":5}")]
     [InlineData("{\"claude\":\"yesterday\"}")]
@@ -472,7 +474,7 @@ public sealed class StatusTests
     }
 
     /// <summary>AC-10: a valid stored <c>rootPolls</c> loads as it was.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void ValidRootPolls_Load()
     {
         using TempFolder folder = new();
@@ -489,7 +491,7 @@ public sealed class StatusTests
 
     // --- job 444: every non-fatal write error is caught ---------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [MemberData(nameof(LedgerTests.NonFatalTypes), MemberType = typeof(LedgerTests))]
     public void WriterThatThrows_UpdateReturnsTheChange_WithStatusWriteFailed(string type)
     {
@@ -509,7 +511,7 @@ public sealed class StatusTests
         Assert.False(File.Exists(store.Path));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void AfterTheWriterWorksAgain_TheNextUpdate_WritesTheLatestStatus()
     {
         using TempFolder temp = new();
@@ -534,7 +536,7 @@ public sealed class StatusTests
             JsonSerializer.Serialize(reloaded, PrWatchJson.FileOptions));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task WriterThatThrows_StoresNeitherTheMessageNorTheType_InTheRouteOrTheFile()
     {
         const string Marker = "secret-marker-7f3a";
@@ -567,7 +569,7 @@ public sealed class StatusTests
             parsed.RootElement.GetProperty("lastError").EnumerateObject().Select(property => property.Name));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(typeof(OutOfMemoryException), false)]
     [InlineData(typeof(InsufficientExecutionStackException), false)]
     [InlineData(typeof(AccessViolationException), false)]
@@ -584,7 +586,7 @@ public sealed class StatusTests
         Assert.Equal(expected, StoreWrites.IsNonFatal(exception));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void WriterThatThrowsOutOfMemory_LeavesUpdate_AndKeepsTheStatus()
     {
         using TempFolder temp = new();
@@ -598,7 +600,7 @@ public sealed class StatusTests
         Assert.Same(before, store.Current);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void ChangeThatThrows_LeavesUpdate_AndKeepsTheStatus()
     {
         using TempFolder temp = new();
@@ -610,7 +612,7 @@ public sealed class StatusTests
         Assert.Null(store.Current.LastError);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void BeforeSaveThatThrows_LeavesUpdate_AndKeepsTheStatus()
     {
         using TempFolder temp = new();
@@ -627,7 +629,7 @@ public sealed class StatusTests
 
     // --- job 560: release PRs into main are accepted, and either signal makes a release -------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("Alpha", "develop", true)]
     [InlineData("Alpha", "main", true)]
     [InlineData("Alpha", "feature", false)]
@@ -649,7 +651,7 @@ public sealed class StatusTests
         Assert.Equal(expected, PrRules.IsBase("claude", project, branch));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("main", false, true)]
     [InlineData("main", true, true)]
     [InlineData("develop", true, true)]
@@ -666,7 +668,7 @@ public sealed class StatusTests
 
     // --- job 552: job, release, rework and reuse survive a restart, re-checked -------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void JobReleaseReworkAndReuse_SurviveARestart()
     {
         using TempFolder folder = new();
@@ -704,7 +706,7 @@ public sealed class StatusTests
         Assert.Equal(["the base moved"], loaded.Round.Reuse.Reasons);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("\"job\":\"../etc\",", null, null)]
     [InlineData("\"job\":\"123-Demo\",", null, null)]
     [InlineData("\"job\":5,", null, null)]
@@ -746,7 +748,7 @@ public sealed class StatusTests
 
     // --- job 572: nits and nitsOnly survive a restart, checked again --------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void NitsAndNitsOnly_SurviveARestart()
     {
         using TempFolder folder = new();
@@ -772,7 +774,7 @@ public sealed class StatusTests
     }
 
     // clean, stored round part → loaded NitsOnly, loaded Nits
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(false, "\"nits\":2,\"nitsOnly\":true", true, 2)]
     [InlineData(false, "", false, null)]
     [InlineData(false, "\"nits\":0,\"nitsOnly\":true", false, 0)]
@@ -809,7 +811,7 @@ public sealed class StatusTests
 
     // --- job 576: lowNitsOnly survives a restart, checked again -------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void LowNitsOnly_SurvivesARestart()
     {
         using TempFolder folder = new();
@@ -838,7 +840,7 @@ public sealed class StatusTests
     }
 
     // clean, stored round part → loaded LowNitsOnly
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(false, "\"nits\":2,\"nitsOnly\":true,\"lowNitsOnly\":true", true)]
     [InlineData(false, "\"nits\":2,\"nitsOnly\":true", false)]
     [InlineData(false, "\"nits\":2,\"nitsOnly\":true,\"lowNitsOnly\":\"true\"", false)]
@@ -870,7 +872,7 @@ public sealed class StatusTests
         Assert.Equal(expected, PrRules.IsLowNitsOnly(pr.Round));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void StoredReuseReasons_AreSanitizedAgainOnLoad()
     {
         using TempFolder folder = new();

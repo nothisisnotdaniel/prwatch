@@ -114,8 +114,18 @@ internal sealed record DevOptions
     {
         return path is not null
             && Path.IsPathFullyQualified(path)
-            && !path.Contains(':', StringComparison.Ordinal)
+            && !HasSeparator(path)
             && !path.Any(char.IsControl)
             && Directory.Exists(path);
+    }
+
+    /// <summary>True when the path holds what separates two folders of a <c>PATH</c>: <c>;</c> on Windows, where the
+    /// only <c>:</c> is the one after the drive's letter, and <c>:</c> elsewhere.</summary>
+    private static bool HasSeparator(string path)
+    {
+        return OperatingSystem.IsWindows()
+            ? path.Contains(';', StringComparison.Ordinal) || path.IndexOf(':', StringComparison.Ordinal) != 1
+                || path.IndexOf(':', 2) >= 0
+            : path.Contains(':', StringComparison.Ordinal);
     }
 }

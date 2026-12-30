@@ -28,6 +28,7 @@ internal static class LinkSamples
                 new LedgerEntry { StartedAt = At(3), EndedAt = At(4), CostUsd = 1.5 },
             ],
             Roots = Roots(),
+            ReviewsUnavailable = true,
         };
     }
 
@@ -80,6 +81,9 @@ internal static class LinkSamples
             BrakeSevenDayUsd = 26.1,
             BrakeRunsPerHour = 4,
             ClaudePath = "/bin/claude",
+            PythonPath = "/bin/python",
+            GitPath = "/bin/git",
+            GhPath = "/bin/gh",
         };
     }
 

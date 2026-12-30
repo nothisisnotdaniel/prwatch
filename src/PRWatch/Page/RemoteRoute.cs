@@ -110,12 +110,15 @@ internal sealed class RemoteRoute
         routes.MapPost(PrWatchApp.RemoveWorkerRoute, (HttpContext context) => route.RemoveAsync(context));
     }
 
-    /// <summary>Without the switch for workers on other machines: only says so.</summary>
-    public static void MapWithout(RoomRoutes routes)
+    /// <summary>Without the switch for workers on other machines: only says so. On Windows the answer also has
+    /// <c>windows</c>, for the page's texts there.</summary>
+    public static void MapWithout(RoomRoutes routes, HostSystem system)
     {
         ArgumentNullException.ThrowIfNull(routes);
         routes.App.MapGet(PrWatchApp.ConnectionRoute,
-            (HttpContext context) => Json(context, new JsonObject { ["remote"] = false }));
+            (HttpContext context) => Json(context, system.IsWindows
+                ? new JsonObject { ["remote"] = false, ["windows"] = true }
+                : new JsonObject { ["remote"] = false }));
     }
 
     private static IResult Json(HttpContext context, JsonObject body, int status = StatusCodes.Status200OK)

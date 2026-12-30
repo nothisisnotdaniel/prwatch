@@ -207,6 +207,7 @@ const RequestErrors = {
   remote_tap: "Not sent: the review worker runs on another machine and can't check yet that a Merge or Consent tap comes from you. To tap, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
   key_not_private: "Not sent: the Game Factory's signing key or its folder has the wrong owner or permissions. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
   key_invalid: "Not sent: the Game Factory's signing key couldn't be read or isn't valid. Tap again. If that doesn't help, remove the key file (if it or its folder is a link, remove that link), run `python3 factory/tools/job.py pr key` in the Game Factory, then tap again.",
+  not_on_windows: "Reviews and actions don't work on Windows yet.",
   worker_not_running: WorkerNotRunning,
   worker_required: WorkerRequired,
   unknown_worker: UnknownWorker,
@@ -261,6 +262,8 @@ const StatusErrors = {
   settings_unreadable: "The settings file can't be used, so the defaults are in use and watching is off. If a folder or the Claude program moved or isn't connected, reconnect it, or run `scripts/launch-agent.sh paths` on the worker's machine. For any other fault, correct the file, or save the settings below to replace it and then set the paths with that command.",
   status_write_failed: "PRWatch could not save its status file.",
   python_missing: "python3 was not found, so PRWatch can't poll.",
+  git_missing: "git was not found, so PRWatch can't poll. Install it, or set it with `.\\src\\PRWatch\\bin\\Debug\\net10.0\\PRWatch.Worker.exe paths --git-program <file>` in PRWatch's repo folder.",
+  gh_missing: "gh was not found, so PRWatch can't poll. Install it, or set it with `.\\src\\PRWatch\\bin\\Debug\\net10.0\\PRWatch.Worker.exe paths --gh-program <file>` in PRWatch's repo folder.",
   poll_timeout: "The last poll took too long and was stopped.",
   poll_failed: "The last poll failed.",
   poll_output_invalid: "The last poll printed something PRWatch can't read.",
@@ -269,6 +272,51 @@ const StatusErrors = {
   run_failed: "The last review run could not start.",
   ledger_write_failed: "PRWatch could not save its usage ledger.",
 };
+
+// --- Windows ---
+
+// The command that changes the paths on Windows, in PRWatch's repo folder (docs/windows.md).
+const WindowsPaths = ".\\src\\PRWatch\\bin\\Debug\\net10.0\\PRWatch.Worker.exe paths";
+
+// The page's lines while reviews and the Game Factory don't work on Windows.
+const NoReviews = RequestErrors.not_on_windows;
+const NoGame = "The Game Factory doesn't work on Windows yet.";
+
+// The fixed texts that differ on Windows, per list of texts.
+const WindowsTexts = [
+  [SettingsErrors, {
+    paths_only_on_machine: "Not saved: folders and programs can't be changed on this page. Run `" + WindowsPaths + "` in PRWatch's repo folder. If you didn't try that, reload the page.",
+  }],
+  [SettingsFieldErrors, {
+    enabled: "Watching needs the Claude factory root. Set it with the command in Settings.",
+  }],
+  [StatusErrors, {
+    settings_unreadable: "The settings file can't be used, so the defaults are in use and watching is off. If a folder or a program moved, run `" + WindowsPaths + "` in PRWatch's repo folder. If another user owns the file or may open it, or it has another fault, correct or remove it, then set the paths with that command.",
+    python_missing: "python was not found, so PRWatch can't poll. Install it, or set it with `" + WindowsPaths + " --python-program <file>` in PRWatch's repo folder.",
+  }],
+];
+
+// True once the page server has said that it runs on Windows.
+let onWindows = false;
+
+// Changes the page for Windows, once: the texts, the commands in Settings, and no updates, limits of reviews or Game
+// Factory settings, which don't exist there yet.
+function showWindows() {
+  if (onWindows) {
+    return;
+  }
+  onWindows = true;
+  for (const [texts, changed] of WindowsTexts) {
+    Object.assign(texts, changed);
+  }
+  for (const line of document.querySelectorAll(".path-command")) {
+    const code = line.querySelector("code");
+    code.textContent = code.textContent.replace("scripts/launch-agent.sh paths", WindowsPaths);
+  }
+  for (const id of ["updates", "limits", "root-game"]) {
+    document.getElementById(id).hidden = true;
+  }
+}
 
 // Why the token brake holds.
 const BrakeReasons = {
@@ -771,6 +819,9 @@ async function loadConnection() {
     renderPairing(null);
     return false;
   }
+  if (data.windows === true) {
+    showWindows();
+  }
   const remote = data.remote === true;
   remoteWorker = remote;
   // A server from before several machines sends no list: one machine, and no id.
@@ -964,7 +1015,8 @@ function showMachines(workers, names) {
   }
   for (const id of BlockParts) {
     const own = document.getElementById(id);
-    own.hidden = several() || (own.classList.contains("error") && own.textContent === "");
+    own.hidden = several() || (own.classList.contains("error") && own.textContent === "")
+      || (onWindows && id === "limits");
   }
   list.hidden = !several();
   const blocks = several() ? next.map(machine => machine.block) : [];
@@ -1750,7 +1802,9 @@ function prRow(pr) {
     const bar = element("div", "pr-actions");
     for (const action of ["consent", "review", "merge", "cancel"]) {
       if (actions.includes(action)) {
-        bar.append(actionButton(action, pr));
+        const button = actionButton(action, pr);
+        button.disabled = button.disabled || pr.noActions === true;
+        bar.append(button);
       }
     }
     row.append(bar);
@@ -1766,6 +1820,13 @@ function renderPrs(machine, body) {
       && typeof pr.headSha === "string" && Sha.test(pr.headSha))
     .map(pr => ({ ...pr, machine: machine }));
   clearSentIfDone(machine, prs);
+  const noActions = Boolean(body) && body.reviewsUnavailable === true;
+  if (noActions) {
+    list.append(element("p", "no-reviews", NoReviews));
+    if (body.gameUnavailable === true) {
+      list.append(element("p", "no-reviews", NoGame));
+    }
+  }
   if (prs.length === 0) {
     list.append(element("p", "empty", Texts.noPrs));
     return;
@@ -1787,7 +1848,7 @@ function renderPrs(machine, body) {
       section.append(group);
       list.append(section);
     }
-    group.append(prRow(pr));
+    group.append(prRow(noActions ? { ...pr, noActions: true } : pr));
   }
 }
 

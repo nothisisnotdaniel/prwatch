@@ -234,35 +234,7 @@ internal sealed class UpdateLock
 
     private byte[]? ReadMarker()
     {
-        if (FolderHandleWriter.IsSupported)
-        {
-            return FolderHandleWriter.ReadNoFollow(Path, MarkerName, MaxMarkerBytes);
-        }
-
-        // No libc (a Windows test run; PRWatch installs on macOS only): Holder() has checked the marker is no
-        // symlink.
-        try
-        {
-            using FileStream stream = new(MarkerPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            byte[] buffer = new byte[MaxMarkerBytes + 1];
-            int total = 0;
-            while (total < buffer.Length)
-            {
-                int count = stream.Read(buffer, total, buffer.Length - total);
-                if (count == 0)
-                {
-                    break;
-                }
-
-                total += count;
-            }
-
-            return buffer[..total];
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+        return FolderHandleWriter.ReadNoFollow(Path, MarkerName, MaxMarkerBytes);
     }
 
     /// <summary>True when the process <paramref name="owner"/> names is running and started at the recorded time. A
@@ -333,14 +305,9 @@ internal sealed class UpdateLock
     {
         if (OperatingSystem.IsWindows())
         {
-            // No libc: the best a Windows test run can do (PRWatch installs on macOS only).
-            if (Directory.Exists(path) || File.Exists(path))
-            {
-                return false;
-            }
-
-            Directory.CreateDirectory(path);
-            return true;
+            // Nothing there takes this lock yet (no review and no update runs), so it is refused rather than held
+            // with less protection.
+            return false;
         }
 
         return Mkdir(path, PrivateFolderMode) == 0;

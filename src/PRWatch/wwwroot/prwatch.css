@@ -294,6 +294,7 @@ span.pr-link {
   color: var(--fg);
 }
 
+.no-reviews,
 .pr-meta,
 .pr-job,
 .pr-nits,

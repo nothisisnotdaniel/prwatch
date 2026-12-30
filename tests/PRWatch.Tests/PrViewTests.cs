@@ -18,7 +18,7 @@ public sealed class PrViewTests
 
     private static readonly DateTimeOffset Now = FakeClock.DefaultNow;
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_WithoutToken_Is401()
     {
         using PrWatchFactory factory = new();
@@ -29,7 +29,7 @@ public sealed class PrViewTests
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_OnAFreshHost_IsAnEmptyList_NoStore()
     {
         using PrWatchFactory factory = new();
@@ -42,7 +42,7 @@ public sealed class PrViewTests
         Assert.Equal("{\"prs\":[]}", await response.Content.ReadAsStringAsync());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_ListsThePrsByProjectThenNumber_WithEveryField_AndOnlyTheirOwnRuns()
     {
         using PrWatchFactory factory = new();
@@ -109,7 +109,7 @@ public sealed class PrViewTests
         Assert.Equal("[\"consent\"]", prs[2].GetProperty("actions").GetRawText());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void View_DropsARunKeyThatIsNoRunKey_EvenWhenTheStoreHoldsIt()
     {
         // The store's loader drops such keys already; the view checks again on its own.
@@ -130,7 +130,7 @@ public sealed class PrViewTests
         Assert.Null(pr["run"]);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_HidesMergeOfATrustedCleanRound_WhileAutoMergeTrustedIsOn()
     {
         using PrWatchFactory factory = new();
@@ -150,7 +150,7 @@ public sealed class PrViewTests
 
     // trusted, request, round (none | current-clean | current-dirty | old | current-clean-notests | current-clean-none), stage,
     // autoMergeTrusted → expected taps
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(false, null, "none", null, false, "consent")]
     [InlineData(false, null, "old", null, false, "consent")]
     [InlineData(false, null, "current-clean-notests", null, false, "consent")]
@@ -197,7 +197,7 @@ public sealed class PrViewTests
 
     // --- job 449: a request a run already used ----------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(false, "review", "none", "review", false)]
     [InlineData(false, "merge", "current-clean", null, false)]
     [InlineData(false, "cancel", "old", "review", false)]
@@ -225,7 +225,7 @@ public sealed class PrViewTests
         Assert.Equal(PrActions.For(plain, settings), unused);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_ShowsRequestUnused_AndTheTapsOfAnUnusedRequest()
     {
         using PrWatchFactory factory = new();
@@ -255,7 +255,7 @@ public sealed class PrViewTests
 
     // --- job 497: a PR that waits for its repository ------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("unreachable")]
     [InlineData("timeout")]
     [InlineData("login_check_failed")]
@@ -277,7 +277,7 @@ public sealed class PrViewTests
     }
 
     /// <summary>Job 1078: the name of the other machine comes from GitHub, so only a plain name reaches the page.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("my pi", "my pi")]
     [InlineData("<b>pi</b>", null)]
     [InlineData("", null)]
@@ -295,7 +295,7 @@ public sealed class PrViewTests
     // --- job 504: failed runs, Review again, refused bases --------------------------------------
 
     // trusted, finished, request, unused, running (null: no run), refused, stage → expected taps
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(true, false, null, false, null, false, null, "review")]
     [InlineData(true, false, null, false, false, false, null, "review")]
     [InlineData(true, false, null, false, false, false, "review", "review,cancel")]
@@ -331,7 +331,7 @@ public sealed class PrViewTests
         Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings(), run)));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("failed", true, true, true, "why")]
     [InlineData("retried", true, false, true, "why")]
     [InlineData("untrusted", true, false, false, "why")]
@@ -370,7 +370,7 @@ public sealed class PrViewTests
 
     // --- job 560: a release PR merges only on a tap ------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(true, true, true, "current-clean", "merge")]
     [InlineData(true, true, false, "current-clean", "merge")]
     [InlineData(true, false, true, "current-clean", "merge")]
@@ -419,7 +419,7 @@ public sealed class PrViewTests
 
     /// <summary>Job 600: a <c>factory</c> release into <c>main</c> offers Merge on its current clean round whatever
     /// <c>autoMergeTrusted</c> says, as a project's release does.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void For_FactoryReleasePr_OffersMergeOnACurrentCleanRound()
     {
         RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = true, Commented = true, Tests = "pass" };
@@ -432,7 +432,7 @@ public sealed class PrViewTests
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(null, "")]
     [InlineData("review", "cancel")]
     public void For_RefusedReleasePr_GetsOnlyCancel(string? stage, string expected)
@@ -444,7 +444,7 @@ public sealed class PrViewTests
         Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings())));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_ReleasePr_ShowsReleaseAndOffersMerge_WithAutoMergeOn()
     {
         using PrWatchFactory factory = new();
@@ -469,7 +469,7 @@ public sealed class PrViewTests
     // --- job 877: Merge is offered only on a tests verdict of pass or none ----------------------------
 
     // kind (clean | nits | release), tests verdict → merge offered
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("clean", "pass", true)]
     [InlineData("clean", "none", true)]
     [InlineData("clean", "fail", false)]
@@ -507,7 +507,7 @@ public sealed class PrViewTests
         Assert.Equal(tests is null, actions.Contains(PrActions.Consent));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_OffersNoMergeOnACurrentCleanRoundWithoutATestsVerdict()
     {
         using PrWatchFactory factory = new();
@@ -527,7 +527,7 @@ public sealed class PrViewTests
     // --- job 572: a nit-only round offers Merge, never auto-merge ---------------------------------------
 
     // trusted, autoMerge, round, request, unused, refused, stage → expected taps
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(false, false, "nits", null, false, false, null, "merge")]
     [InlineData(false, true, "nits", null, false, false, null, "merge")]
     [InlineData(true, false, "nits", null, false, false, null, "merge")]
@@ -576,7 +576,7 @@ public sealed class PrViewTests
         Assert.Equal(expected, string.Join(",", PrActions.For(pr, new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } })));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(false, false, false)]
     [InlineData(false, false, true)]
     [InlineData(false, true, false)]
@@ -598,7 +598,7 @@ public sealed class PrViewTests
             new Settings { Roots = new() { Claude = new() { AutoMergeTrusted = autoMerge } } })["prs"]![0]!["release"]!);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_NitOnlyRound_ShowsNitsOnlyAndNits_AndOffersMerge_WithAutoMergeOn()
     {
         using PrWatchFactory factory = new();
@@ -633,7 +633,7 @@ public sealed class PrViewTests
         Assert.Equal("[\"merge\"]", prs[2].GetProperty("actions").GetRawText());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void View_RoundWithoutNits_ShowsNitsOnlyFalse_AndNitsNull()
     {
         RoundStatus round = new() { K = 1, HeadSha = HeadA, Current = true, Clean = false, Commented = true, NitsOnly = true };
@@ -648,7 +648,7 @@ public sealed class PrViewTests
     // --- job 576: a low-nit round of a trusted claude PR merges on its own -------------------------------
 
     // kind, round, trusted, autoMerge, ci (true/false/null), release, current → mergesAlone, merge offered
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("claude", "low", true, true, "null", false, true, true, false)]
     [InlineData("claude", "low", true, true, "true", false, true, true, false)]
     [InlineData("claude", "nits", true, true, "null", false, true, false, true)]
@@ -716,7 +716,7 @@ public sealed class PrViewTests
     public static TheoryData<string> GameStates => new() { "untrusted", "trusted", "clean-untrusted",
         "clean-trusted", "nits-only", "request", "waiting", "base-refused", "release" };
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [MemberData(nameof(GameStates))]
     public void PrsView_AGamePr_GetsTheTapsAndWaitingOfAClaudePrInTheSameState(string state)
     {
@@ -754,7 +754,7 @@ public sealed class PrViewTests
 
     private static readonly DateTimeOffset BrakeUntil = new(2026, 11, 26, 11, 5, 0, TimeSpan.Zero);
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("review")]
     [InlineData("merge")]
     [InlineData("cancel")]
@@ -768,7 +768,7 @@ public sealed class PrViewTests
             wait!.ToJsonString());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("review")]
     [InlineData("merge")]
     [InlineData("cancel")]
@@ -781,7 +781,7 @@ public sealed class PrViewTests
         Assert.Equal("{\"action\":\"" + request + "\",\"until\":null}", wait!.ToJsonString());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("review")]
     [InlineData("merge")]
     [InlineData("cancel")]
@@ -790,7 +790,7 @@ public sealed class PrViewTests
         Assert.Null(BrakeWaitOf(BrakeTapped(request), new BrakeStatus { Holding = false, Until = BrakeUntil }));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("review")]
     [InlineData("merge")]
     [InlineData("cancel")]
@@ -808,7 +808,7 @@ public sealed class PrViewTests
         Assert.Null(BrakeWaitOf(started, new BrakeStatus { Holding = true, Until = BrakeUntil }));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void BrakeWait_StaysForARunThatStartedBeforeTheTap()
     {
         Status tapped = BrakeTapped("merge");
@@ -823,7 +823,7 @@ public sealed class PrViewTests
         Assert.NotNull(BrakeWaitOf(older, new BrakeStatus { Holding = true, Until = BrakeUntil }));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void BrakeWait_IsNull_WithoutARequest_OrForAnUnusedOrStaleOne()
     {
         BrakeStatus holding = new() { Holding = true, Until = BrakeUntil };
@@ -835,7 +835,7 @@ public sealed class PrViewTests
         Assert.Null(BrakeWaitOf(tapped with { Prs = [tapped.Prs[0] with { Request = "consent" }] }, holding));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("review", false)]
     [InlineData("merge", false)]
     [InlineData("cancel", true)]

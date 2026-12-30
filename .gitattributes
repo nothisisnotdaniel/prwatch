@@ -1,0 +1,2 @@
+# Every checkout has the repository's own line endings: scripts, served files and the texts in tests are compared by byte.
+* text=auto eol=lf

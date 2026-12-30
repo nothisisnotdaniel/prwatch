@@ -54,7 +54,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Directory.Delete(folder, recursive: true);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("Alpha", 7, "Alpha")]
     [InlineData("factory", 999_999_999, "")]
     public async Task Check_RunsGitLsRemote_WithTheFixedArgvCwdStdinAndEnvironment(string project, int number,
@@ -79,7 +79,7 @@ public sealed class RepositoryCheckTests : IDisposable
             });
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(0, null)]
     [InlineData(2, "unreachable")]
     [InlineData(128, "unreachable")]
@@ -93,7 +93,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Equal(exit == 0 ? 1 : 0, FakeGit.Calls(bin, "gh").Count);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("1")]
     [InlineData("4")]
     public async Task Check_WhenTheLoginCheckExitsNonZero_IsLoginCheckFailed(string exit)
@@ -107,7 +107,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Contains(PrWaiting.LoginCheckFailed, PrWaiting.All);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("Alpha")]
     [InlineData("factory")]
     public async Task Check_ExercisesTheLogin_WithTheFixedArgvCwdStdinAndEnvironment(string project)
@@ -130,7 +130,7 @@ public sealed class RepositoryCheckTests : IDisposable
             });
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("1")]
     [InlineData("4")]
     public async Task PublicRepo_WhoseLsRemotePassesWhileTheLoginFails_StartsNothing(string exit)
@@ -161,7 +161,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Equal("review", Assert.Single(rig.Runner.Calls).Request);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("none", false)]
     [InlineData("empty-folder", false)]
     [InlineData("no-head", false)]
@@ -217,7 +217,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Equal(passes ? 1 : 0, FakeGit.Calls(bin, "gh").Count);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Check_GitAndLogin_ShareOneLimitOf15Seconds()
     {
         Set("gh-hang", "");
@@ -236,7 +236,7 @@ public sealed class RepositoryCheckTests : IDisposable
         await WaitUntilGone(pids);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("git")]
     [InlineData("gh")]
     public async Task Check_WithoutGitOrGh_IsUnreachable_AndRunsNothing(string program)
@@ -249,7 +249,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Empty(FakeGit.Calls(bin, "gh"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("git")]
     [InlineData("gh")]
     public async Task Check_WhenTheStartFails_IsUnreachable(string program)
@@ -259,7 +259,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Equal(PrWaiting.Unreachable, await Check("Alpha", 7));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("Gamma", 7)]
     [InlineData("NotAProject", 7)]
     [InlineData("../root/Alpha", 7)]
@@ -273,7 +273,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Empty(FakeGit.Calls(bin));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("git")]
     [InlineData("gh")]
     public async Task Check_WithTooMuchOutput_IsKilled_AndUnreachable(string program)
@@ -283,7 +283,7 @@ public sealed class RepositoryCheckTests : IDisposable
         Assert.Equal(PrWaiting.Unreachable, await Check("Alpha", 7).WaitAsync(StartBound));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("git")]
     [InlineData("gh")]
     public async Task Check_StillRunningAfter15Seconds_IsKilledWithItsTree_AndTimeout(string program)
@@ -301,7 +301,7 @@ public sealed class RepositoryCheckTests : IDisposable
         await WaitUntilGone(pids);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("git")]
     [InlineData("gh")]
     public async Task Check_Cancelled_IsKilledWithItsTree_AndThrows(string program)
@@ -317,7 +317,7 @@ public sealed class RepositoryCheckTests : IDisposable
         await WaitUntilGone(pids);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("git")]
     [InlineData("gh")]
     public async Task Host_StoppedDuringACheck_KillsIt_StartsNothing_AndKeepsNoOutput(string program)

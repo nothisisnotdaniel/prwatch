@@ -63,7 +63,7 @@ public sealed class RoomKitCheckStepTests : IDisposable
         Directory.Delete(folder, recursive: true);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void AllChecksPass_CallsGhOnceWithTheExactArguments()
     {
         WritePin(PackageHash + "  " + Package + "\n");
@@ -87,7 +87,7 @@ public sealed class RoomKitCheckStepTests : IDisposable
             argv);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void WithoutNugetPackages_HashesTheFileUnderHome()
     {
         WritePin(PackageHash + "  " + Package + "\n");
@@ -100,7 +100,7 @@ public sealed class RoomKitCheckStepTests : IDisposable
         Assert.Equal(PackagePath(fallback), Assert.Single(Calls())[2]);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void PinMismatch_FailsWithoutCallingGh()
     {
         WritePin(OtherHash + "  " + Package + "\n");
@@ -112,7 +112,7 @@ public sealed class RoomKitCheckStepTests : IDisposable
         Assert.Empty(Calls());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("missing")]
     [InlineData("empty")]
     [InlineData("other-version")]
@@ -140,7 +140,7 @@ public sealed class RoomKitCheckStepTests : IDisposable
         Assert.Empty(Calls());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void MissingVersion_FailsWithTheCurrentMessage()
     {
         WritePin(PackageHash + "  " + Package + "\n");
@@ -153,7 +153,7 @@ public sealed class RoomKitCheckStepTests : IDisposable
         Assert.Empty(Calls());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void PackageFileMissing_FailsWithoutCallingGh()
     {
         WritePin(PackageHash + "  " + Package + "\n");
@@ -166,7 +166,7 @@ public sealed class RoomKitCheckStepTests : IDisposable
         Assert.Empty(Calls());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData(1, "true\n")]
     [InlineData(0, "false\n")]
     [InlineData(0, "")]

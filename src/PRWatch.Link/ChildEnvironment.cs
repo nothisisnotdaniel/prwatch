@@ -8,4 +8,9 @@ internal static class ChildEnvironment
 
     /// <summary>The variables passed on from the program's own environment.</summary>
     public static readonly string[] PassedVariables = ["HOME", "USER", "TMPDIR"];
+
+    /// <summary>The variables passed on on Windows. The <c>PATH</c> there is the system folder, for the poll after the
+    /// folders of git and gh.</summary>
+    public static readonly string[] WindowsVariables =
+        ["SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"];
 }

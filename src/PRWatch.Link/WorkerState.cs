@@ -11,6 +11,10 @@ internal sealed record WorkerState
     public required IReadOnlyList<LedgerEntry> Ledger { get; init; }
 
     public required RootInfos Roots { get; init; }
+
+    /// <summary>True for a worker on Windows, where no review runs, no tap is taken and no Game Factory is watched
+    /// yet.</summary>
+    public required bool ReviewsUnavailable { get; init; }
 }
 
 /// <summary>One <see cref="FactoryInfo"/> per kind of <see cref="RootKinds"/>, read from that kind's root by the
