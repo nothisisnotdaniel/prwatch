@@ -13,7 +13,9 @@ exists, a Merge or Consent for a `game` PR gets `409 remote_tap`, because the wo
 Of the settings a remote page server can only switch PRWatch off; every other change gets `409 remote_settings`, until
 #135 adds signed settings changes. To switch it on again or change anything else, run `PRWatch.Worker disconnect` on the
 worker's machine and use its own page. The folder paths and the `claude` program change only with a command on that
-machine ([Folder paths](settings-paths.md)).
+machine ([Folder paths](settings-paths.md)). A device for Face ID, too, is trusted or removed only by a command there
+([Face ID devices](face-id-devices.md)). A connected machine uses the address in `page-address.json` for Face ID too,
+and `devices address <address>` is refused there.
 
 ## Set it up
 

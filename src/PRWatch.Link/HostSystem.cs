@@ -10,6 +10,9 @@ internal sealed record HostSystem
     /// <summary>The answer to a Game Factory root on Windows.</summary>
     public const string NoGameText = "The Game Factory doesn't work on Windows yet.";
 
+    /// <summary>The answer of the command <c>devices</c> on Windows.</summary>
+    public const string NoFaceIdText = "Face ID doesn't work on Windows yet.";
+
     public static readonly HostSystem Mac = new() { IsWindows = false };
 
     public static readonly HostSystem Windows = new() { IsWindows = true };

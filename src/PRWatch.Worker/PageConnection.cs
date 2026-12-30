@@ -392,6 +392,11 @@ internal sealed class PageConnection : IDisposable
             return new LinkAnswer { Id = call.Id, Settings = answer };
         }
 
+        if (call.Device is { } device)
+        {
+            return new LinkAnswer { Id = call.Id, Device = await link.RegisterDeviceAsync(device) };
+        }
+
         return new LinkAnswer { Id = call.Id, State = await link.GetStateAsync() };
     }
 }

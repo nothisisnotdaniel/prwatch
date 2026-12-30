@@ -17,4 +17,9 @@ internal interface IWorkerLink
     /// <summary>Hands on a settings change: the worker checks and saves it, or answers one of
     /// <see cref="SettingsErrors.All"/> and changes nothing.</summary>
     public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command);
+
+    /// <summary>Hands on a step of registering a device for Face ID: the worker gives a challenge, or checks the new
+    /// passkey and leaves a request for the command <c>devices confirm</c> on its machine, or answers one of
+    /// <see cref="DeviceErrors.All"/>. No device is trusted or removed by it.</summary>
+    public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command);
 }

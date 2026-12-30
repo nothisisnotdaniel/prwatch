@@ -1,6 +1,6 @@
 # 013 Allow passkeys that are synced through iCloud
 
-Status: accepted
+Status: done
 From: PRWatch #134, 2026-12-28
 
 ## Context

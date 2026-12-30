@@ -20,6 +20,8 @@ internal sealed class WorkerLink : ITapLink
 
     private readonly TimeProvider time;
 
+    private readonly DeviceRequests devices;
+
     private readonly HostSystem system;
 
     /// <summary>Test-only: called right before a tap asks for <see cref="Watcher.RequestGate"/>. Null in
@@ -27,7 +29,7 @@ internal sealed class WorkerLink : ITapLink
     internal Action? BeforeStore { get; set; }
 
     public WorkerLink(SettingsStore settings, StatusStore status, UsageLedger ledger, UpdateLock updateLock,
-        Watcher watcher, TimeProvider time, HostSystem? system = null)
+        Watcher watcher, TimeProvider time, DeviceRequests devices, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
@@ -35,12 +37,14 @@ internal sealed class WorkerLink : ITapLink
         ArgumentNullException.ThrowIfNull(updateLock);
         ArgumentNullException.ThrowIfNull(watcher);
         ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(devices);
         this.settings = settings;
         this.status = status;
         this.ledger = ledger;
         this.updateLock = updateLock;
         this.watcher = watcher;
         this.time = time;
+        this.devices = devices;
         this.system = system ?? HostSystem.Current;
     }
 
@@ -60,6 +64,7 @@ internal sealed class WorkerLink : ITapLink
             Ledger = ledger.Entries,
             Roots = ReadRoots(current),
             ReviewsUnavailable = !system.HasReviews,
+            Devices = system.IsWindows ? null : devices.State(),
         });
     }
 
@@ -83,6 +88,14 @@ internal sealed class WorkerLink : ITapLink
     {
         ArgumentNullException.ThrowIfNull(command);
         return Task.FromResult(Change(command, origin));
+    }
+
+    public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return Task.FromResult(system.IsWindows
+            ? new DeviceAnswer { Error = DeviceErrors.NotOnWindows }
+            : devices.Answer(command));
     }
 
     /// <summary>Checks the body (<c>invalid_request</c>, also for a missing or unknown <c>root</c>, a root without a

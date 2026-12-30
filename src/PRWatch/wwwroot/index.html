@@ -59,7 +59,7 @@
     <p class="error" id="request-error" role="alert" hidden></p>
     <section class="prs" id="prs" aria-label="Pull requests"></section>
     <div class="machines" id="machines" hidden></div>
-    <details class="settings">
+    <details class="settings" id="settings">
       <summary>Settings</summary>
       <div class="field" id="settings-choice" hidden>
         <label for="settings-machine">Settings of</label>
@@ -189,6 +189,21 @@
         <ul class="paired-list" id="paired-list"></ul>
         <div class="note" id="paired-note" role="status"></div>
         <p class="error" id="paired-error" role="alert" hidden></p>
+      </section>
+      <section class="devices" id="devices" aria-labelledby="devices-title">
+        <h2 class="devices-title" id="devices-title">Face ID</h2>
+        <p class="devices-line">Register a device only on a page server you trust. The passkey works on all your Apple devices.</p>
+        <ul class="devices-list" id="devices-list"></ul>
+        <form class="device-form" id="device-form" novalidate hidden>
+          <div class="field">
+            <label id="device-name-label" for="device-name">Name of this device</label>
+            <input id="device-name" type="text" value="iPhone" maxlength="40" autocomplete="off">
+          </div>
+          <button class="action" id="device-create" type="submit">Continue with Face ID</button>
+        </form>
+        <div class="note" id="device-note" role="status"></div>
+        <p class="devices-line" id="device-time" hidden></p>
+        <p class="error" id="device-error" role="alert" hidden></p>
       </section>
       <section class="updates" id="updates" aria-labelledby="updates-title">
         <h2 class="updates-title" id="updates-title">Updates</h2>

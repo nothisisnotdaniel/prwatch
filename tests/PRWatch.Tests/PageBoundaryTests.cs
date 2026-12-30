@@ -27,6 +27,7 @@ public sealed class PageBoundaryTests
         typeof(GitHubCalls),
         typeof(RequestSigner), typeof(ITapLink), typeof(TapOrigin),
         typeof(WindowsPrograms), typeof(StoredFile),
+        typeof(DeviceFiles), typeof(DeviceAddress), typeof(DeviceRequests), typeof(DevicesCommand),
     ];
 
     /// <summary>The types of <c>System.IO</c> that hold no file: everything else there is refused.</summary>

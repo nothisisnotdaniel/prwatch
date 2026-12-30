@@ -17,9 +17,10 @@ page is about both on one machine; [A worker on another machine](remote-worker.m
   the request writer and `WorkerLink`, the real `IWorkerLink`. `PageConnection` is its end of the connection.
 - **Shared, pure code** (`src/PRWatch.Link/`): the link itself, the records of `Status.cs` and `Settings.cs`,
   `PrWatchJson`, `PrRules` (with `IsRequestUsed`), `PrActions`, `RootKinds`, `TokenBrake`, `LedgerEntry`, `Limits`,
-  `LockHolder`, `RunReason`, `PrRequest`, `RunJudge` (its part that reads files is the worker's `RunVerdicts`), and what
-  both programs need to start: `DataPaths`, `ChildEnvironment` and `DevOptions`. For a worker on another machine also
-  its messages and rules (`RemoteMessages.cs`, `RemoteRules.cs`) and `PrivateFolder`, which reads and writes files.
+  `LockHolder`, `RunReason`, `PrRequest`, `PasskeyRules`, `RunJudge` (its part that reads files is the worker's
+  `RunVerdicts`), and what both programs need to start: `DataPaths`, `ChildEnvironment` and `DevOptions`. For a worker
+  on another machine also its messages and rules (`RemoteMessages.cs`, `RemoteRules.cs`) and `PrivateFolder`, which
+  reads and writes files.
 
 `dotnet publish src/PRWatch` puts both programs into one folder through a plain `ProjectReference`, so the install
 script, the updater and the release package carry both. The updater swaps that folder as a whole, so the two programs
@@ -72,9 +73,10 @@ connection.
 | `GetStateAsync` | nothing | `WorkerState`: `Status` (its `updateLock` read at the call), `Settings`, the ledger's entries and one `FactoryInfo` per root kind |
 | `SubmitRequestAsync` | `RequestCommand`: the action and the body's bytes | `RequestAnswer`: the accepted request, or a code of `RequestErrors` |
 | `ChangeSettingsAsync` | `SettingsCommand`: the body's bytes | `SettingsAnswer`: the saved settings and root infos, or a code of `SettingsErrors`, `invalid_settings` with the invalid fields |
+| `RegisterDeviceAsync` | `DeviceCommand`: `start`, or `register` with the body's bytes | `DeviceAnswer`: the challenge, or when the waiting request ends, or a code of `DeviceErrors` |
 
 - A command carries the bytes as the client sent them. The page only caps their size (1024 bytes for a tap, 16 KiB
-  for the settings); the worker makes every check itself, the caps too.
+  for the settings, 8 KiB for a passkey); the worker makes every check itself, the caps too.
 - One request command is one worker call: read the signing key when the tap needs one and refuse it if it must be, write
   the request file, `Watcher.NoteRequest`, the status with the tap, then `PollSoon`, in this order. The file and the tap
   share one clock read. One settings command saves the change and resets the login state.
@@ -85,6 +87,7 @@ connection.
 - The HTTP code of an error code is the page's: `invalid_request` 400, `root_not_ready`, `stale_request`,
   `base_refused`, `remote_tap`, `key_not_private` and `key_invalid` 409, `unknown_pr` 404, `write_failed` 500;
   `invalid_settings` 400, `paths_only_on_machine` and `remote_settings` 409, `save_failed` 500.
+- [Face ID devices](face-id-devices.md) has the codes of a registration. No call trusts or removes a device.
 
 ## Without a worker or an answer
 

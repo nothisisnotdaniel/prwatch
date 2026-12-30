@@ -37,6 +37,12 @@ internal sealed class MarkedWorker : IWorkerLink
         return Task.FromResult(new RequestAnswer { Error = RequestErrors.Stale });
     }
 
+    public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+    {
+        Interlocked.Increment(ref taps);
+        return Task.FromResult(new DeviceAnswer { Error = DeviceErrors.SaveFailed });
+    }
+
     public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
     {
         Interlocked.Increment(ref taps);
@@ -180,7 +186,9 @@ internal static class RemoteSamples
                     ? new LinkAnswer { Id = call.Id, Request = await worker.SubmitRequestAsync(request) }
                     : call.Settings is { } settings
                         ? new LinkAnswer { Id = call.Id, Settings = await worker.ChangeSettingsAsync(settings) }
-                        : new LinkAnswer { Id = call.Id, State = await worker.GetStateAsync() };
+                        : call.Device is { } device
+                            ? new LinkAnswer { Id = call.Id, Device = await worker.RegisterDeviceAsync(device) }
+                            : new LinkAnswer { Id = call.Id, State = await worker.GetStateAsync() };
                 await LinkSocket.SendAsync(socket, answer, CancellationToken.None);
             }
         }

@@ -29,6 +29,9 @@ internal sealed class MachineWorker : IWorkerLink
 
     public ConcurrentQueue<string> Changes { get; } = new();
 
+    /// <summary>The steps of registering a device, each with its body.</summary>
+    public ConcurrentQueue<string> Devices { get; } = new();
+
     /// <summary>While set, a question for the state is answered only when it completes.</summary>
     public Task StateGate { get; set; } = Task.CompletedTask;
 
@@ -58,6 +61,13 @@ internal sealed class MachineWorker : IWorkerLink
         Taps.Enqueue(command.Action + " " + Encoding.UTF8.GetString(command.Body));
         await TapGate;
         return new RequestAnswer { Error = RequestErrors.Stale };
+    }
+
+    public async Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+    {
+        Devices.Enqueue(command.Action + " " + Encoding.UTF8.GetString(command.Body));
+        await TapGate;
+        return new DeviceAnswer { Error = DeviceErrors.NoAddress };
     }
 
     public async Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
@@ -138,6 +148,35 @@ public sealed partial class RemoteWorkerTests
             Assert.Equal([Off], its.Changes);
             Assert.Equal((taps, changes), (other.Taps.Count, other.Changes.Count));
         }
+    }
+
+    /// <summary>Job 1113: a registration reaches only the chosen machine, and none without a choice; the state of the
+    /// devices comes from the chosen one too.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public async Task ARegistration_ReachesOnlyTheChosenMachine()
+    {
+        SaveBoth();
+        MachineWorker studio = new("StudioOnly");
+        MachineWorker laptop = new("LaptopOnly");
+        using WebSocket first = await ConnectAsync(key, "studio", studio);
+        using WebSocket second = await ConnectAsync(otherKey, "laptop", laptop);
+        string[] routes = [PrWatchApp.StartDeviceRoute, PrWatchApp.RegisterDeviceRoute];
+
+        foreach (string route in routes)
+        {
+            Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"no_address\"}"),
+                await SendAsync(HttpMethod.Post, For(route, otherKey), Tap));
+            Assert.Equal((HttpStatusCode.BadRequest, Required), await SendAsync(HttpMethod.Post, route, Tap));
+            Assert.Equal((HttpStatusCode.NotFound, UnknownWorker),
+                await SendAsync(HttpMethod.Post, route + "?worker=studio", Tap));
+        }
+
+        Assert.Equal(["start " + Tap, "register " + Tap], laptop.Devices);
+        Assert.Empty(studio.Devices);
+        Assert.Equal((HttpStatusCode.BadRequest, Required), await SendAsync(HttpMethod.Get, PrWatchApp.DevicesRoute));
+        Assert.Contains("\"name\":\"iPhone\"",
+            (await SendAsync(HttpMethod.Get, For(PrWatchApp.DevicesRoute, otherKey))).Body, StringComparison.Ordinal);
+        Assert.Empty(laptop.Taps.Concat(laptop.Changes));
     }
 
     /// <summary>AC-7: with one paired machine the query may be left out.</summary>

@@ -234,6 +234,11 @@ internal sealed class PrWatchFactory : WebApplicationFactory<Program>
             return worker.SubmitRequestAsync(command, TapOrigin.Local);
         }
 
+        public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+        {
+            return worker.RegisterDeviceAsync(command);
+        }
+
         public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
         {
             return worker.ChangeSettingsAsync(command, TapOrigin.Local);

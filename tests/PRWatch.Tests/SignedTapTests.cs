@@ -624,7 +624,8 @@ public sealed class SignedTapTests : IDisposable
 
     private WorkerLink Link()
     {
-        return new WorkerLink(rig.Settings, rig.Status, rig.Ledger, updateLock, rig.Watcher, rig.Clock);
+        return new WorkerLink(rig.Settings, rig.Status, rig.Ledger, updateLock, rig.Watcher, rig.Clock,
+            new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure));
     }
 
     private static RequestCommand Command(string action, bool consent = false)
@@ -801,6 +802,11 @@ public sealed class SignedTapTests : IDisposable
             RequestAnswer answer = await worker.SubmitRequestAsync(command, origin);
             Answered.SetResult(answer);
             return answer;
+        }
+
+        public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+        {
+            return worker.RegisterDeviceAsync(command);
         }
 
         public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)

@@ -8,10 +8,11 @@ using PRWatch.Link;
 namespace PRWatch;
 
 /// <summary>The Mac worker: a generic host with the services of <see cref="WorkerServices"/>, without Kestrel, that
-/// listens on nothing. The user runs it with <c>version</c>, one of <see cref="RemoteCommands"/> or
-/// <see cref="PathsCommand"/>. The page server starts it (<c>WorkerProcess</c>) with stdin as a pipe that it holds
-/// open: when stdin ends, the page server is gone and the worker stops. It connects to the page server first
-/// (<see cref="PageConnection"/>) and only then polls, so a worker the page server refuses does nothing.</summary>
+/// listens on nothing. The user runs it with <c>version</c>, one of <see cref="RemoteCommands"/>,
+/// <see cref="PathsCommand"/> or <see cref="DevicesCommand"/>. The page server starts it (<c>WorkerProcess</c>) with
+/// stdin as a pipe that it holds open: when stdin ends, the page server is gone and the worker stops. It connects to
+/// the page server first (<see cref="PageConnection"/>) and only then polls, so a worker the page server refuses does
+/// nothing.</summary>
 internal static class WorkerApp
 {
     public const string ShortName = "PRWatch.Worker";
@@ -51,6 +52,11 @@ internal static class WorkerApp
         if (PathsCommand.IsCommand(args))
         {
             return new PathsCommand(Console.In, Console.Out, TimeProvider.System).Run(args);
+        }
+
+        if (DevicesCommand.IsCommand(args))
+        {
+            return new DevicesCommand(Console.In, Console.Out, TimeProvider.System).Run(args);
         }
 
         if (!protect())

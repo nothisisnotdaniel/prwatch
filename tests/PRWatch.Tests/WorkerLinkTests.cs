@@ -60,6 +60,7 @@ public sealed class WorkerLinkTests
             Ledger = [new LedgerEntry { StartedAt = DateTimeOffset.MaxValue }],
             Roots = new RootInfos { Claude = FactoryInfo.Empty, Game = FactoryInfo.Empty },
             ReviewsUnavailable = false,
+            Devices = null,
         };
 
         WorkerState back = AssertRoundTrip(state);
@@ -75,7 +76,10 @@ public sealed class WorkerLinkTests
         SettingsCommand settings = new() { Body = LinkSamples.RawBody };
         AssertNoDefault(request);
         AssertNoDefault(settings);
+        DeviceCommand device = new() { Action = DeviceCommand.Register, Body = LinkSamples.RawBody };
+        AssertNoDefault(device);
 
+        Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(device).Body);
         Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(request).Body);
         Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(settings).Body);
         Assert.Empty(AssertRoundTrip(new SettingsCommand { Body = [] }).Body);
@@ -97,6 +101,19 @@ public sealed class WorkerLinkTests
         AssertNoDefault(settings);
         AssertRoundTrip(request);
         AssertRoundTrip(settings);
+        DeviceAnswer device = new()
+        {
+            Challenge = LinkSamples.Challenge(),
+            RequestExpiresAt = LinkSamples.Devices().RequestExpiresAt,
+            Error = DeviceErrors.NoAddress,
+        };
+        AssertNoDefault(device);
+        AssertRoundTrip(device);
+        AssertRoundTrip(new DeviceAnswer { RequestExpiresAt = LinkSamples.Devices().RequestExpiresAt });
+        foreach (string code in DeviceErrors.All)
+        {
+            AssertRoundTrip(new DeviceAnswer { Error = code });
+        }
 
         AssertRoundTrip(new RequestAnswer { Accepted = LinkSamples.Request() });
         AssertRoundTrip(new SettingsAnswer { Saved = LinkSamples.Settings(), Roots = LinkSamples.Roots() });
@@ -121,6 +138,12 @@ public sealed class WorkerLinkTests
             Request = new RequestCommand { Action = PrActions.Cancel, Body = LinkSamples.RawBody },
         });
         AssertRoundTrip(new LinkCall { Id = 2, Settings = new SettingsCommand { Body = LinkSamples.RawBody } });
+        AssertRoundTrip(new LinkCall
+        {
+            Id = 6,
+            Device = new DeviceCommand { Action = DeviceCommand.Register, Body = LinkSamples.RawBody },
+        });
+        AssertRoundTrip(new LinkAnswer { Id = 7, Device = new DeviceAnswer { Challenge = LinkSamples.Challenge() } });
         AssertRoundTrip(new LinkAnswer { Id = 3, State = LinkSamples.State() });
         AssertRoundTrip(new LinkAnswer { Id = 4, Request = new RequestAnswer { Accepted = LinkSamples.Request() } });
         AssertRoundTrip(new LinkAnswer
@@ -138,12 +161,14 @@ public sealed class WorkerLinkTests
             new() { Id = 1 },
             new() { Id = 1, Request = new RequestCommand { Action = PrActions.Merge, Body = [] } },
             new() { Id = 1, Settings = new SettingsCommand { Body = [] } },
+            new() { Id = 1, Device = new DeviceCommand { Action = DeviceCommand.Start, Body = [] } },
         ];
         LinkAnswer[] answers =
         [
             new() { Id = 1, State = LinkSamples.State() },
             new() { Id = 1, Request = new RequestAnswer { Error = RequestErrors.Stale } },
             new() { Id = 1, Settings = new SettingsAnswer { Error = SettingsErrors.SaveFailed } },
+            new() { Id = 1, Device = new DeviceAnswer { Error = DeviceErrors.SaveFailed } },
         ];
         for (int call = 0; call < calls.Length; call++)
         {
@@ -169,8 +194,8 @@ public sealed class WorkerLinkTests
         Assert.Equal(
             new[]
             {
-                typeof(RequestAnswer), typeof(RequestCommand), typeof(SettingsAnswer), typeof(SettingsCommand),
-                typeof(WorkerState),
+                typeof(DeviceAnswer), typeof(DeviceCommand), typeof(RequestAnswer), typeof(RequestCommand),
+                typeof(SettingsAnswer), typeof(SettingsCommand), typeof(WorkerState),
             },
             crossing.OrderBy(type => type.Name, StringComparer.Ordinal));
     }
@@ -608,6 +633,11 @@ public sealed class WorkerLinkTests
         {
             return Cross(await worker.ChangeSettingsAsync(
                 LinkJson.Read<SettingsCommand>(LinkJson.Write(command)), TapOrigin.Local));
+        }
+
+        public async Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+        {
+            return Cross(await worker.RegisterDeviceAsync(LinkJson.Read<DeviceCommand>(LinkJson.Write(command))));
         }
 
         private T Cross<T>(T answer)

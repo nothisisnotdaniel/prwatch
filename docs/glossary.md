@@ -1,5 +1,6 @@
 # Glossary
 
+- **Device**: A passkey that a machine trusts for Face ID, under the name given on the page. A synced passkey covers all Apple devices that share it. It is registered on each machine separately.
 - **Machine**: A computer that runs a worker, for example the Mac, a PC or a Raspberry Pi. It is known to the page server by its worker's name and key.
 - **page server**: The PRWatch program that serves the web app, its API and the notifications from the state the worker gives it, with no access to a factory root, Claude, git or gh.
 - **Pairing**: Making a worker known to a page server once, by a matching code, so that its public key is accepted from then on.

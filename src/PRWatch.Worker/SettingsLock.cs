@@ -4,8 +4,9 @@ using Microsoft.Win32.SafeHandles;
 namespace PRWatch;
 
 /// <summary>The exclusive lock on <c>.prwatch-settings.lock</c> in the data folder, which every save of
-/// <c>prwatch-settings.json</c> holds: the worker's and the command <c>paths</c>'s. The file is never deleted, and the
-/// system frees the lock when a process dies.</summary>
+/// <c>prwatch-settings.json</c> holds: the worker's and the command <c>paths</c>'s. <see cref="DeviceFiles"/> takes the
+/// same kind of lock on a file of its own. The file is never deleted, and the system frees the lock when a process
+/// dies.</summary>
 internal sealed class SettingsLock : IDisposable
 {
     public const string FileName = ".prwatch-settings.lock";
@@ -31,11 +32,12 @@ internal sealed class SettingsLock : IDisposable
 
     /// <summary>The lock, or <c>null</c> when its file can't be opened (<see cref="FolderHandleWriter.OpenLockFile"/>) or
     /// someone else held it for all of <see cref="Wait"/>.</summary>
-    public static SettingsLock? Take(string folder, TimeProvider time)
+    public static SettingsLock? Take(string folder, TimeProvider time, string fileName = FileName)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(time);
-        SafeFileHandle? file = FolderHandleWriter.OpenLockFile(folder, FileName);
+        ArgumentNullException.ThrowIfNull(fileName);
+        SafeFileHandle? file = FolderHandleWriter.OpenLockFile(folder, fileName);
         if (file is null)
         {
             return null;

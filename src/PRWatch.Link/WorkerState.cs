@@ -15,6 +15,9 @@ internal sealed record WorkerState
     /// <summary>True for a worker on Windows, where no review runs, no tap is taken and no Game Factory is watched
     /// yet.</summary>
     public required bool ReviewsUnavailable { get; init; }
+
+    /// <summary>The devices registered for Face ID; <c>null</c> on Windows, where there are none yet.</summary>
+    public required DeviceState? Devices { get; init; }
 }
 
 /// <summary>One <see cref="FactoryInfo"/> per kind of <see cref="RootKinds"/>, read from that kind's root by the

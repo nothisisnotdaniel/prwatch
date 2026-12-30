@@ -218,6 +218,11 @@ internal sealed class RemoteMachine : IWorkerLink
         return connection.ChangeSettingsAsync(command);
     }
 
+    public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+    {
+        return connection.RegisterDeviceAsync(command);
+    }
+
     /// <summary>For <see cref="RemoteWorkers.Take"/> only.</summary>
     public RemotePlace Take(WebSocket socket)
     {

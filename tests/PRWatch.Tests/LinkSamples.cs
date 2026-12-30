@@ -29,6 +29,30 @@ internal static class LinkSamples
             ],
             Roots = Roots(),
             ReviewsUnavailable = true,
+            Devices = Devices(),
+        };
+    }
+
+    public static DeviceState Devices()
+    {
+        return new DeviceState
+        {
+            Address = "https://mac.example.ts.net:8443",
+            Unreadable = true,
+            Devices = [new DeviceInfo { Name = "iPhone", RegisteredAt = At(5), Current = true }],
+            RequestExpiresAt = At(6),
+        };
+    }
+
+    public static DeviceChallenge Challenge()
+    {
+        return new DeviceChallenge
+        {
+            Challenge = "AAEC",
+            Address = "https://mac.example.ts.net:8443",
+            Host = "mac.example.ts.net",
+            Machine = "studio",
+            Registered = ["AwQF"],
         };
     }
 

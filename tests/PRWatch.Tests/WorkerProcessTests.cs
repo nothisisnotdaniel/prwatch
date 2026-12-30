@@ -26,7 +26,9 @@ public sealed class WorkerProcessTests
             Folder + "/PRWatch",
             new DevOptions { Port = 18101, ToolPath = "/tools" },
             ("RunTimeoutSeconds", "20"), ("PollTimeoutSeconds", "10"), ("FactoryRoot", "/root dir"),
-            ("TokenFile", "/data/access-token"), ("Other", "x"));
+            ("TokenFile", "/data/access-token"), ("Other", "x"),
+            // Job 1113: the page's own address is not handed on.
+            ("TailnetHost", "mac.example.ts.net"), ("TailnetPort", "8443"));
 
         Assert.Equal(Folder + "/PRWatch.Worker", start.FileName);
         Assert.Equal(

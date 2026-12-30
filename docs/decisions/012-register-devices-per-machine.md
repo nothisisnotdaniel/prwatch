@@ -1,6 +1,6 @@
 # 012 Register Face ID devices on each machine
 
-Status: accepted
+Status: done
 From: PRWatch #134, 2026-12-28
 
 ## Context

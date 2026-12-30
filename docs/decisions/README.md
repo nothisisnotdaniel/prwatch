@@ -15,8 +15,8 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [009](009-sign-only-proven-taps.md) | Sign Game Factory requests only for a tap proven to be the user's | accepted | #125 |
 | [010](010-waiting-taps.md) | Taps wait at most 24 hours and run at most once | accepted | #122 |
 | [011](011-paths-only-on-the-mac.md) | Paths change only on the worker's machine | accepted | #114 |
-| [012](012-register-devices-per-machine.md) | Register Face ID devices on each machine | accepted | #134 |
-| [013](013-allow-synced-passkeys.md) | Allow passkeys that are synced through iCloud | accepted | #134 |
+| [012](012-register-devices-per-machine.md) | Register Face ID devices on each machine | done | #134 |
+| [013](013-allow-synced-passkeys.md) | Allow passkeys that are synced through iCloud | done | #134 |
 | [014](014-face-id-for-every-tap.md) | Confirm every tap with Face ID, on the Mac setup too | accepted | #140 |
 | [015](015-self-signed-release-certificate.md) | Sign releases with a self-signed certificate | accepted | #141 |
 | [016](016-windows-program-lookup.md) | Find programs on Windows in fixed folders or at a path set by command | accepted | #148 |
