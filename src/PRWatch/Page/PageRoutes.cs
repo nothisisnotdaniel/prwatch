@@ -14,8 +14,9 @@ internal static class PageRoutes
     /// <summary>Maps <c>GET</c>/<c>POST /api/settings</c>, <c>GET /api/status</c>, <c>GET /api/prs</c>,
     /// <c>GET /api/limits</c> (<see cref="Limits.Build"/> at the clock's time), <c>GET /api/update-result</c>
     /// (<see cref="UpdateInfo.Read"/> on <paramref name="dataFolder"/> at the clock's time; it reads the updater's two
-    /// files, never writes) and the request routes <c>POST /api/prs/review</c>, <c>/api/prs/merge</c> and
-    /// <c>/api/prs/cancel</c>.</summary>
+    /// files, never writes), the request routes <c>POST /api/prs/review</c>, <c>/api/prs/merge</c> and
+    /// <c>/api/prs/cancel</c>, and for Face ID <c>GET /api/devices</c> and <c>POST /api/devices/start</c> and
+    /// <c>/api/devices/register</c>, none of which can trust or remove a device.</summary>
     public static void Map(RoomRoutes routes, string dataFolder)
     {
         ArgumentNullException.ThrowIfNull(routes);
@@ -57,6 +58,17 @@ internal static class PageRoutes
             Answer(context, worker => SubmitRequest(context, PrActions.Merge, worker)));
         routes.MapPost(PrWatchApp.CancelRoute, (HttpContext context) =>
             Answer(context, worker => SubmitRequest(context, PrActions.Cancel, worker)));
+        routes.App.MapGet(PrWatchApp.DevicesRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
+        {
+            WorkerState state = await worker.GetStateAsync();
+            return state.Devices is { } devices
+                ? Json(context, JsonSerializer.Serialize(devices, PrWatchJson.Options), StatusCodes.Status200OK)
+                : DeviceError(context, DeviceErrors.NotOnWindows);
+        })));
+        routes.MapPost(PrWatchApp.StartDeviceRoute, (HttpContext context) =>
+            Answer(context, worker => RegisterDevice(context, DeviceCommand.Start, worker)));
+        routes.MapPost(PrWatchApp.RegisterDeviceRoute, (HttpContext context) =>
+            Answer(context, worker => RegisterDevice(context, DeviceCommand.Register, worker)));
     }
 
     /// <summary>The route's own answer for the worker that the request means. When it means none, <c>400
@@ -164,6 +176,42 @@ internal static class PageRoutes
             ["fields"] = new JsonArray([.. fields.Select(field => (JsonNode?)JsonValue.Create(field))]),
         };
         return Json(context, error.ToJsonString(), StatusCodes.Status400BadRequest);
+    }
+
+    /// <summary>Sends one step of a registration to the worker and answers the challenge, the end of the waiting request,
+    /// or the worker's fixed error code. A body over the cap is <c>400 invalid_registration</c> and is not sent.</summary>
+    private static async Task<IResult> RegisterDevice(HttpContext context, string action, IWorkerLink worker)
+    {
+        byte[]? body = await ReadCapped(context.Request, DeviceCommand.MaxBodyBytes);
+        if (body is null)
+        {
+            return DeviceError(context, DeviceErrors.Invalid);
+        }
+
+        DeviceAnswer answer = await worker.RegisterDeviceAsync(new DeviceCommand { Action = action, Body = body });
+        return answer switch
+        {
+            { Error: null, Challenge: { } challenge } when action == DeviceCommand.Start =>
+                Json(context, JsonSerializer.Serialize(challenge, PrWatchJson.Options), StatusCodes.Status200OK),
+            { Error: null, RequestExpiresAt: { } expiresAt } when action == DeviceCommand.Register =>
+                Json(context, JsonSerializer.Serialize(new { RequestExpiresAt = expiresAt }, PrWatchJson.Options),
+                    StatusCodes.Status200OK),
+            _ => DeviceError(context, answer.Error),
+        };
+    }
+
+    private static IResult DeviceError(HttpContext context, string? code)
+    {
+        int status = code switch
+        {
+            DeviceErrors.Invalid => StatusCodes.Status400BadRequest,
+            DeviceErrors.NotOnWindows or DeviceErrors.NoAddress or DeviceErrors.ChallengeExpired
+                or DeviceErrors.NameTaken or DeviceErrors.AlreadyRegistered or DeviceErrors.TooMany
+                or DeviceErrors.Unreadable => StatusCodes.Status409Conflict,
+            DeviceErrors.SaveFailed => StatusCodes.Status500InternalServerError,
+            _ => throw new InvalidOperationException("The worker's answer has no known error code."),
+        };
+        return Json(context, new JsonObject { ["error"] = code }.ToJsonString(), status);
     }
 
     private static IResult Json(HttpContext context, string body, int status)

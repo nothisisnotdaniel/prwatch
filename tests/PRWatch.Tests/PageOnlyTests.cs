@@ -301,6 +301,11 @@ public sealed class PageOnlyTests
             return Task.FromResult(Request!);
         }
 
+        public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+        {
+            return Task.FromResult(new DeviceAnswer { Error = DeviceErrors.SaveFailed });
+        }
+
         public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
         {
             Changes.Add(command);

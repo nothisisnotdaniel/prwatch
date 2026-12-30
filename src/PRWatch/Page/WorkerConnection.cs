@@ -5,8 +5,8 @@ namespace PRWatch.Page;
 
 /// <summary>The page server's end of the connection to the worker: an <see cref="IWorkerLink"/> over the one WebSocket
 /// that the worker opened (<see cref="WorkerRoute"/>). Without a connected worker every call throws
-/// <see cref="LinkErrors.NotRunning"/> and nothing is kept for later. A tap or settings change whose answer doesn't come
-/// within <see cref="AnswerTimeout"/>, or before the connection ends, throws <see cref="LinkErrors.NoAnswer"/> and is
+/// <see cref="LinkErrors.NotRunning"/> and nothing is kept for later. A tap, settings change or registration whose answer
+/// doesn't come within <see cref="AnswerTimeout"/>, or before the connection ends, throws <see cref="LinkErrors.NoAnswer"/> and is
 /// never sent again; a question for the state then throws <see cref="LinkErrors.NotRunning"/>.</summary>
 internal sealed class WorkerConnection : IWorkerLink
 {
@@ -48,6 +48,13 @@ internal sealed class WorkerConnection : IWorkerLink
         ArgumentNullException.ThrowIfNull(command);
         LinkAnswer answer = await AskAsync(new LinkCall { Id = 0, Settings = command }, LinkErrors.NoAnswer);
         return answer.Settings!;
+    }
+
+    public async Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        LinkAnswer answer = await AskAsync(new LinkCall { Id = 0, Device = command }, LinkErrors.NoAnswer);
+        return answer.Device!;
     }
 
     /// <summary>Takes the one place for a worker; false while another worker has it.</summary>

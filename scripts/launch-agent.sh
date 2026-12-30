@@ -179,13 +179,15 @@ valid_tag() {
 }
 
 # prwatch:paths-begin
-# PRWatch's own command, not in RoomKit's copy: hands its options, each as one argument, to the installed worker, which
-# checks the paths, asks and saves (docs/settings-paths.md).
+# PRWatch's own commands, not in RoomKit's copy: each hands its words and options, each as one argument, to the installed
+# worker, which checks, asks and saves (docs/settings-paths.md, docs/face-id-devices.md).
 USAGE="$USAGE
-       scripts/launch-agent.sh paths [--claude-root <folder>|none] [--game-root <folder>|none] [--claude-program <file>|none]"
-if [ "${1:-}" = paths ]; then
+       scripts/launch-agent.sh paths [--claude-root <folder>|none] [--game-root <folder>|none] [--claude-program <file>|none]
+       scripts/launch-agent.sh devices [confirm|remove <name>]"
+if [ "${1:-}" = paths ] || [ "${1:-}" = devices ]; then
+    PATHS_COMMAND=$1
     shift
-    if [ $# -eq 0 ]; then
+    if [ "$PATHS_COMMAND" = paths ] && [ $# -eq 0 ]; then
         usage
     fi
     case ${HOME:-} in
@@ -205,13 +207,13 @@ if [ "${1:-}" = paths ]; then
         if [ ! -f "$PATHS_WORKER" ] || [ ! -x "$PATHS_WORKER" ]; then
             fail "$PATHS_NONE"
         fi
-        exec "$PATHS_WORKER" paths "$@"
+        exec "$PATHS_WORKER" "$PATHS_COMMAND" "$@"
     fi
     if [ ! -f "$PATHS_WORKER.dll" ]; then
         fail "$PATHS_NONE"
     fi
     command -v dotnet >/dev/null || fail "dotnet not found on PATH."
-    exec dotnet "$PATHS_WORKER.dll" paths "$@"
+    exec dotnet "$PATHS_WORKER.dll" "$PATHS_COMMAND" "$@"
 fi
 # prwatch:paths-end
 

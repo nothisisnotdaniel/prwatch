@@ -91,7 +91,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     writes or deletes `factory/prs/<repo>-<n>/earlier-rounds.md` of the root (the reviews of the user's other
     machines, fenced as data, never through a symlink). On GitHub it writes only its own label (`prwatch: <name> <8
     digits>`), never another machine's; its GUID is in `machine-id` (`0600`, data folder `0700`). It never writes job
-    records, backlogs, reviews, comments or any file in a project repo or a root, those two files aside. For a worker
+    records, backlogs, reviews, comments or any file in a project repo or a root, those two files aside. The devices for Face ID are
+    `device-request.json` (the worker) and `devices.json` (only the command `devices`), both `0600`. For a worker
     on another machine the worker's own files are also `page-address.json` and `worker-key.pem`, the page server's
     `workers.json` (all `0600`, in a `0700` folder); the page server never writes a state that a worker reported, and
     no key or pairing code is logged.
@@ -135,8 +136,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        request that makes `gh` read its login from where it keeps it, since `ls-remote` needs no login for a public
        repo. Never a `gh` command that prints the token.
     5. `PRWatch.Worker` beside the page server (`WorkerProcess`; `dotnet PRWatch.Worker.dll` when that runs under
-       `dotnet`), with only `--TokenFile`, `--FactoryRoot`, `--PollTimeoutSeconds`, `--RunTimeoutSeconds`, `--Port` and
-       `--ToolPath`, each only when given, and only `HOME`, `USER`, `TMPDIR` and `PATH` = `FIXED_PATH` as environment.
+       `dotnet`), with only `--TokenFile`, `--FactoryRoot`, `--PollTimeoutSeconds`, `--RunTimeoutSeconds`, `--Port`,
+       `--ToolPath`, `--TailnetHost` and `--TailnetPort`, each only when given, and only `HOME`, `USER`, `TMPDIR` and `PATH` = `FIXED_PATH` as environment.
        The token is never an argument: the worker reads its file. One worker at a time; what is left of its process
        group is killed before the next one starts.
     6. `gh api --include --hostname github.com` (`GitHubCalls`; the `gh` and environment of program 4, cwd the
@@ -337,6 +338,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   removing a machine, names and the limit of 20, and what the page shows for each.
 - [Folder paths](docs/settings-paths.md): the command `paths`, which settings changes a page may make, the settings file's
   lock, its kinds (valid, stale, missing, unusable, linked) and how a running worker takes it up.
+- [Face ID devices](docs/face-id-devices.md): registering a device per machine, the command `devices`, the checks of a
+  passkey, the code, the page's address, the two files and the routes.
 - [Signed requests](docs/signed-requests.md): which taps for the Game Factory are signed or refused, the key file and
   its checks, the expiry after 24 hours and the removal of an expired request file.
 - [Signed releases](docs/signing.md): the one-time setup of the certificate, its secrets and `signing-cert.sha1`, what is

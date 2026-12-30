@@ -279,13 +279,13 @@ public sealed partial class UpdatesWebAppTests
     private const string RefreshGuard = "if (!hasToken() || tokenViewShown()) {";
 
     /// <summary>The checks on the <c>refresh()</c> body, compared without whitespace: the token guard before and after the
-    /// connection is asked for, then the machines and <c>loadUpdateResult()</c> side by side, and no load of the update
-    /// settings.</summary>
+    /// connection is asked for, then the machines, <c>loadUpdateResult()</c> and <c>loadAllDevices()</c> side
+    /// by side, and no load of the update settings.</summary>
     private static void AssertRefreshChecks(string refreshBody)
     {
         string body = Squash(refreshBody);
         string guard = Squash(RefreshGuard);
-        string all = Squash("await Promise.all([...machines.map(loadAndRelist), loadUpdateResult()]);");
+        string all = Squash("await Promise.all([...machines.map(loadAndRelist), loadUpdateResult(), loadAllDevices()]);");
 
         Assert.Equal(2, Regex.Count(body, Regex.Escape(guard)));
         int first = body.IndexOf(guard, StringComparison.Ordinal);
@@ -322,9 +322,9 @@ public sealed partial class UpdatesWebAppTests
             Assert.Contains("role=\"status\"", StartTag(html, id), StringComparison.Ordinal);
         }
 
-        // 28 is the role="alert" count on the page before job 905, and job 1090 adds machines-error and paired-error; a
-        // new alert region on the page changes it.
-        Assert.Equal(30, Regex.Count(html, "role=\"alert\""));
+        // 28 is the role="alert" count on the page before job 905, and job 1090 adds machines-error and paired-error, and
+        // job 1113 device-error; a new alert region on the page changes it.
+        Assert.Equal(31, Regex.Count(html, "role=\"alert\""));
         foreach (string id in new[] { "updates-error", "auto-update-error", "update-channel-error",
             "update-interval-error", "settings-error" })
         {

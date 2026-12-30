@@ -12,10 +12,11 @@ internal static class WorkerServices
     /// folder <paramref name="folder"/>, clock from the container), loads the settings at start, so an unreadable
     /// file shows in the status at once, removes an update lock that PRWatch left behind, and adds the watcher with
     /// its poll runner, the repository check and the review runner (<see cref="ClaudeReviewRunner"/> with the config
-    /// value <c>RunTimeoutSeconds</c>, unless one is already registered), which is stopped with the app, and the
-    /// real <see cref="IWorkerLink"/> (<see cref="WorkerLink"/>). <paramref name="toolPath"/> is the checked
-    /// <c>--ToolPath</c> of a <c>dev</c> build (<see cref="DevOptions"/>): the folder where <c>git</c> and <c>gh</c>
-    /// are looked up first; <c>null</c> in every release.</summary>
+    /// value <c>RunTimeoutSeconds</c>, unless one is already registered), which is stopped with the app, the
+    /// registering of devices (<see cref="DeviceRequests"/>, with the config values <c>TailnetHost</c> and
+    /// <c>TailnetPort</c>) and the real <see cref="IWorkerLink"/> (<see cref="WorkerLink"/>).
+    /// <paramref name="toolPath"/> is the checked <c>--ToolPath</c> of a <c>dev</c> build (<see cref="DevOptions"/>): the
+    /// folder where <c>git</c> and <c>gh</c> are looked up first; <c>null</c> in every release.</summary>
     public static void Add(IServiceCollection services, IConfiguration configuration, string folder, string? toolPath)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -63,6 +64,13 @@ internal static class WorkerServices
         services.AddHostedService<RunnerStopper>();
         services.AddSingleton<Watcher>();
         services.AddHostedService(provider => provider.GetRequiredService<Watcher>());
+        services.TryAddSingleton(DeviceRandom.Secure);
+        services.AddSingleton(provider => new DeviceRequests(
+            folder,
+            DeviceRequests.OwnAddress(configuration),
+            Environment.MachineName,
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<DeviceRandom>()));
         services.AddSingleton<IWorkerLink, WorkerLink>();
     }
 

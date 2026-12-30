@@ -25,6 +25,10 @@ const ConnectionRoute = "/api/connection";
 const AllOffRoute = "/api/workers/off";
 const RemoveWorkerRoute = "/api/workers/remove";
 
+const DevicesRoute = "/api/devices";
+const StartDeviceRoute = "/api/devices/start";
+const RegisterDeviceRoute = "/api/devices/register";
+
 // Status and PRs reload this often while the page is visible.
 const RefreshSeconds = 30;
 
@@ -510,7 +514,8 @@ let updateSettingsFailed = false;
 // tapped (sent) and how its loads went. nodes is null for the only machine, which uses the page's own elements.
 function newMachine(id) {
   return { id: id, name: "", nodes: null, block: null, settings: null, settingsFailure: "", sent: null, noData: false,
-    connected: false, missing: false, unlisted: false, relisted: false, loading: false, again: false };
+    connected: false, missing: false, unlisted: false, relisted: false, loading: false, again: false,
+    devices: null, devicesLoading: false };
 }
 
 function several() {
@@ -2492,6 +2497,391 @@ async function setUpdateInterval() {
   }
 }
 
+// --- Face ID devices ---
+
+const DeviceTexts = {
+  none: "Not set up: no device is registered.",
+  otherAddress: "Not set up: a device is registered only for another address of the page. Register it again.",
+  unreadable: "This machine can't read its list of devices (devices.json). Nothing can be registered until that file is corrected or removed there.",
+  noAddress: "This machine doesn't know the page's address. Set it with scripts/launch-agent.sh install --tailnet-host <name> on the machine that serves this page.",
+  openAddress: "To register a device, open this page there at ",
+  noPasskeys: "This browser can't make passkeys. Open the page in Safari on your iPhone to register it.",
+  registered: ", registered ",
+  otherDevice: ", for another address: register it again",
+  register: "Register this device",
+  on: " on ",
+  badName: "Use 1 to 40 letters, digits, spaces, dots, underscores or dashes, and no space at either end.",
+  starting: "Asking the machine…",
+  notConfirmed: "Not confirmed. Try again.",
+  passkeyFailed: "This device couldn't make a passkey that PRWatch accepts.",
+  codeFor: "Code for ",
+  run: "Run this on the machine, compare the code and say yes only if it is the same:",
+  timeLeft: "Time left: ",
+  done: " is registered.",
+  ended: "This registration ended without a yes on the machine. To try again, tap Register. A passkey you don't use stays in the Passwords app until you delete it there.",
+};
+
+const ConfirmCommand = "scripts/launch-agent.sh devices confirm";
+
+// The fixed texts of the device routes' error codes.
+const DeviceErrors = {
+  not_on_windows: "Face ID doesn't work on Windows yet.",
+  no_address: DeviceTexts.noAddress,
+  invalid_registration: "The machine refused this passkey. Nothing was registered. Tap Register to try again.",
+  challenge_expired: "This registration is too old or was replaced by a newer one. Tap Register to try again.",
+  name_taken: "A device with this name is registered already. Tap Register and use another name, or remove the old one first.",
+  already_registered: "This device's passkey is registered on this machine already.",
+  too_many_devices: "This machine has 20 devices, which is the most. Remove one there first.",
+  devices_unreadable: DeviceTexts.unreadable,
+  save_failed: "The machine could not save the registration. Tap Register to try again.",
+  worker_not_running: WorkerNotRunning,
+  worker_required: WorkerRequired,
+  unknown_worker: UnknownWorker,
+  worker_no_answer: "The review worker didn't answer. Tap Register to try again.",
+};
+
+// How long a registration may take, and how often the page asks meanwhile whether the machine has said yes.
+const RegisterSeconds = 300;
+const DeviceAskSeconds = 5;
+
+// The registration that runs on this page, or null: its machine, the machine's challenge, the end by this page's own
+// clock and, once the machine has the passkey, the device's name and the end the machine gave it.
+let registration = null;
+let registrationTimer = null;
+
+function settingsOpen() {
+  return document.getElementById("settings").open === true;
+}
+
+function canMakePasskeys() {
+  return typeof PublicKeyCredential === "function" && Boolean(navigator.credentials) && Boolean(crypto.subtle);
+}
+
+function toBase64Url(buffer) {
+  return toBase64(buffer).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function toBase64(buffer) {
+  return btoa(Array.from(new Uint8Array(buffer), byte => String.fromCharCode(byte)).join(""));
+}
+
+function fromBase64Url(text) {
+  return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), char => char.charCodeAt(0));
+}
+
+// The 8 digits that the machine shows too, from this page's own values; PasskeyRules.Code has the same.
+async function deviceCode(address, challenge, credentialId, publicKey, name) {
+  const text = ["PRWatch device registration 1", address, challenge, credentialId, publicKey, name].join("\n");
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  const number = hash.slice(0, 6).reduce((sum, byte) => sum * 256 + byte, 0);
+  return String(number % 100000000).padStart(8, "0");
+}
+
+// What the machine says about its devices: { state } or, when it says nothing, { failure }.
+async function askDevices(machine) {
+  let response;
+  try {
+    response = await authFetch(DevicesRoute + workerQuery(machine), { cache: "no-store" });
+  } catch {
+    return { failure: Texts.unreachable };
+  }
+  const body = await readJson(response);
+  if (response.ok && body && Array.isArray(body.devices)) {
+    return { state: body };
+  }
+  const code = body && body.error;
+  return { failure: code === "worker_not_running" ? Texts.noWorkerData
+    : code === "not_on_windows" ? DeviceErrors.not_on_windows : Texts.machineFailed };
+}
+
+async function loadDevices(machine) {
+  if (machine.devicesLoading) {
+    return;
+  }
+  machine.devicesLoading = true;
+  try {
+    const asked = registration;
+    const loaded = await askDevices(machine);
+    if (tokenViewShown()) {
+      return;
+    }
+    machine.devices = loaded;
+    renderDevices();
+    if (asked !== null && asked === registration && asked.machine === machine && loaded.state) {
+      checkRegistration(loaded.state);
+    }
+  } finally {
+    machine.devicesLoading = false;
+  }
+}
+
+// Only while Settings is open or a registration runs: nothing else on the page needs the devices.
+async function loadAllDevices() {
+  if (!settingsOpen() || !hasToken() || tokenViewShown()) {
+    return;
+  }
+  renderDevices();
+  await Promise.all(machines.map(loadDevices));
+}
+
+// The lines of one machine and whether a device can be registered for it from here.
+function deviceLines(machine) {
+  if (machine.devices === null) {
+    return { lines: [Texts.loading], names: [], can: false };
+  }
+  const state = machine.devices.state;
+  if (!state) {
+    return { lines: [machine.devices.failure], names: [], can: false };
+  }
+  if (state.unreadable) {
+    return { lines: [DeviceTexts.unreadable], names: [], can: false };
+  }
+  const devices = state.devices.filter(device => device && WorkerName.test(device.name));
+  const lines = devices.some(device => device.current) ? []
+    : [devices.length === 0 ? DeviceTexts.none : DeviceTexts.otherAddress];
+  const names = devices.map(device => device.name + DeviceTexts.registered + formatTime(device.registeredAt)
+    + (device.current ? "" : DeviceTexts.otherDevice));
+  let can = false;
+  if (typeof state.address !== "string") {
+    lines.push(DeviceTexts.noAddress);
+  } else if (state.address !== location.origin) {
+    lines.push(DeviceTexts.openAddress + state.address);
+  } else if (!canMakePasskeys()) {
+    lines.push(DeviceTexts.noPasskeys);
+  } else {
+    can = true;
+  }
+  return { lines, names, can };
+}
+
+// One row per machine; written only on a change, so a focused button stays.
+function renderDevices() {
+  const list = document.getElementById("devices-list");
+  const rows = machines.map(machine => ({ name: several() ? machine.name : "", ...deviceLines(machine) }));
+  const shown = JSON.stringify([machines.map(machine => machine.id), rows]);
+  if (list.dataset.shown === shown) {
+    return;
+  }
+  list.dataset.shown = shown;
+  list.replaceChildren(...rows.map((row, index) => {
+    const item = element("li", "devices-machine");
+    if (row.name !== "") {
+      item.append(element("p", "paired-name", row.name));
+    }
+    item.append(...row.lines.map(line => element("p", "devices-line", line)));
+    if (row.names.length > 0) {
+      const names = element("ul", "devices-names");
+      names.append(...row.names.map(name => element("li", "", name)));
+      item.append(names);
+    }
+    if (row.can) {
+      const button = element("button", "action", DeviceTexts.register + (row.name === "" ? "" : DeviceTexts.on + row.name));
+      button.type = "button";
+      button.addEventListener("click", () => startDevice(machines[index], button));
+      item.append(button);
+    }
+    return item;
+  }));
+}
+
+// Ends the registration on this page; text is its result for the status region, error the reason it failed.
+function endRegistration(text, error) {
+  registration = null;
+  if (registrationTimer !== null) {
+    clearInterval(registrationTimer);
+    registrationTimer = null;
+  }
+  document.getElementById("device-form").hidden = true;
+  showMessage("device-time", "");
+  document.getElementById("device-note").replaceChildren(...(text === "" ? [] : [element("p", "", text)]));
+  showMessage("device-error", error);
+}
+
+function deviceErrorText(body) {
+  return refusalText(textFor(DeviceErrors, body && body.error, ErrorFallback));
+}
+
+// The first tap: fetches the challenge, so the second one can open Face ID directly.
+async function startDevice(machine, button) {
+  endRegistration(DeviceTexts.starting, "");
+  const mine = { machine, challenge: null, endsAt: Date.now() + RegisterSeconds * 1000, name: "", expiresAt: null,
+    busy: false, missed: false };
+  registration = mine;
+  button.disabled = true;
+  let response;
+  let body;
+  try {
+    response = await authFetch(StartDeviceRoute + workerQuery(machine), postOptions({}));
+    body = await readJson(response);
+  } catch {
+    if (registration === mine) {
+      endRegistration("", tokenViewShown() ? "" : NetworkError);
+    }
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  if (registration !== mine) {
+    return;
+  }
+  // The passkey belongs to the address that this page has; the machine must mean the same.
+  if (!response.ok || !body || body.address !== location.origin) {
+    endRegistration("", response.ok ? DeviceErrors.invalid_registration : deviceErrorText(body));
+    return;
+  }
+  mine.challenge = body;
+  document.getElementById("device-note").replaceChildren();
+  document.getElementById("device-name-label").textContent = "Name of this device"
+    + (several() ? DeviceTexts.on + machine.name : "");
+  document.getElementById("device-form").hidden = false;
+  document.getElementById("device-name").focus();
+}
+
+// The second tap. Nothing is awaited before create: Safari opens Face ID only directly in a tap.
+async function createPasskey(event) {
+  event.preventDefault();
+  const mine = registration;
+  if (mine === null || mine.challenge === null || mine.busy) {
+    return;
+  }
+  const name = document.getElementById("device-name").value;
+  if (!WorkerName.test(name) || name.trim() !== name) {
+    showMessage("device-error", DeviceTexts.badName);
+    return;
+  }
+  if (Date.now() >= mine.endsAt) {
+    endRegistration("", DeviceErrors.challenge_expired);
+    return;
+  }
+  showMessage("device-error", "");
+  mine.busy = true;
+  document.getElementById("device-create").disabled = true;
+  try {
+    let credential;
+    try {
+      credential = await navigator.credentials.create({ publicKey: passkeyOptions(mine.challenge) });
+    } catch (error) {
+      if (registration !== mine) {
+        return;
+      }
+      if (error && error.name === "NotAllowedError") {
+        showMessage("device-error", DeviceTexts.notConfirmed);
+      } else {
+        endRegistration("", error && error.name === "InvalidStateError"
+          ? DeviceErrors.already_registered : DeviceTexts.passkeyFailed);
+      }
+      return;
+    }
+    if (registration === mine) {
+      await sendPasskey(mine, name, credential);
+    }
+  } finally {
+    mine.busy = false;
+    document.getElementById("device-create").disabled = false;
+  }
+}
+
+function passkeyOptions(challenge) {
+  const name = "PRWatch on " + challenge.machine;
+  return {
+    rp: { id: location.hostname, name: "PRWatch" },
+    user: { id: crypto.getRandomValues(new Uint8Array(32)), name, displayName: name },
+    challenge: fromBase64Url(challenge.challenge),
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    excludeCredentials: challenge.registered.map(id => ({ type: "public-key", id: fromBase64Url(id) })),
+    authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" },
+    attestation: "none",
+    timeout: RegisterSeconds * 1000,
+  };
+}
+
+// Hands the passkey to the machine and shows the code that the machine's command must show too.
+async function sendPasskey(mine, name, credential) {
+  let sent;
+  let code;
+  try {
+    sent = {
+      name,
+      credentialId: toBase64Url(credential.rawId),
+      publicKey: toBase64(credential.response.getPublicKey()),
+      algorithm: credential.response.getPublicKeyAlgorithm(),
+      authenticatorData: toBase64Url(credential.response.getAuthenticatorData()),
+      clientDataJson: toBase64Url(credential.response.clientDataJSON),
+    };
+    code = await deviceCode(location.origin, mine.challenge.challenge, sent.credentialId, sent.publicKey, name);
+  } catch {
+    if (registration === mine) {
+      endRegistration("", DeviceTexts.passkeyFailed);
+    }
+    return;
+  }
+  let response;
+  let body;
+  try {
+    response = await authFetch(RegisterDeviceRoute + workerQuery(mine.machine), postOptions(sent));
+    body = await readJson(response);
+  } catch {
+    if (registration === mine) {
+      endRegistration("", tokenViewShown() ? "" : NetworkError);
+    }
+    return;
+  }
+  if (registration !== mine) {
+    return;
+  }
+  if (!response.ok || !body) {
+    endRegistration("", response.ok ? ErrorFallback : deviceErrorText(body));
+    return;
+  }
+  mine.name = name;
+  mine.expiresAt = body.requestExpiresAt;
+  document.getElementById("device-form").hidden = true;
+  const command = element("p", "path-command");
+  command.append(element("code", "", ConfirmCommand));
+  document.getElementById("device-note").replaceChildren(
+    element("p", "", DeviceTexts.codeFor + name + (several() ? DeviceTexts.on + mine.machine.name : "") + ":"),
+    element("p", "pairing-code", code.slice(0, 4) + " " + code.slice(4)),
+    element("p", "", DeviceTexts.run), command);
+  showTimeLeft(mine);
+  registrationTimer = setInterval(() => tickRegistration(mine), 1000);
+}
+
+// The time left stands outside the status region, which would read it out every second.
+function showTimeLeft(mine) {
+  const left = Math.max(0, Math.ceil((mine.endsAt - Date.now()) / 1000));
+  showMessage("device-time", DeviceTexts.timeLeft + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"));
+  return left;
+}
+
+async function tickRegistration(mine) {
+  const left = showTimeLeft(mine);
+  if (left % DeviceAskSeconds !== 0 && left > 0) {
+    return;
+  }
+  await loadDevices(mine.machine);
+  if (left === 0 && registration === mine && !mine.machine.devicesLoading) {
+    endRegistration("", DeviceTexts.ended);
+  }
+}
+
+// The registration is over once its device is listed, or once the machine doesn't have its request any more. The command
+// removes the request just before it lists the device, so only a second answer without both ends it.
+function checkRegistration(state) {
+  const mine = registration;
+  if (mine.expiresAt === null) {
+    return;
+  }
+  if (state.devices.some(device => device.name === mine.name && device.current)) {
+    endRegistration(mine.name + DeviceTexts.done, "");
+  } else if (state.requestExpiresAt === mine.expiresAt) {
+    mine.missed = false;
+  } else if (mine.missed) {
+    endRegistration("", DeviceTexts.ended);
+  } else {
+    mine.missed = true;
+  }
+}
+
 // --- Loading and refresh ---
 
 // The status, limits and PRs of machine: true when all three loaded. With several machines one after the other, so each
@@ -2588,7 +2978,7 @@ async function refresh() {
   if (several()) {
     showMessage("home-status", reached ? "" : Texts.unreachable);
   }
-  await Promise.all([...machines.map(loadAndRelist), loadUpdateResult()]);
+  await Promise.all([...machines.map(loadAndRelist), loadUpdateResult(), loadAllDevices()]);
 }
 
 function stopRefresh() {
@@ -2647,6 +3037,8 @@ document.getElementById("settings-form").addEventListener("submit", saveSettings
 document.getElementById("auto-update").addEventListener("change", setAutoUpdate);
 document.getElementById("update-channel").addEventListener("change", setUpdateChannel);
 document.getElementById("update-interval").addEventListener("change", setUpdateInterval);
+document.getElementById("settings").addEventListener("toggle", loadAllDevices);
+document.getElementById("device-form").addEventListener("submit", createPasskey);
 document.addEventListener("visibilitychange", onVisibilityChange);
 onTokenSaved(loadHome);
 registerServiceWorker();

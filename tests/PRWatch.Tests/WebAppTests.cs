@@ -297,6 +297,9 @@ public sealed partial class WebAppTests
             ["UpdateResultRoute"] = PrWatchApp.UpdateResultRoute,
             ["ConnectionRoute"] = PrWatchApp.ConnectionRoute,
             ["AllOffRoute"] = PrWatchApp.AllOffRoute,
+            ["DevicesRoute"] = PrWatchApp.DevicesRoute,
+            ["StartDeviceRoute"] = PrWatchApp.StartDeviceRoute,
+            ["RegisterDeviceRoute"] = PrWatchApp.RegisterDeviceRoute,
             ["RemoveWorkerRoute"] = PrWatchApp.RemoveWorkerRoute,
         };
         foreach (KeyValuePair<string, string> route in routes)
@@ -305,7 +308,7 @@ public sealed partial class WebAppTests
         }
 
         // A route alone, or with the query that names the machine.
-        string[] args = [.. new Regex(@"authFetch\((?<arg>[^,)]*?)(?: \+ workerQuery\(machine\))?[,)]").Matches(app)
+        string[] args = [.. new Regex(@"authFetch\((?<arg>[^,)]*?)(?: \+ workerQuery\((?:mine\.)?machine\))?[,)]").Matches(app)
             .Select(match => match.Groups["arg"].Value.Trim())];
         Assert.NotEmpty(args);
         Assert.All(args, arg => Assert.Contains(arg, routes.Keys));
@@ -757,7 +760,7 @@ public sealed partial class WebAppTests
         // Only authFetch (which sends the token) and only with a route constant that starts with /api/.
         Assert.DoesNotMatch(new Regex(@"(?<!auth)fetch\("), app);
         MatchCollection calls =
-            new Regex(@"authFetch\((?<arg>[^,)]+?)(?: \+ workerQuery\(machine\))?[,)]").Matches(app);
+            new Regex(@"authFetch\((?<arg>[^,)]+?)(?: \+ workerQuery\((?:mine\.)?machine\))?[,)]").Matches(app);
         Assert.NotEmpty(calls);
         foreach (Match call in calls)
         {

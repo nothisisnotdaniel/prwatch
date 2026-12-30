@@ -83,6 +83,46 @@ public sealed partial class RequestTests
         Assert.Equal(["request.json"], Directory.GetFiles(folder).Select(Path.GetFileName));
     }
 
+    /// <summary>Job 1113: a registered device changes neither a tap nor a settings change; nothing asks for it.</summary>
+    [NotWindowsFact(SkipReasons.Taps)]
+    public async Task ARegisteredDevice_ChangesNoTapAndNoSetting()
+    {
+        List<string> without = await TapsAndSettings(registered: false);
+        List<string> with = await TapsAndSettings(registered: true);
+
+        Assert.Equal(8, without.Count);
+        Assert.All(without.Where((_, index) => index % 2 == 0), answer => Assert.StartsWith("OK ", answer, StringComparison.Ordinal));
+        Assert.Equal(without, with);
+    }
+
+    /// <summary>The answer to each tap and to a settings change, each followed by the file it wrote.</summary>
+    private static async Task<List<string>> TapsAndSettings(bool registered)
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 7, Sha);
+        string data = rig.Factory.DataFolder;
+        if (registered)
+        {
+            Assert.True(new DeviceFiles(data, rig.Factory.Clock).SaveList(
+                [new PasskeySample(CodeSample.Challenge).Device(rig.Factory.Clock.GetUtcNow())]));
+        }
+
+        List<string> seen = [];
+        foreach (string action in new[] { "review", "merge", "cancel" })
+        {
+            using HttpResponseMessage tap = await rig.Post(action, Body(action, "Alpha", 7, Sha, true));
+            seen.Add(tap.StatusCode + " " + await tap.Content.ReadAsStringAsync());
+            seen.Add(File.ReadAllText(Path.Combine(rig.Root, "factory", "prs", "Alpha-7", "request.json")));
+        }
+
+        using HttpResponseMessage change = await rig.Client.PostAsync(PrWatchApp.SettingsRoute,
+            new StringContent("{\"pollMinutes\":7}", Encoding.UTF8, "application/json"));
+        seen.Add(change.StatusCode + " " + await change.Content.ReadAsStringAsync());
+        seen.Add(File.ReadAllText(Path.Combine(data, SettingsStore.FileName)));
+        return [.. seen.Select(text => text.Replace(rig.Root, "<root>", StringComparison.Ordinal)
+            .Replace(rig.Factory.TempFolder, "<temp>", StringComparison.Ordinal))];
+    }
+
     // --- AC-2: invalid bodies --------------------------------------------------------------------
 
     [NotWindowsTheory(SkipReasons.Taps)]

@@ -137,6 +137,32 @@ public sealed partial class ScriptTests
         }
     }
 
+    /// <summary>Job 1113: the words of <c>devices</c> reach the worker the same way, also none.</summary>
+    [MacTheory(SkipReasons.MacScripts)]
+    [InlineData]
+    [InlineData("confirm")]
+    [InlineData("remove", "a b$(touch x);*")]
+    public async Task Devices_HandsItsWordsOn_ToTheInstalledWorker(params string[] words)
+    {
+        string folder = NewFolder();
+        try
+        {
+            Install install = Arrange(folder, withSettings: false);
+            string log = Path.Combine(folder, "arguments");
+            WriteTool(Path.Combine(install.Support, "server", "PRWatch.Worker"),
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s|' \"$a\"; done > '" + log + "'\nexit 7\n");
+
+            (int code, _, string error) = await RunLaunchAgent(install, ["devices", .. words]);
+
+            Assert.Equal(("", 7), (error, code));
+            Assert.Equal("devices|" + string.Concat(words.Select(word => word + "|")), File.ReadAllText(log));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [MacTheory(SkipReasons.MacScripts)]
     [InlineData("nothing installed")]
     [InlineData("older release")]
@@ -191,7 +217,7 @@ public sealed partial class ScriptTests
         }
     }
 
-    /// <summary>The other commands don't enter the block: it is one <c>if</c> on the word <c>paths</c>, after a longer
+    /// <summary>The other commands don't enter the block: it is one <c>if</c> on the words <c>paths</c> and <c>devices</c>, after a longer
     /// usage text, right before RoomKit's own choice of the command; and it has no <c>eval</c>.</summary>
     [NotWindowsFact(SkipReasons.MacScripts)]
     public void PathsBlock_IsOnlyForItsOwnCommand()
@@ -205,7 +231,8 @@ public sealed partial class ScriptTests
         Assert.DoesNotContain("eval", block, StringComparison.Ordinal);
         string[] outer = [.. block.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Where(line => line[0] is not (' ' or '#'))];
-        Assert.Equal(["USAGE=\"$USAGE", "if [ \"${1:-}\" = paths ]; then", "fi"], outer);
+        Assert.Equal(
+            ["USAGE=\"$USAGE", "if [ \"${1:-}\" = paths ] || [ \"${1:-}\" = devices ]; then", "fi"], outer);
     }
 
     /// <summary>Runs <c>/bin/sh launch-agent.sh</c> with only <c>HOME</c> and <c>PATH</c> set, both the test's

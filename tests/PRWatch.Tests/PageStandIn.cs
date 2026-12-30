@@ -251,6 +251,8 @@ internal static class PageStandIn
         const Laptop = "a1b2c3".padEnd(64, "0");
         const Studio = "d4e5f6".padEnd(64, "0");
         const Head = "0123456789abcdef0123456789abcdef01234567";
+        const Challenge = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        const Page = "https://mac.example.ts.net:8443";
         const calls = [];          // each request: method, path, body
         const held = [];           // { method, path, go }: requests that wait for go()
         let holds = () => false;   // which requests wait
@@ -270,7 +272,8 @@ internal static class PageStandIn
           lastConnectedAt: "2026-12-28T10:00:00Z", prs: [pull(project)], off: "off", refuse: {},
           settings: { enabled: true, claudePath: "/usr/bin/claude", pollMinutes: 5, quietMinutes: 5, maxBudgetUsd: 5,
             brakeFiveHourPercent: 60, brakeSevenDayPercent: 80, brakeFiveHourUsd: 40, brakeSevenDayUsd: 200,
-            brakeRunsPerHour: 6, roots: { claude: root0(), game: root0() } }, ...more });
+            brakeRunsPerHour: 6, roots: { claude: root0(), game: root0() } },
+          devices: { address: Page, unreadable: false, devices: [], requestExpiresAt: null }, ...more });
         const reply = (status, body) => ({ status, ok: status >= 200 && status < 300,
           json: async () => JSON.parse(JSON.stringify(body)), text: async () => JSON.stringify(body) });
         const refusal = (status, error, more) => reply(status, { error, ...more });
@@ -321,6 +324,13 @@ internal static class PageStandIn
               one.settings.enabled = false;
               return reply(200, one.settings);
             case "POST /api/prs/review": case "POST /api/prs/merge": case "POST /api/prs/cancel": return reply(202, {});
+            case "GET /api/devices": return reply(200, one.devices);
+            case "POST /api/devices/start":
+              return reply(200, { challenge: Challenge, address: one.devices.address, host: "mac.example.ts.net",
+                machine: one.name, registered: one.registered || [] });
+            case "POST /api/devices/register":
+              one.devices.requestExpiresAt = "2026-12-28T12:05:00Z";
+              return reply(200, { requestExpiresAt: one.devices.requestExpiresAt });
             default: throw new Error("The stand-in has no answer for " + method + " " + path);
           }
         }

@@ -552,6 +552,54 @@ p.chip {
   font-weight: 600;
 }
 
+/* The Face ID block in Settings: the registered devices of each machine and the steps to register this one. */
+.devices {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.devices-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.devices-line {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.devices-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.devices-machine {
+  margin: 10px 0 0;
+}
+
+.devices-machine .paired-name {
+  margin: 0;
+}
+
+.devices-names {
+  margin: 4px 0;
+  padding: 0 0 0 20px;
+}
+
+.device-form {
+  margin: 12px 0 0;
+}
+
+.note .pairing-code {
+  font-size: 1.4rem;
+}
+
 /* The Updates block in Settings: its own card below the settings form; each control saves on change. */
 .updates {
   margin: 16px 0 0;

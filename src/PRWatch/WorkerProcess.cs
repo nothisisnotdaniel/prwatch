@@ -19,7 +19,7 @@ internal sealed class WorkerProcess : IWorkerRun
 
     /// <summary>The config values handed on when the page server has them.</summary>
     private static readonly string[] PassedValues =
-        ["TokenFile", "FactoryRoot", "PollTimeoutSeconds", "RunTimeoutSeconds"];
+        ["TokenFile", "FactoryRoot", "PollTimeoutSeconds", "RunTimeoutSeconds", "TailnetHost", "TailnetPort"];
 
     private const int SigKill = 9;
 

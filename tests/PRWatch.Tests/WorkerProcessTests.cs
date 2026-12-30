@@ -26,12 +26,13 @@ public sealed class WorkerProcessTests
             Folder + "/PRWatch",
             new DevOptions { Port = 18101, ToolPath = "/tools" },
             ("RunTimeoutSeconds", "20"), ("PollTimeoutSeconds", "10"), ("FactoryRoot", "/root dir"),
-            ("TokenFile", "/data/access-token"), ("Other", "x"));
+            ("TokenFile", "/data/access-token"), ("Other", "x"), ("TailnetPort", "8443"),
+            ("TailnetHost", "mac.example.ts.net"));
 
         Assert.Equal(Folder + "/PRWatch.Worker", start.FileName);
         Assert.Equal(
             ["--TokenFile=/data/access-token", "--FactoryRoot=/root dir", "--PollTimeoutSeconds=10",
-                "--RunTimeoutSeconds=20", "--Port=18101", "--ToolPath=/tools"],
+                "--RunTimeoutSeconds=20", "--TailnetHost=mac.example.ts.net", "--TailnetPort=8443", "--Port=18101", "--ToolPath=/tools"],
             start.ArgumentList);
         Assert.Equal("", start.Arguments);
         Assert.False(start.UseShellExecute);
@@ -43,7 +44,7 @@ public sealed class WorkerProcessTests
     {
         Assert.Empty(Info(Folder + "/PRWatch", DevOptions.None).ArgumentList);
         Assert.Equal(["--FactoryRoot=/r"],
-            Info(Folder + "/PRWatch", DevOptions.None, ("FactoryRoot", "/r"), ("TokenFile", "")).ArgumentList);
+            Info(Folder + "/PRWatch", DevOptions.None, ("FactoryRoot", "/r"), ("TokenFile", ""), ("TailnetHost", "")).ArgumentList);
     }
 
     [NotWindowsFact(SkipReasons.MacPaths)]

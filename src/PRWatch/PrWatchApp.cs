@@ -28,6 +28,12 @@ internal static class PrWatchApp
 
     public const string CancelRoute = "/api/prs/cancel";
 
+    public const string DevicesRoute = "/api/devices";
+
+    public const string StartDeviceRoute = "/api/devices/start";
+
+    public const string RegisterDeviceRoute = "/api/devices/register";
+
     /// <summary>The updater's last result and last check, read-only (<see cref="UpdateInfo"/>).</summary>
     public const string UpdateResultRoute = "/api/update-result";
 

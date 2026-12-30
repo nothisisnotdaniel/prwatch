@@ -510,6 +510,11 @@ public sealed class WorkerConnectionTests : IDisposable
             return Task.FromResult(new RequestAnswer { Error = RequestErrors.Stale });
         }
 
+        public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+        {
+            return Task.FromResult(new DeviceAnswer { Error = DeviceErrors.SaveFailed });
+        }
+
         public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
         {
             return Task.FromResult(new SettingsAnswer { Error = SettingsErrors.SaveFailed });
