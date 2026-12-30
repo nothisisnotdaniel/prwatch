@@ -114,7 +114,7 @@ internal sealed class StatusStore
     /// one loads as <c>null</c> (<c>false</c>) and the PR still loads.</summary>
     private static Status Load(string path)
     {
-        byte[]? bytes = SafeFileReader.ReadBytes(path, MaxFileBytes);
+        byte[]? bytes = StoredFile.ReadBytes(path, MaxFileBytes);
         if (bytes is null)
         {
             return Status.Initial;

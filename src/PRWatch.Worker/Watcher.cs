@@ -42,6 +42,8 @@ internal sealed class Watcher : BackgroundService
     /// constructor.</summary>
     private readonly Func<DirectoryInfo, IEnumerable<DirectoryInfo>> listJobs;
 
+    private readonly HostSystem system;
+
     private readonly SemaphoreSlim wake = new(0, 1);
 
     /// <summary>Held while a request file is written and its tap recorded, and while an expired one is checked and
@@ -63,8 +65,8 @@ internal sealed class Watcher : BackgroundService
     private int pollNow;
 
     public Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
-        IReviewTag tag, IReviewRunner runner, UsageLedger ledger, TimeProvider time)
-        : this(settings, status, poll, check, tag, runner, ledger, time, null)
+        IReviewTag tag, IReviewRunner runner, UsageLedger ledger, TimeProvider time, HostSystem? system = null)
+        : this(settings, status, poll, check, tag, runner, ledger, time, null, system)
     {
     }
 
@@ -73,7 +75,7 @@ internal sealed class Watcher : BackgroundService
     /// as the public constructor does.</summary>
     internal Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
         IReviewTag tag, IReviewRunner runner, UsageLedger ledger, TimeProvider time,
-        Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs)
+        Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
@@ -91,6 +93,7 @@ internal sealed class Watcher : BackgroundService
         this.runner = runner;
         this.ledger = ledger;
         this.time = time;
+        this.system = system ?? HostSystem.Current;
         this.listJobs = listJobs ?? (jobs => jobs.EnumerateDirectories());
         settings.Changed += OnSettingsChanged;
     }
@@ -98,11 +101,13 @@ internal sealed class Watcher : BackgroundService
     /// <summary>Polls every root of the settings that has a path, in <see cref="RootKinds"/> order, each once with
     /// its own cwd (<see cref="PollRootAsync"/>), then checks and hands on at most one PR of the roots polled well
     /// (<see cref="StartNextAsync"/>). With no root at all the poll fails (<c>poll_failed</c>). PRs, skips, runs,
-    /// taps and errors of a kind without a path are dropped.</summary>
+    /// taps and errors of a kind without a path are dropped. On Windows a Game Factory root counts as none, and nothing
+    /// is checked, claimed or started (<see cref="HostSystem"/>).</summary>
     public async Task PollOnceAsync(CancellationToken cancellationToken)
     {
         Settings current = settings.Current;
-        List<string> kinds = [.. RootKinds.Names.Where(kind => current.Root(kind).Path is not null)];
+        List<string> kinds = [.. RootKinds.Names.Where(
+            kind => system.Watches(kind) && current.Root(kind).Path is not null)];
         status.Update(previous => DropUnconfigured(previous, kinds));
         if (kinds.Count == 0)
         {
@@ -121,7 +126,7 @@ internal sealed class Watcher : BackgroundService
             }
         }
 
-        if (polled.Count > 0)
+        if (polled.Count > 0 && system.HasReviews)
         {
             await StartNextAsync(polled, cancellationToken);
         }

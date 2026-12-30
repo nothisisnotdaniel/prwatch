@@ -44,7 +44,7 @@ public sealed class SigningScriptTests : IDisposable
 
     // --- signing-cert.sh -----------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData(Fingerprint)]
     [InlineData(Fingerprint + "\n")]
     [InlineData("00112233445566778899AABBCCDDEEFF00112233\n")]
@@ -59,13 +59,13 @@ public sealed class SigningScriptTests : IDisposable
         Assert.Equal("", error);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Cert_WithoutTheFile_PrintsNothing()
     {
         Assert.Equal((0, "", ""), RunScript("signing-cert.sh", "signing-cert.sha1"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("")]
     [InlineData("\n")]
     [InlineData("00112233445566778899aabbccddeeff0011223\n")]
@@ -86,7 +86,7 @@ public sealed class SigningScriptTests : IDisposable
         Assert.Equal("signing-cert.sha1 must be a regular file holding one 40-character SHA-1 fingerprint\n", error);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("folder")]
     [InlineData("symlink")]
     [InlineData("dangling symlink")]
@@ -116,7 +116,7 @@ public sealed class SigningScriptTests : IDisposable
 
     // --- signing-keychain.sh -------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Keychain_AddPutsItFirst_AndRemoveKeepsTheOthers()
     {
         WriteSecurity("    \"" + LoginKeychain + "\"\n    \"" + Keychain + "\"\n    \"" + SpacedKeychain + "\"\n");
@@ -134,7 +134,7 @@ public sealed class SigningScriptTests : IDisposable
             Calls("security"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("  1) " + Fingerprint + " \"PRWatch Release\" (CSSMERR_TP_NOT_TRUSTED)\n     1 identities found\n", 0)]
     [InlineData("  1) 00112233445566778899AABBCCDDEEFF00112233 \"PRWatch Release\"\n", 0)]
     [InlineData("     0 identities found\n", 1)]
@@ -148,7 +148,7 @@ public sealed class SigningScriptTests : IDisposable
         Assert.Equal(["find-identity|-p|codesigning|" + Keychain + "|"], Calls("security"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("add")]
     [InlineData("remove")]
     [InlineData("check")]
@@ -165,7 +165,7 @@ public sealed class SigningScriptTests : IDisposable
         Assert.Single(Calls("security"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("")]
     [InlineData("add")]
     [InlineData("list|" + Keychain)]
@@ -184,7 +184,7 @@ public sealed class SigningScriptTests : IDisposable
 
     // --- verify-signature.sh -------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData(Fingerprint)]
     [InlineData("00112233445566778899AABBCCDDEEFF00112233\n")]
     public void Verify_AcceptsABuildSignedWithThePinnedCertificate(string fingerprint)
@@ -205,7 +205,7 @@ public sealed class SigningScriptTests : IDisposable
     }
 
     /// <summary>One wrong answer of <c>codesign</c> for one file.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("certificate", "PRWatch", "PRWatch is not signed with the certificate in signing-cert.sha1")]
     [InlineData("certificate", "PRWatch.Worker", "PRWatch.Worker is not signed with the certificate in signing-cert.sha1")]
     [InlineData("certificate", "liba.dylib", "liba.dylib is not signed with the certificate in signing-cert.sha1")]
@@ -227,7 +227,7 @@ public sealed class SigningScriptTests : IDisposable
         Assert.Equal((1, "", message + "\n"), RunScript("verify-signature.sh", Build));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("PRWatch")]
     [InlineData("PRWatch.Worker")]
     public void Verify_RefusesAMissingOrLinkedProgram(string program)
@@ -242,7 +242,7 @@ public sealed class SigningScriptTests : IDisposable
         Assert.Equal(refused, RunScript("verify-signature.sh", Build));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("tool")]
     [InlineData("wwwroot/PRWatch")]
     [InlineData("wwwroot/lib.dylib")]
@@ -255,7 +255,7 @@ public sealed class SigningScriptTests : IDisposable
         Assert.Equal((1, "", name + " is a Mach-O file that is not in the signed set\n"), RunScript("verify-signature.sh", Build));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Verify_RefusesALinkAndANameWithALineBreak()
     {
         ArrangeBuild(Fingerprint);
@@ -270,7 +270,7 @@ public sealed class SigningScriptTests : IDisposable
 
     /// <summary><c>find</c> and <c>file</c> that fail, also after a normal answer; <c>file</c> can exit 0 for a file that
     /// it could not open.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("find", "/usr/bin/find \"$@\"; exit 1", "find failed in ")]
     [InlineData("file", "echo data; exit 1", "file failed for ")]
     [InlineData("file", "echo \"cannot open: Permission denied\"", "file can't read ")]
@@ -287,7 +287,7 @@ public sealed class SigningScriptTests : IDisposable
         Assert.StartsWith(message, error, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Verify_WithoutTheFingerprint_ChecksNothing_AndABrokenOneFails()
     {
         ArrangeBuild(null);
@@ -301,7 +301,7 @@ public sealed class SigningScriptTests : IDisposable
         Assert.Empty(Calls("codesign"));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Verify_NeedsOneExistingFolder()
     {
         ArrangeBuild(Fingerprint);
@@ -314,14 +314,9 @@ public sealed class SigningScriptTests : IDisposable
 
     /// <summary>The real <c>codesign</c>, only ad hoc and on copies. It refuses them for the pinned certificate; with that
     /// one answer replaced, its own output about the runtime and the designated requirement passes.</summary>
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void Verify_ReadsTheRealCodesign()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         ArrangeBuild(Fingerprint);
         File.Delete(Path.Combine(Build, "liba.dylib"));
         File.Delete(Path.Combine(Build, "createdump"));

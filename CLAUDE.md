@@ -29,10 +29,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   one, with `--Port`), `ReleaseRepository` `nothisisnotdaniel/prwatch` (the GitHub repo is still to be created, see
   the backlog).
 - **Test command:** `dotnet test` (from `PRWatch/`; `dotnet build` must stay at 0 warnings). Tests never read the
-  real factory root, never start a real `claude`, `gh` or `git` against the network and never open a real port (the two
-  exceptions start real programs on a free port of `127.0.0.1`: `TwoProgramsTests`, with stand-in tools, and
-  `RemoteWorkerHttpsTests`): they build a temporary factory root with a fake `factory/tools/job.py` and a fake `claude` script on a test
-  `PATH`, and host the app in memory. The in-memory harness is `tests/PRWatch.Tests/PrWatchFactory.cs` (own temp
+  real factory root, never start a real `claude`, `gh` or `git` against the network and never open a real port (the three
+  exceptions start real programs on a free port of `127.0.0.1`: `TwoProgramsTests`, with stand-in tools, its Windows
+  sibling `WindowsTwoProgramsTests` and `RemoteWorkerHttpsTests`): they build a temporary factory root with a fake
+  `factory/tools/job.py` and a fake `claude` script on a test `PATH`, and host the app in memory. The in-memory harness is `tests/PRWatch.Tests/PrWatchFactory.cs` (own temp
   folder, `--TokenFile=<temp>/PRWatch/access-token`, `--environment=Production`, `Host: 127.0.0.1:8101`).
   Before the first `dotnet build` or `dotnet test` on a Mac (and after a RoomKit version bump), run
   `scripts/restore.sh` once (README "RoomKit"). It reads a classic PAT with only `read:packages` from the keychain
@@ -100,8 +100,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
     project name (matched against the discovered project list); program 6 also takes a page number and this machine's
     own label:
-    1. `python3 factory/tools/job.py pr poll` (cwd the root), once per root, to read its PRs. Every other git and gh
-       call stays inside `job.py pr`; PRWatch itself runs only programs 3, 4 and 6.
+    1. `python3 factory/tools/job.py pr poll` (cwd the root; on Windows the system folder, never a root, because Windows
+       looks for a plain `git` in the working folder too), once per root, to read its PRs. Every other git and gh
+       call stays inside `job.py pr`; PRWatch itself runs only programs 3, 4 and 6. On Windows only programs 1 and 5
+       run, with their own fixed folders and variables ([Windows](docs/windows.md)).
     2. `claude -p "<the review command of the root's kind>"` (the `Roots` list, nothing else) with, for `claude`, the flags measured by factory job 408 and
        narrowed by job 412 (`factory/tools/prwatch_smoke.py`: `claude_argv`, `ALLOWED_TOOLS`,
        `DISALLOWED_TOOLS`, `HEADLESS`): `--model <reviewer mode>`, `--output-format stream-json --verbose`,
@@ -289,7 +291,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     updater ends `busy` while a review run holds `.update.lock`.
   - `.github/workflows/`: CI (`ci.yml`) on every push and PR; its first job, `changes`, runs
     `.github/scripts/ci_changes.py` (the factory's check, copied; Python suite in `.github/scripts/tests/`, run by
-    `CiChangesScriptTests`) and skips the macOS build and tests when only `backlog.md`, `backlog/` or the
+    `CiChangesScriptTests`) and skips the macOS and Windows build and tests when only `backlog.md`, `backlog/` or the
     `## Lessons` of a `CLAUDE.md` changed (any doubt runs them). Release (`release.yml`) on a merged
     `release vX.Y.Z` PR into `main` and a prerelease `vX.Y.Z-develop.<run number>` (next patch after the highest
     release) on a push to `develop`, except one that changes only `backlog.md` or `backlog/`.
@@ -339,6 +341,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   its checks, the expiry after 24 hours and the removal of an expired request file.
 - [Signed releases](docs/signing.md): the one-time setup of the certificate, its secrets and `signing-cert.sha1`, what is
   signed and checked, and the check that an update doesn't ask again.
+- [Windows](docs/windows.md): build and start on Windows, what doesn't work there yet, its program folders, variables,
+  file checks and process ending, and how a test says that it can't run on a system.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the
   load replay command.
 - `docs/decisions/README.md`: the index of the decision records (`docs/decisions/NNN-<slug>.md`) that `/factory grill`

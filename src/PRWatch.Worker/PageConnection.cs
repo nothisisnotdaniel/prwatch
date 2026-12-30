@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using PRWatch.Link;
 
@@ -73,7 +74,8 @@ internal sealed class PageConnection : IDisposable
     /// version. Always <see cref="OpenAsync"/> in production.</summary>
     internal Func<Uri, string, string, CancellationToken, Task<WebSocket>> Open { get; init; } = OpenAsync;
 
-    /// <summary>The set address and the key; <c>null</c> only in tests of the connection on one machine.</summary>
+    /// <summary>The set address and the key; <c>null</c> on Windows and in tests of the connection on one
+    /// machine.</summary>
     internal RemoteFiles? Files { get; init; }
 
     /// <summary>Test-only: opens the connection to a set address; always <see cref="RemoteDial.OpenAsync"/> in
@@ -306,7 +308,10 @@ internal sealed class PageConnection : IDisposable
     /// <summary>The token in the token file, or <c>null</c> for a file that can't be read or holds no token.</summary>
     private string? ReadToken()
     {
-        string? token = SafeFileReader.ReadText(tokenFile, MaxTokenBytes)?.Trim();
+        string? text = OperatingSystem.IsWindows()
+            ? StoredFile.ReadBytes(tokenFile, MaxTokenBytes) is { } bytes ? Encoding.UTF8.GetString(bytes) : null
+            : SafeFileReader.ReadText(tokenFile, MaxTokenBytes);
+        string? token = text?.Trim();
         return token is { Length: > 0 } && token.All(character => character is > ' ' and < '\x7f') ? token : null;
     }
 

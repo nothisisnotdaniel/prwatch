@@ -42,6 +42,10 @@ always have the same version.
   after 8 s, so the worker is gone within 10 s, below launchd's 20 s. When the page server is killed, stdin ends by
   itself: the worker stops the run and exits.
 
+On Windows the two programs are `.exe` files, the variables are others and job objects stand in for the process group
+([Windows](windows.md)). The worker's state says `reviewsUnavailable`, so the page turns reviews and actions off, and
+`GET /api/connection` says `windows`, for the page's other texts. A tap gets `not_on_windows`.
+
 ## The connection
 
 One WebSocket from the worker to `GET /api/worker` on `127.0.0.1:<port>`. The worker reads the access token from its
@@ -126,5 +130,6 @@ of every child stay on `FIXED_PATH` in any case.
   `PrWatchFactory` runs the worker's services in the page's host, and never starts a worker.
 - `WorkerConnectionTests` (both ends of the connection, in memory), `WorkerStarterTests` (waits and stop, with a fake
   worker and clock), `WorkerProcessTests` (arguments and environment) and `DevOptionsTests`.
-- `TwoProgramsTests` starts both real programs with stand-in tools. It and `RemoteWorkerHttpsTests` are the only
-  tests that open a port: a free one on `127.0.0.1`.
+- `TwoProgramsTests` starts both real programs with stand-in tools. It,
+  `WindowsTwoProgramsTests` (the same on Windows, with real python and `git --version`) and `RemoteWorkerHttpsTests` are
+  the only tests that open a port: a free one on `127.0.0.1`.

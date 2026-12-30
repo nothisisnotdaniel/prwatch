@@ -27,13 +27,19 @@ internal static class WorkerServices
             folder, provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton(provider => new SettingsStore(
             folder, factoryRoot, provider.GetRequiredService<StatusStore>(),
-            provider.GetRequiredService<TimeProvider>()));
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<HostSystem>()));
         services.AddHostedService<SettingsLoader>();
         services.AddSingleton(_ => new UpdateLock(folder));
         services.AddHostedService<UpdateLockCleaner>();
         services.AddSingleton(provider => new UsageLedger(
             folder, provider.GetRequiredService<StatusStore>(), provider.GetRequiredService<TimeProvider>()));
-        services.AddSingleton(_ => PollRunner.FromConfiguration(configuration));
+        services.TryAddSingleton(HostSystem.Current);
+        services.AddSingleton(provider => PollRunner.FromConfiguration(
+            configuration,
+            provider.GetRequiredService<HostSystem>().IsWindows
+                ? new WindowsPrograms(
+                    WindowsFolders.Known(), () => provider.GetRequiredService<SettingsStore>().Current, toolPath)
+                : null));
         services.TryAddSingleton<IRepositoryCheck>(provider =>
             new RepositoryCheck(provider.GetRequiredService<TimeProvider>(), searchPath));
         services.TryAddSingleton<IGitHubCalls>(provider =>

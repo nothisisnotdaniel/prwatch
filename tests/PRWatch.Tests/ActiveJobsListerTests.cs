@@ -14,7 +14,7 @@ public sealed class ActiveJobsListerTests
 
     // --- AC-1, AC-2, AC-4: a listing that throws makes every allowed project busy -------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [MemberData(nameof(Failures))]
     public async Task Listing_Throws_SkipsEveryAllowedProject(string failure)
     {
@@ -49,7 +49,7 @@ public sealed class ActiveJobsListerTests
 
     // --- AC-5: a lister that lists the real folders behaves as the default one -----------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Lister_ListingTheRealFolders_LetsADoneJobsPrStart()
     {
         using WatcherRig rig = new(listJobs: jobs => jobs.EnumerateDirectories());

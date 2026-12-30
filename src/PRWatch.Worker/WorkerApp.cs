@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using PRWatch.Link;
@@ -19,11 +20,21 @@ internal static class WorkerApp
     public static string Version { get; } = typeof(WorkerApp).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
 
+    private static WindowsJob? job;
+
     /// <summary>The entry point. No top-level statements: they would make a second global <c>Program</c> beside the page
     /// server's.</summary>
-    public static async Task<int> Main(string[] args)
+    public static Task<int> Main(string[] args)
+    {
+        return RunAsync(args, Protect);
+    }
+
+    /// <summary>The whole program. <paramref name="protect"/> makes sure that every program the worker starts ends with
+    /// it; when it can't, nothing is started. A test gives one that fails.</summary>
+    internal static async Task<int> RunAsync(string[] args, Func<bool> protect)
     {
         ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(protect);
         DevOptions dev = DevOptions.ReadOrExit(args, Version);
         if (args is ["version"])
         {
@@ -42,9 +53,11 @@ internal static class WorkerApp
             return new PathsCommand(Console.In, Console.Out, TimeProvider.System).Run(args);
         }
 
-        if (!LeadProcessGroup())
+        if (!protect())
         {
-            Console.Error.WriteLine("The review worker can't lead its own process group.");
+            Console.Error.WriteLine(OperatingSystem.IsWindows()
+                ? "The review worker can't make sure that its programs end with it."
+                : "The review worker can't lead its own process group.");
             return 1;
         }
 
@@ -79,7 +92,7 @@ internal static class WorkerApp
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<PageConnection>>())
         {
-            Files = new RemoteFiles(Path.GetDirectoryName(tokenFile)!),
+            Files = PageFiles(Path.GetDirectoryName(tokenFile)!, HostSystem.Current),
         });
         // Started in this order, stopped in the reverse one: the link closes first, then the watcher and the run end.
         services.AddHostedService<StdinWatcher>();
@@ -87,6 +100,42 @@ internal static class WorkerApp
         WorkerServices.Add(services, builder.Configuration, Path.GetDirectoryName(tokenFile)!, dev.ToolPath);
         services.AddHostedService<PageServing>();
         return builder.Build();
+    }
+
+    /// <summary>Where the worker looks for a page server on another machine. On Windows nowhere: files that were copied
+    /// from a Mac must not lead it away from the page on this machine.</summary>
+    internal static RemoteFiles? PageFiles(string folder, HostSystem system)
+    {
+        ArgumentNullException.ThrowIfNull(system);
+        return system.IsWindows ? null : new RemoteFiles(folder);
+    }
+
+    private static bool Protect()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return LeadProcessGroup();
+        }
+
+        // Never disposed: the job must last as long as this process, whose end closes its handle and with it ends every
+        // child.
+        job = ProtectOnWindows();
+        return job is not null;
+    }
+
+    /// <summary>Puts this process, and so every program it starts, into a job that ends with it; <c>null</c> when that
+    /// fails.</summary>
+    [SupportedOSPlatform("windows")]
+    private static WindowsJob? ProtectOnWindows()
+    {
+        WindowsJob? made = WindowsJob.Create();
+        if (made is not null && !made.AddCurrentProcess())
+        {
+            made.Dispose();
+            return null;
+        }
+
+        return made;
     }
 
     /// <summary>Makes this process the leader of its own process group, so that the page server can end whatever a

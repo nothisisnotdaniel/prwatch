@@ -28,7 +28,7 @@ public sealed class CompareReleaseTests : IDisposable
         Directory.Delete(folder, recursive: true);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void IdenticalPair_Passes()
     {
         (int code, _, string error) = Compare(Base(), Base());
@@ -37,7 +37,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal("", error);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void EndpointsDifferingOnlyInLastModified_Pass()
     {
         List<Member> other = Base();
@@ -49,7 +49,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal("", error);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("missing", "member missing from downloaded: \"" + Top + "/wwwroot/index.html\"")]
     [InlineData("extra", "extra member in downloaded: \"" + Top + "/extra.txt\"")]
     [InlineData("bytes", "file bytes differ: \"" + Top + "/PRWatch\"")]
@@ -192,7 +192,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal(line + "\n", error);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [MemberData(nameof(UnsafeBitCases))]
     public void UnsafeBitOnOneSide_FailsNamingThatSideAndTheMode(string side, UnixFileMode bit, string member)
     {
@@ -229,7 +229,7 @@ public sealed class CompareReleaseTests : IDisposable
         return cases;
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void SameUnsafeModeOnBothSides_FailsNamingBuilt()
     {
         List<Member> built = Base();
@@ -246,7 +246,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal("built has a member with an unsafe mode 0775: \"" + Top + "/PRWatch\"\n", error);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void ShippedModes_Pass()
     {
         UnixFileMode userOnlyExec = FileMode | UnixFileMode.UserExecute;
@@ -267,7 +267,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal("", error);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void FileTypeBitsAboveThePermissionBits_AreIgnored()
     {
         string plain = WriteUstarArchive("built.tar.gz", Top + "/PRWatch", null);
@@ -285,7 +285,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal("downloaded has a member with an unsafe mode 4755: \"" + Top + "/PRWatch\"\n", setuidError);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("garbage")]
     [InlineData("plain-tar")]
     [InlineData("truncated")]
@@ -321,7 +321,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.StartsWith("cannot read", error, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(3)]
@@ -343,7 +343,7 @@ public sealed class CompareReleaseTests : IDisposable
     // --- job 1103, AC-6: --signed ------------------------------------------------------------------
 
     /// <summary>Another signature of another size, with every size that follows from it.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("PRWatch")]
     [InlineData("PRWatch.Worker")]
     [InlineData("createdump")]
@@ -363,7 +363,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal("file bytes differ: \"" + Top + "/" + name + "\"\n", plainError);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("PRWatch.dll")]
     [InlineData("wwwroot/PRWatch")]
     [InlineData("wwwroot/lib.dylib")]
@@ -379,7 +379,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal("file bytes differ: \"" + Top + "/" + name + "\"\n", error);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("header byte", "file bytes differ outside the signature")]
     [InlineData("code byte", "file bytes differ outside the signature")]
     [InlineData("symbol byte", "file bytes differ outside the signature")]
@@ -419,7 +419,7 @@ public sealed class CompareReleaseTests : IDisposable
     }
 
     /// <summary>A fault that both sides share is a fault too.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Signed_TheSameFaultOnBothSides_FailsNamingBuilt()
     {
         List<Member> members = WithFile("PRWatch.Worker", Faulty("vm size above"));
@@ -430,7 +430,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.StartsWith("built has a Mach-O file with a wrong vm size", error, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Signed_TheLargestVmSize_Passes()
     {
         byte[] file = MachO();
@@ -444,14 +444,9 @@ public sealed class CompareReleaseTests : IDisposable
     }
 
     /// <summary>A library of the running .NET runtime, signed again ad hoc in the test's folder.</summary>
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void Signed_ARealLibrarySignedAgain_Passes()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         byte[] original = System.IO.File.ReadAllBytes(
             Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "libSystem.Native.dylib"));
         string copy = Path.Combine(folder, "lib.dylib");
@@ -475,7 +470,7 @@ public sealed class CompareReleaseTests : IDisposable
         Assert.Equal(1, plainCode);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Run_ExtractsNothing()
     {
         List<Member> downloaded = Base();

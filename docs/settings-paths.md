@@ -17,6 +17,11 @@ else `dotnet PRWatch.Worker.dll`. It refuses a data folder or `server` folder th
 `PRWatch.Worker paths …` in the app folder; the worker also takes `--TokenFile`, whose folder is the data folder. A
 worker from before this command doesn't know it: update PRWatch first.
 
+On Windows run `PRWatch.Worker.exe paths` ([Windows](windows.md)). There it also takes `--python-program`, `--git-program`
+and `--gh-program` (`<file>` or `none`), with the same question, checks and exit codes; on the Mac these are unknown options.
+A program inside a factory root or behind a link is refused, also when the root is what changes.
+`--game-root` with a folder exits 1 with "The Game Factory doesn't work on Windows yet." and changes nothing.
+
 1. Each new path is checked with the worker's own rules (`SettingsRules.IsFactoryRoot`, `IsExecutable`) and must have no
    control or format character and no line or paragraph separator, which could make it look different from what it is.
    A refused path is named by its option. `none` removes a path. Every `/` at the end of a folder is left out, so the
@@ -37,7 +42,8 @@ the folder doesn't have go back to every project or the default mode.
 
 It also refuses:
 
-- removing the Claude program or the last root while watching is on: switch watching off first;
+- removing the Claude program or the last root while watching is on: switch watching off first (on Windows only the Claude
+  root counts, because nothing starts the Claude program there yet);
 - a settings file that is a link, no JSON or has a fault other than the paths given in the same call;
 - a missing settings file without `--claude-root`, because the installer's `--FactoryRoot` counts only while there is no
   file.
@@ -51,7 +57,7 @@ message; a change without an origin counts as remote.
 
 | Page server | Body | Answer |
 |---|---|---|
-| on this machine | names `claudePath` or a root's `path`, whatever its value and whatever is beside it | `409 paths_only_on_machine` |
+| on this machine | names `claudePath` or a root's `path` (on Windows also `pythonPath`, `gitPath` or `ghPath`), whatever its value and whatever is beside it | `409 paths_only_on_machine` |
 | on this machine | anything else | checked and saved as below |
 | on another machine | exactly `{"enabled":false}` | saved |
 | on another machine | anything else, `{"enabled":true}` and no JSON included | `409 remote_settings` |
@@ -60,6 +66,8 @@ So after a remote switch-off PRWatch is switched on again only on the page of th
 `PRWatch.Worker disconnect`), until #135 adds signed settings changes.
 
 ## The settings file
+
+On Windows the lock is `LockFileEx`, and a settings file or lock that another user owns or may open is refused like a link.
 
 The worker and the command share `prwatch-settings.json` in the data folder. Every save holds an exclusive lock (`flock`)
 on `.prwatch-settings.lock` beside it (`0600`, opened without following a link, never deleted; the system frees the lock

@@ -27,10 +27,14 @@ internal sealed class WatcherRig : IDisposable
     /// <param name="beforeKill">The poll runner's kill hook (<see cref="PollRunner.BeforeKill"/>).</param>
     /// <param name="listJobs">The watcher's job-folder lister; <c>null</c> keeps
     /// <see cref="DirectoryInfo.EnumerateDirectories()"/>.</param>
+    /// <param name="windows">Finds the poll's programs as on Windows, and makes the settings and the watcher take the
+    /// system for Windows; <c>null</c> for the Mac.</param>
     public WatcherRig(TimeSpan? timeout = null, string? searchPath = null, bool open = true, bool pollOnClock = false,
         Func<WatcherRig, CancellationToken, Task>? afterExit = null, Func<string, string?>? readVariable = null,
-        Action? beforeKill = null, Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs = null)
+        Action? beforeKill = null, Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs = null,
+        Func<WatcherRig, WindowsPrograms>? windows = null)
     {
+        Windows = windows;
         ListJobs = listJobs;
         BeforeKill = beforeKill;
         PollOnClock = pollOnClock;
@@ -45,7 +49,7 @@ internal sealed class WatcherRig : IDisposable
         GameCallsFile = Path.Combine(Folder, "game-poll-calls.jsonl");
         FakeJobPy.Write(GameRoot, GameCallsFile);
         DataFolder = Path.Combine(Folder, "data");
-        Directory.CreateDirectory(DataFolder);
+        Assert.True(PrivateFolder.MakeOrCheck(DataFolder));
         Timeout = timeout ?? TimeSpan.FromSeconds(60);
         SearchPath = searchPath ?? PollRunner.FixedPath;
         if (open)
@@ -89,6 +93,12 @@ internal sealed class WatcherRig : IDisposable
     /// <summary>The watcher's job-folder lister, or <c>null</c> for the default one.</summary>
     public Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? ListJobs { get; }
 
+    /// <summary>Makes the poll's program lookup on Windows, or <c>null</c> for the Mac.</summary>
+    public Func<WatcherRig, WindowsPrograms>? Windows { get; }
+
+    /// <summary>The system that the settings and the watcher take themselves to be on.</summary>
+    public HostSystem System => Windows is null ? HostSystem.Mac : HostSystem.Windows;
+
     public FakeClock Clock { get; } = new(FakeClock.DefaultNow);
 
     /// <summary>The repository check; passes unless a test sets <see cref="FakeRepositoryCheck.Answer"/>.</summary>
@@ -119,12 +129,12 @@ internal sealed class WatcherRig : IDisposable
     {
         Watcher?.Dispose();
         Status = new StatusStore(DataFolder, Clock);
-        Settings = new SettingsStore(DataFolder, Root, Status, Clock);
+        Settings = new SettingsStore(DataFolder, Root, Status, Clock, System);
         Runner.Status = Status;
         Runner.Clock = Clock;
         Ledger = new UsageLedger(DataFolder, Status, Clock);
         Watcher = new Watcher(Settings, Status, Poller(), Check, MakeTag?.Invoke(this) ?? Tag,
-            MakeRunner?.Invoke(this) ?? Runner, Ledger, Clock, ListJobs);
+            MakeRunner?.Invoke(this) ?? Runner, Ledger, Clock, ListJobs, System);
     }
 
     /// <summary>A poll runner with the rig's timeout, search path, clock choice, hooks and environment reader.</summary>
@@ -135,6 +145,7 @@ internal sealed class WatcherRig : IDisposable
             AfterExit = AfterExit,
             BeforeKill = BeforeKill,
             ReadVariable = ReadVariable ?? Environment.GetEnvironmentVariable,
+            Windows = Windows?.Invoke(this),
         };
     }
 

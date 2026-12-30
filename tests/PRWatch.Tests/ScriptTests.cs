@@ -10,6 +10,7 @@ namespace PRWatch.Tests;
 /// AC-1 and AC-6): byte copies of the pinned package's files outside the <c>roomkit:app</c> block, and the real
 /// updater ending <c>busy</c> while PRWatch holds the update lock. The updater runs only on macOS, in its own temp
 /// <c>HOME</c>, with fake <c>launchctl</c>, <c>lsof</c> and <c>curl</c> first on its <c>PATH</c>.</summary>
+[SupportedOSPlatform("macos")]
 public sealed partial class ScriptTests
 {
     private const string BlockBegin = "# roomkit:app-begin\n";
@@ -50,7 +51,7 @@ public sealed partial class ScriptTests
 
     // --- AC-1: byte copies outside the app block -----------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("launch-agent.sh")]
     [InlineData("updater.sh")]
     public void Script_IsThePinnedPackagesCopy_OutsideTheAppBlock_WithPRWatchsValues(string name)
@@ -75,7 +76,7 @@ public sealed partial class ScriptTests
 
     // --- job 1103, AC-9: the worker's signature -------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void WorkerBlock_IsTheSameInBothScripts_AtTheEndOfVerifySignature()
     {
         List<string> blocks = [];
@@ -97,16 +98,11 @@ public sealed partial class ScriptTests
 
     /// <summary>Each option reaches the installed worker as one argument, and its exit code comes back; per install
     /// kind.</summary>
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Paths_HandsEachOptionOn_ToTheInstalledWorker(bool release)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -141,7 +137,7 @@ public sealed partial class ScriptTests
         }
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("nothing installed")]
     [InlineData("older release")]
     [InlineData("linked worker folder")]
@@ -149,11 +145,6 @@ public sealed partial class ScriptTests
     [InlineData("no options")]
     public async Task Paths_WithoutAUsableInstall_StartsNothing(string how)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -202,7 +193,7 @@ public sealed partial class ScriptTests
 
     /// <summary>The other commands don't enter the block: it is one <c>if</c> on the word <c>paths</c>, after a longer
     /// usage text, right before RoomKit's own choice of the command; and it has no <c>eval</c>.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void PathsBlock_IsOnlyForItsOwnCommand()
     {
         string text = Encoding.Latin1.GetString(File.ReadAllBytes(RepoFiles.PathOf("scripts/launch-agent.sh")));
@@ -259,14 +250,9 @@ public sealed partial class ScriptTests
 
     // --- AC-6: the real updater while PRWatch holds the lock -----------------------------------
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public async Task Updater_WhilePRWatchHoldsTheLock_EndsBusy_WithoutANetworkCall()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -287,14 +273,9 @@ public sealed partial class ScriptTests
         }
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public async Task Updater_WithoutTheSettingsFile_EndsOff()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -320,7 +301,7 @@ public sealed partial class ScriptTests
     /// <c>{"autoUpdate":B,"channel":"C","updateInterval":N}</c> and one line break (0600); no test may post to
     /// its route, so the form is a literal. The real updater accepts it: on, it gets as far as the lock (busy, no
     /// curl call).</summary>
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("stable", 30)]
     [InlineData("stable", 60)]
     [InlineData("stable", 120)]
@@ -333,11 +314,6 @@ public sealed partial class ScriptTests
     [InlineData("develop", 720)]
     public async Task Updater_AcceptsRoomKitsWrittenSettings_AndEndsBusy(string channel, int interval)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -358,14 +334,9 @@ public sealed partial class ScriptTests
         }
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public async Task Updater_WithRoomKitsWrittenSettingsSwitchedOff_EndsOff()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {

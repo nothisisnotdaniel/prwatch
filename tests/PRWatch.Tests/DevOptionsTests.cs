@@ -67,7 +67,7 @@ public sealed class DevOptionsTests : IDisposable
         Assert.Equal(DevOptions.BadPortText, error);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void BadToolPath_IsRefused()
     {
         string file = Path.Combine(folder, "file");

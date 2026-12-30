@@ -141,7 +141,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains("PRWatch makes no develop releases", script, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("release v0.1.0", "", 0, "0.1.0\n")]
     [InlineData("release v1.2.0-rc.1", "v1.1.0\n", 0, "1.2.0-rc.1\n")]
     [InlineData("release v0.1.1", "v0.1.0\nv0.0.9\n", 0, "0.1.1\n")]
@@ -169,7 +169,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal(stdout, output);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Script_WithoutATitleArgument_Refuses()
     {
         (int code, string output, _) = Run(["/bin/sh", RepoFiles.PathOf(ScriptPath)], "", []);
@@ -256,7 +256,8 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal("      - name: Test\n        run: " + TestCommand + "\n", Step(Job(Workflow(), "macos-tests"), "Test"));
         Assert.Equal("      - name: Test\n        run: " + TestCommand + "\n", Step(Job(ci, "test"), "Test"));
         Assert.Equal(1, Workflow().Split('\n').Count(line => line.Contains("dotnet test", StringComparison.Ordinal)));
-        Assert.Equal(1, ci.Split('\n').Count(line => line.Contains("dotnet test", StringComparison.Ordinal)));
+        // In the macOS and the Windows job (WindowsCiTests).
+        Assert.Equal(2, ci.Split('\n').Count(line => line.Contains("dotnet test", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -360,7 +361,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
             ]);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Pack_WithAndWithoutUpdater_MakesOneTopFolder()
     {
         string pack = RunScript(Step(Job(Workflow(), "macos"), "Pack"));
@@ -408,7 +409,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains("prwatch-0.1.0-osx-arm64/updater.sh", withList.Split('\n'));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Pack_WithoutIndexHtml_Fails()
     {
         string pack = RunScript(Step(Job(Workflow(), "macos"), "Pack"));
@@ -425,7 +426,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.False(File.Exists(Path.Combine(work, "dist", "prwatch-0.1.0-osx-arm64.tar.gz")));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("PRWatch")]
     [InlineData("PRWatch.Worker")]
     public void Pack_WithoutOneOfThePrograms_Fails(string missing)
@@ -452,7 +453,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
 
     /// <summary>The smoke check itself, run in both jobs over stand-in programs: each prints its version and ends with
     /// 2 for the development values, unless the scene breaks one of them.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("good", "", 0)]
     [InlineData("missing", "PRWatch.Worker", 1)]
     [InlineData("version", "PRWatch", 1)]
@@ -531,7 +532,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Pack_WithASymlinkedUpdater_Fails()
     {
         string pack = RunScript(Step(Job(Workflow(), "macos"), "Pack"));
@@ -589,7 +590,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains("          GH_TOKEN: ${{ github.token }}\n", create, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("good", 0)]
     [InlineData("extra", 1)]
     [InlineData("hidden", 1)]
@@ -712,7 +713,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal(1, Count(verify, "github.token"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("good", 0)]
     [InlineData("extra", 1)]
     [InlineData("hidden", 1)]
@@ -768,7 +769,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal(exit == 0 ? "tarball_sha256=" + hash + "\n" : "", File.ReadAllText(output));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("0.1.0", "v0.1.0|dist/prwatch-0.1.0-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.1.0|--generate-notes|--target|" + Target + "|")]
     [InlineData("1.2.0-rc.1", "v1.2.0-rc.1|dist/prwatch-1.2.0-rc.1-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 1.2.0-rc.1|--generate-notes|--target|" + Target + "|--prerelease|")]
     [InlineData("0.2.1", "v0.2.1|dist/prwatch-0.2.1-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.2.1|--generate-notes|--target|" + Target + "|")]
@@ -842,7 +843,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal(checkouts, Count(workflow, "persist-credentials: false"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("push", "refs/heads/develop", Target, Target, 0, "")]
     [InlineData("push", "refs/heads/main", Target, Target, 1, "only for pushes to develop")]
     [InlineData("push", "refs/tags/v0.2.0", Target, Target, 1, "only for pushes to develop")]
@@ -867,7 +868,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains(message, error, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("", "", 0, "")]
     [InlineData("PR_MERGED", "false", 1, "not merged")]
     [InlineData("PR_HEAD_REF", "feature", 1, "must come from develop")]
@@ -892,7 +893,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains(message, error, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("push", "7", "", 0, "RELEASE_VERSION=0.2.1-develop.7\nRELEASE_TARGET=" + Target + "\n")]
     [InlineData("push", "0", "release v0.3.0", 1, "")]
     [InlineData("push", "", "release v0.3.0", 1, "")]
@@ -917,7 +918,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal(expected, File.ReadAllText(output));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("push", "0", "RELEASE_VERSION=0.0.1-develop.7\n")]
     [InlineData("pull_request", "0", "RELEASE_VERSION=0.2.0\n")]
     [InlineData("push", "128", "")]
@@ -957,7 +958,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.DoesNotContain("ControlRoom", script, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("v0.1.0\nv0.2.0\n", "7", "0.2.1-develop.7\n")]
     [InlineData("v0.2.0\nv0.1.0", "7", "0.2.1-develop.7\n")]
     [InlineData("", "7", "0.0.1-develop.7\n")]
@@ -975,7 +976,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal(stdout, output);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("")]
     [InlineData("0")]
     [InlineData("07")]
@@ -988,7 +989,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal("", output);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void OldPrereleases_PrintsOnlyDevelopTagsAtOrBelowTheRelease_InInputOrder()
     {
         (int code, string output, _) = Run(["/bin/sh", RepoFiles.PathOf(OldPrereleasesPath), "0.2.1"], PrereleaseTags, []);
@@ -997,7 +998,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal("v0.2.1-develop.7\nv0.1.9-develop.12\nv0.2.0-develop.1\n", output);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("")]
     [InlineData("v0.2.1")]
     [InlineData("0.2")]
@@ -1032,7 +1033,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.DoesNotContain("secrets.", prune, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("0.2.1", "", 0, "v0.2.1-develop.7 v0.1.9-develop.12 v0.2.0-develop.1")]
     [InlineData("0.2.1", "v0.2.1-develop.7", 0, "v0.2.1-develop.7 v0.1.9-develop.12 v0.2.0-develop.1")]
     [InlineData("0.2.1", "list", 1, "")]
@@ -1190,7 +1191,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         return RepoFiles.Read(WorkflowPath);
     }
 
-    private static List<string> JobNames(string workflow)
+    internal static List<string> JobNames(string workflow)
     {
         string jobs = workflow[(workflow.IndexOf("\njobs:\n", StringComparison.Ordinal) + 7)..];
         return [.. jobs.Split('\n')
@@ -1199,7 +1200,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
     }
 
     /// <summary>The lines of one job: from <c>  name:</c> to the next line indented two spaces.</summary>
-    private static string Job(string workflow, string name)
+    internal static string Job(string workflow, string name)
     {
         string jobs = workflow[(workflow.IndexOf("\njobs:\n", StringComparison.Ordinal) + 7)..];
         string[] lines = jobs.Split('\n');
@@ -1222,7 +1223,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         return [.. lines.Skip(start + 1).TakeWhile(line => line.StartsWith("      ", StringComparison.Ordinal)).Select(line => line.Trim())];
     }
 
-    private static List<string> StepNames(string job)
+    internal static List<string> StepNames(string job)
     {
         return [.. job.Split('\n')
             .Where(line => line.StartsWith("      - name: ", StringComparison.Ordinal))
@@ -1230,7 +1231,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
     }
 
     /// <summary>One step: from its <c>- name:</c> line to the next step, without trailing blank lines.</summary>
-    private static string Step(string text, string name)
+    internal static string Step(string text, string name)
     {
         string[] lines = text.Split('\n');
         int start = Array.IndexOf(lines, "      - name: " + name);

@@ -26,6 +26,7 @@ public sealed class PageBoundaryTests
         typeof(IReviewTag), typeof(ReviewTag), typeof(TagLabel), typeof(EarlierRounds), typeof(IGitHubCalls),
         typeof(GitHubCalls),
         typeof(RequestSigner), typeof(ITapLink), typeof(TapOrigin),
+        typeof(WindowsPrograms), typeof(StoredFile),
     ];
 
     /// <summary>The types of <c>System.IO</c> that hold no file: everything else there is refused.</summary>
@@ -85,7 +86,7 @@ public sealed class PageBoundaryTests
 
     /// <summary>What the page server's program may use beyond the page itself.</summary>
     private static readonly Type[] PageServerOnly =
-        [typeof(WorkerProcess), typeof(PrivateFileReader), typeof(PrivateFolder)];
+        [typeof(WorkerProcess), typeof(PrivateFileReader), typeof(PrivateFolder), typeof(WindowsFiles), typeof(WindowsJob)];
 
     [Fact]
     public void PageServersProgram_UsesNothingOfTheWorkersAssembly()

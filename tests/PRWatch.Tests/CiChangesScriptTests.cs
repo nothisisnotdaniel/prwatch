@@ -9,14 +9,9 @@ public sealed class CiChangesScriptTests
 {
     private static readonly TimeSpan SuiteTimeout = TimeSpan.FromSeconds(120);
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public async Task PythonSuite_Passes()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         ProcessStartInfo start = new("python3")
         {
             RedirectStandardOutput = true,

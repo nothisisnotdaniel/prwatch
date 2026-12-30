@@ -28,7 +28,7 @@ public sealed class RunnerTests
 
     // --- AC-3: the process -----------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(null, "sonnet", false)]
     [InlineData("cheap", "haiku", false)]
     [InlineData(null, "sonnet", true)]
@@ -98,7 +98,7 @@ public sealed class RunnerTests
         Assert.False(Directory.Exists(prs));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("HOME", "")]
     [InlineData("HOME", null)]
     [InlineData("USER", "")]
@@ -124,7 +124,7 @@ public sealed class RunnerTests
         AssertOnlyTheFixedEnvironment(env);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_WithoutAReader_PassesOnTheProcessHome()
     {
         using Rig rig = new();
@@ -164,7 +164,7 @@ public sealed class RunnerTests
 
     // --- job 556: FACTORY_PR_AUTOMERGE follows the autoMergeTrusted setting ---------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Start_PassesAutoMerge_OnlyWhileTheSettingIsOn(bool autoMerge)
@@ -196,7 +196,7 @@ public sealed class RunnerTests
     /// <summary>Job 600: with <c>autoMergeTrusted</c> on, a trusted <c>factory</c> PR into <c>develop</c> gets
     /// <c>FACTORY_PR_AUTOMERGE</c> as an <c>Alpha</c> PR into <c>develop</c> does, and a <c>factory</c> release into
     /// <c>main</c> does not.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("factory", false, true)]
     [InlineData("Alpha", false, true)]
     [InlineData("factory", true, false)]
@@ -237,7 +237,7 @@ public sealed class RunnerTests
         AssertOnlyTheFixedEnvironment(env);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_WithTheSettingOff_PassesNoAutoMerge_ThoughPrWatchsOwnEnvironmentHoldsIt()
     {
         using Rig rig = new(readVariable: name => name == "FACTORY_PR_AUTOMERGE" ? "1" : null);
@@ -251,7 +251,7 @@ public sealed class RunnerTests
         AssertOnlyTheFixedEnvironment(env);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_TakesAutoMergeFromTheSettingAtTheStart_NotFromALaterChange()
     {
         using Rig rig = new();
@@ -279,7 +279,7 @@ public sealed class RunnerTests
     /// <summary>With both roots set, a claude run starts in the claude root with its <c>FACTORY_PRS_DIR</c>;
     /// <c>FACTORY_PR_AUTOMERGE</c> needs the setting, no release and a <c>ci</c> that passes the claude rule (missing
     /// or <c>true</c>). <paramref name="ci"/> is the polled field ("missing" leaves it out).</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("true", true, false, true)]
     [InlineData("missing", true, false, true)]
     [InlineData("false", true, false, false)]
@@ -329,7 +329,7 @@ public sealed class RunnerTests
         AssertOnlyTheFixedEnvironment(env);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_WithAStoredPrWhoseCiFails_PassesNoAutoMerge_ThoughThePickSaysTrue()
     {
         using Rig rig = new();
@@ -360,7 +360,7 @@ public sealed class RunnerTests
 
     /// <summary>AC-5: a trusted game pick runs <see cref="GameArgs.Argv"/> in the game root with its own
     /// <c>FACTORY_PRS_DIR</c>, under the key <c>game/Kessa-2</c>, with a ledger entry.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_OfAGamePr_RunsTheGameArgv_InTheGameRoot_UnderItsOwnKey()
     {
         using Rig rig = new();
@@ -393,7 +393,7 @@ public sealed class RunnerTests
     /// merge: auto-merge on with a JSON <c>true</c> ci and no release, or a <c>merge</c> request.
     /// <c>FACTORY_PR_AUTOMERGE</c> follows today's rule in every case. <paramref name="ci"/> is the polled field
     /// ("missing" leaves it out).</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(false, "true", false, null, "none", true, false)]
     [InlineData(true, "missing", false, null, "none", true, false)]
     [InlineData(true, "null", false, null, "none", true, false)]
@@ -469,7 +469,7 @@ public sealed class RunnerTests
         AssertOnlyTheFixedEnvironment(env);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_OfAGamePr_WithAStoredPrWhoseCiIsMissing_DeniesPrMerge_ThoughThePickSaysTrue()
     {
         using Rig rig = new();
@@ -499,7 +499,7 @@ public sealed class RunnerTests
 
     /// <summary>AC-4: with both roots set, a claude pick still runs <see cref="ClaudeArgs.Argv"/>, never the game
     /// lists.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_OfAClaudePr_WithBothRoots_StillRunsTheClaudeArgv()
     {
         using Rig rig = new();
@@ -520,7 +520,7 @@ public sealed class RunnerTests
 
     // --- job 560: a release PR's run never gets FACTORY_PR_AUTOMERGE ------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(false, false, true)]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
@@ -562,7 +562,7 @@ public sealed class RunnerTests
     /// <summary>AC-5: a new instance on a data folder whose status holds a release PR shows it as a release with
     /// Merge before any poll, and its first run (here a pick that does not say release, while the poll is held)
     /// gets no <c>FACTORY_PR_AUTOMERGE</c> though <c>autoMergeTrusted</c> is on.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Restart_WithAStoredReleasePr_ShowsMergeAndItsFirstRunGetsNoAutoMerge()
     {
         using PrWatchFactory factory = new();
@@ -635,7 +635,7 @@ public sealed class RunnerTests
 
     // --- job 552: the job's Read rule follows the pick's polled job -------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(null)]
     [InlineData("123-demo-job")]
     [InlineData("552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9")]
@@ -668,7 +668,7 @@ public sealed class RunnerTests
             && job is null);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Start_WithAJobThatIsNoJobId_StartsNothing()
     {
         using Rig rig = new();
@@ -682,7 +682,7 @@ public sealed class RunnerTests
 
     // --- job 497: the git variables need a gh ---------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("missing")]
     [InlineData("not-executable")]
     [InlineData("quote")]
@@ -720,7 +720,7 @@ public sealed class RunnerTests
 
     // --- AC-4: the claude path check -------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_FollowsARepointedLink_OnlyToATargetThatPassesTheCheck()
     {
         using Rig rig = new();
@@ -754,7 +754,7 @@ public sealed class RunnerTests
         Assert.Equal(other, rig.Calls()[1].GetProperty("argv")[0].GetString());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("missing")]
     [InlineData("not-executable")]
     [InlineData("directory")]
@@ -791,7 +791,7 @@ public sealed class RunnerTests
         Assert.Empty(rig.Watch.Status.Current.Runs);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Start_WithoutAModelForTheMode_StartsNothing_AndRecordsModelUnknown()
     {
         using Rig rig = new();
@@ -806,7 +806,7 @@ public sealed class RunnerTests
 
     // --- AC-5: when a run starts -----------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_WritesTheStartBeforeReturning_AndStaysBusyUntilTheEndIsWritten()
     {
         using Rig rig = new();
@@ -832,7 +832,7 @@ public sealed class RunnerTests
 
     // --- job 449: the run records the request it was handed ---------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("merge")]
     [InlineData("review")]
     [InlineData("cancel")]
@@ -855,7 +855,7 @@ public sealed class RunnerTests
         Assert.Equal(request, stored.ValueKind == JsonValueKind.Null ? null : stored.GetString());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("disabled", 1)]
     [InlineData("Gamma", 1)]
     [InlineData("../Alpha", 1)]
@@ -881,7 +881,7 @@ public sealed class RunnerTests
 
     // --- AC-6: reading the output ----------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Output_TakesTheLastResult_AnyError_AndSkipsLongAndNonJsonLines()
     {
         using Rig rig = new();
@@ -916,7 +916,7 @@ public sealed class RunnerTests
         Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("ok", 0)]
     [InlineData("budget", 1)]
     [InlineData("error-exit", 1)]
@@ -967,7 +967,7 @@ public sealed class RunnerTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Output_Past32MiB_KillsTheRunWithItsTree_AsOutputTooLarge()
     {
         using Rig rig = new();
@@ -983,7 +983,7 @@ public sealed class RunnerTests
 
     // --- AC-7: plan usage ------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task RateLimitEvents_UpdatePlanUsageWhileTheRunGoes_AndEndAtTheLast()
     {
         using Rig rig = new();
@@ -1016,7 +1016,7 @@ public sealed class RunnerTests
 
     // --- AC-8: timeout and stop ------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Timeout_OnTheRunnersClock_KillsTheRunWithItsTree()
     {
         using Rig rig = new(TimeSpan.FromSeconds(60));
@@ -1034,7 +1034,7 @@ public sealed class RunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the run to be killed");
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Stop_KillsTheRunningRun_RecordsStopped_AndStartsNothingAfter()
     {
         using Rig rig = new();
@@ -1051,7 +1051,7 @@ public sealed class RunnerTests
         Assert.False(rig.Runner.TryStart(Alpha1 with { Number = 2 }));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task StoppingTheApp_KillsTheRun_AndRecordsStopped()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-run-stop-" + Guid.NewGuid().ToString("N"));
@@ -1095,7 +1095,7 @@ public sealed class RunnerTests
 
     // --- AC-9: the login -------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("result")]
     [InlineData("stderr")]
     public async Task AuthError_SetsNeedsLogin_AndTheWatcherStartsNothingThen(string where)
@@ -1132,7 +1132,7 @@ public sealed class RunnerTests
         Assert.False(rig.Runner.IsBusy);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Stderr_WithoutAnAuthText_OrWithAResult_IsNoAuthError()
     {
         using Rig rig = new();
@@ -1146,7 +1146,7 @@ public sealed class RunnerTests
         Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Timeout_AfterAnAuthResult_KeepsTheLoginState_AndTheWatcherStartsTheNextRun()
     {
         using Rig rig = new(TimeSpan.FromSeconds(60));
@@ -1175,7 +1175,7 @@ public sealed class RunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(rig.Calls().Count == 2), "the next run to start");
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Timeout_WithAnAuthTextOnStderr_KeepsTheLoginState()
     {
         using Rig rig = new(TimeSpan.FromSeconds(60));
@@ -1195,7 +1195,7 @@ public sealed class RunnerTests
         Assert.Equal(before, rig.Watch.Status.Current.Login.State);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Stop_AfterAnAuthResult_IsNoNeedsLogin()
     {
         using Rig rig = new();
@@ -1214,7 +1214,7 @@ public sealed class RunnerTests
         Assert.Equal(before, rig.Watch.Status.Current.Login.State);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Timeout_AfterAGoodResult_SetsTheLoginOk()
     {
         using Rig rig = new(TimeSpan.FromSeconds(60));
@@ -1231,7 +1231,7 @@ public sealed class RunnerTests
         Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task IoError_AfterAnAuthResult_KeepsTheLoginState()
     {
         using Rig rig = new(afterOutputRead: () => throw new IOException("test"));
@@ -1246,7 +1246,7 @@ public sealed class RunnerTests
         Assert.Equal(before, rig.Watch.Status.Current.Login.State);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task IoError_AfterAGoodResult_SetsTheLoginOk()
     {
         using Rig rig = new(afterOutputRead: () => throw new IOException("test"));
@@ -1260,7 +1260,7 @@ public sealed class RunnerTests
         Assert.Equal(LoginStatus.Ok, rig.Watch.Status.Current.Login.State);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task PostSettings_ResetsNeedsLoginToUnknown()
     {
         using PrWatchFactory factory = new();
@@ -1286,7 +1286,7 @@ public sealed class RunnerTests
 
     // --- AC-10: the credential's expiry ----------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("iso")]
     [InlineData("seconds")]
     [InlineData("milliseconds")]
@@ -1318,7 +1318,7 @@ public sealed class RunnerTests
         Assert.Equal(expires, rig.Watch.Status.Current.Login.CredentialExpiresAt);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task CredentialExpiresAt_WithinSevenDaysAtRunEnd_SetsExpiresSoon()
     {
         using Rig rig = new();
@@ -1332,7 +1332,7 @@ public sealed class RunnerTests
 
     // --- token brake (item 5, AC-7, AC-8) -------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Start_WhileTheBrakeHolds_StartsNoClaude_AndWritesNoLedgerEntry()
     {
         using Rig rig = new();
@@ -1353,7 +1353,7 @@ public sealed class RunnerTests
             rig.Watch.Status.Current.Brake);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task End_TakesTheLastResultsCostIntoTheLedger_AndARateLimitLeavesTheBrakeHolding()
     {
         using Rig rig = new();
@@ -1382,7 +1382,7 @@ public sealed class RunnerTests
         Assert.Single(rig.Calls());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_AddsTheLedgerEntryWhileTheRunGoes_AndARunWithoutAResultKeepsNoCost()
     {
         using Rig rig = new();
@@ -1405,7 +1405,7 @@ public sealed class RunnerTests
 
     // --- job 428: the update lock -----------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task FailedCheck_StartsNoClaude_AndTakesNoLock_AndTheNextPollRunsTheSameHead()
     {
         using Rig rig = new();
@@ -1432,7 +1432,7 @@ public sealed class RunnerTests
         Assert.Equal("review", rig.Watch.Status.Current.Runs["claude/Alpha-1"].Request);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task UpdateLock_IsHeldWithTheMarkerWhileTheRunGoes_AndGoneWhenItEnds()
     {
         using Rig rig = new();
@@ -1456,7 +1456,7 @@ public sealed class RunnerTests
         Assert.Null(rig.Watch.Status.Current.UpdateLock);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task UpdateLock_HeldByTheUpdater_StartsNothing_LeavesItAlone_AndTheNextPickRunsOnceItIsGone()
     {
         using Rig rig = new();
@@ -1487,7 +1487,7 @@ public sealed class RunnerTests
         Assert.False(Directory.Exists(rig.Lock.Path));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task UpdateLock_IsTouchedEveryTenMinutesOfTheRunnersClock()
     {
         // A run timeout past the 80 min the clock moves, so the run is still going at every check.
@@ -1513,7 +1513,7 @@ public sealed class RunnerTests
         Assert.False(Directory.Exists(rig.Lock.Path));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("link-to-a-folder-with-the-marker")]
     [InlineData("dangling-link")]
     [InlineData("file")]
@@ -1563,7 +1563,7 @@ public sealed class RunnerTests
 
     // --- job 442: a failure after the process started kills the run ----------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_ThatFailsAfterTheProcessStarted_KillsIt_ReleasesTheLock_AndRecordsRunFailed()
     {
         Rig? rigRef = null;
@@ -1588,7 +1588,7 @@ public sealed class RunnerTests
         Assert.Empty(rig.Watch.Ledger.Entries);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Start_AfterAFailedStart_RunsTheSamePickToItsEnd()
     {
         Rig? rigRef = null;
@@ -1620,7 +1620,7 @@ public sealed class RunnerTests
         Assert.NotNull(Assert.Single(rig.Watch.Ledger.Entries).EndedAt);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("always")]
     [InlineData("once")]
     public async Task Start_WhoseStatusWriteThrows_KillsTheRun_NeverThrows_AndEndsTheLedgerEntry(string how)
@@ -1660,7 +1660,7 @@ public sealed class RunnerTests
 
     // --- job 444: every non-fatal write error is caught ---------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Run_WhoseLedgerWritesAlwaysThrow_EndsNormally_ReleasesTheLock_AndTheNextRunGoes()
     {
         using Rig rig = new();
@@ -1685,7 +1685,7 @@ public sealed class RunnerTests
 
     // --- job 443: a kill stops the output reads ----------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Timeout_WithAnOrphanHoldingThePipes_EndsTheRun_ReleasesTheLock_AndTheNextRunGoes()
     {
         using Rig rig = new(TimeSpan.FromSeconds(60));
@@ -1720,7 +1720,7 @@ public sealed class RunnerTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Stop_WithAnOrphanHoldingThePipes_Returns_AndRecordsStopped()
     {
         using Rig rig = new();
@@ -1748,7 +1748,7 @@ public sealed class RunnerTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Flood_WithAnOrphanHoldingThePipes_EndsAsOutputTooLarge()
     {
         using Rig rig = new();
@@ -1772,7 +1772,7 @@ public sealed class RunnerTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Exit_WithAnOrphanHoldingThePipes_IsEndedByTheTimeout()
     {
         using Rig rig = new(TimeSpan.FromSeconds(60));
@@ -1801,7 +1801,7 @@ public sealed class RunnerTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Timeout_WithAnOrphanAndAnAuthTextOnStderr_IsNoNeedsLogin()
     {
         using Rig rig = new(TimeSpan.FromSeconds(60));
@@ -1827,7 +1827,7 @@ public sealed class RunnerTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task StopAndDispose_AfterTheRunEnded_DoNotThrow()
     {
         using Rig rig = new();
@@ -1846,7 +1846,7 @@ public sealed class RunnerTests
     /// <summary>Waits until the grandchild of <c>#orphan</c> has written its pid and returns it.</summary>
     // --- job 504: the reason ------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(null, false, true)]
     [InlineData("review", false, true)]
     [InlineData("merge", false, false)]
@@ -1874,7 +1874,7 @@ public sealed class RunnerTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Reason_OfAResultThatIsNoValidText_IsNull_AndTheRunEndsAsUsual()
     {
         using Rig rig = new();
@@ -1889,7 +1889,7 @@ public sealed class RunnerTests
         Assert.Equal(RunStatus.Ok, run.Result);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Reason_IsKeptForThe20NewestRunsOnly()
     {
         using Rig rig = new();
@@ -1911,7 +1911,7 @@ public sealed class RunnerTests
         Assert.Null(runs["claude/Alpha-120"].Reason);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Retried_IsSetByARetry_KeptForTheHead_AndGoneForANewHead()
     {
         using Rig rig = new();

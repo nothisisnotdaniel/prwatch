@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 
 namespace PRWatch;
 
@@ -39,7 +41,8 @@ internal enum PrivateKeyRead
 /// descriptor that it is a real folder of the current user with mode <c>0700</c>; files are opened, made, replaced and
 /// removed relative to that descriptor. A file must be a regular one of the current user with mode <c>0600</c>, checked
 /// on its descriptor. <see cref="ReadKey"/> alone reads a file that PRWatch didn't make, outside that folder, and says
-/// why it refused one. macOS and Linux glibc x64/arm64 only; elsewhere everything is refused.</summary>
+/// why it refused one. macOS and Linux glibc x64/arm64; on Windows <see cref="WindowsFiles"/> asks for the owner and
+/// the access list instead of the mode, and <see cref="ReadKey"/> refuses. Elsewhere everything is refused.</summary>
 internal static class PrivateFolder
 {
     private const int TypeMask = 0xF000;
@@ -80,7 +83,12 @@ internal static class PrivateFolder
     public static bool MakeOrCheck(string folder)
     {
         ArgumentNullException.ThrowIfNull(folder);
-        if (!Flags.Supported || OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsFiles.MakeOrCheckFolder(folder);
+        }
+
+        if (!Flags.Supported)
         {
             return false;
         }
@@ -101,7 +109,7 @@ internal static class PrivateFolder
 
     /// <summary>False only when there is truly no entry at <c>&lt;folder&gt;/&lt;name&gt;</c>, whatever the folder's
     /// mode and also when the folder is a link. The entry itself is never followed, so a dangling link is
-    /// one.</summary>
+    /// one. Where these calls don't exist, as on Windows, the answer is always false.</summary>
     public static bool HasEntry(string folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
@@ -122,11 +130,37 @@ internal static class PrivateFolder
     public static PrivateEntry Read(string folder, string name, int max, out byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(folder);
+        if (OperatingSystem.IsWindows())
+        {
+            return ReadOnWindows(folder, name, max, out bytes);
+        }
+
         byte[] read = [];
         PrivateEntry entry = !IsName(name) || max < 0
             ? PrivateEntry.Refused
             : InFolder(folder, descriptor => ReadIn(descriptor, name, max, out read), PrivateEntry.Refused);
         bytes = entry == PrivateEntry.Read ? read : [];
+        return entry;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static PrivateEntry ReadOnWindows(string folder, string name, int max, out byte[] bytes)
+    {
+        bytes = [];
+        using SafeFileHandle? opened = max < 0 ? null : WindowsFiles.OpenPrivateFolder(folder);
+        if (opened is null)
+        {
+            return PrivateEntry.Refused;
+        }
+
+        PrivateEntry entry = WindowsFiles.ReadIn(opened, name, max, mustBePrivate: true, out byte[] read);
+        if (read.Length > max)
+        {
+            CryptographicOperations.ZeroMemory(read);
+            return PrivateEntry.Refused;
+        }
+
+        bytes = read;
         return entry;
     }
 
@@ -224,15 +258,28 @@ internal static class PrivateFolder
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(bytes);
+        if (OperatingSystem.IsWindows())
+        {
+            using SafeFileHandle? opened = WindowsFiles.OpenPrivateFolder(folder);
+            return opened is not null && WindowsFiles.CreateIn(opened, name, bytes);
+        }
+
         return IsName(name) && InFolder(folder, descriptor => CreateIn(descriptor, name, bytes), refused: false);
     }
 
     /// <summary>Puts a new file with mode <c>0600</c> in the place of whatever <paramref name="name"/> is, a link
-    /// included, without following it.</summary>
+    /// included, without following it. On Windows a link or a file that isn't private stays, and the answer is
+    /// false.</summary>
     public static bool Replace(string folder, string name, byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(bytes);
+        if (OperatingSystem.IsWindows())
+        {
+            using SafeFileHandle? opened = WindowsFiles.OpenPrivateFolder(folder);
+            return opened is not null && WindowsFiles.ReplaceIn(opened, name, bytes);
+        }
+
         if (!IsName(name))
         {
             return false;
@@ -261,6 +308,12 @@ internal static class PrivateFolder
     public static bool Delete(string folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);
+        if (OperatingSystem.IsWindows())
+        {
+            using SafeFileHandle? opened = WindowsFiles.OpenPrivateFolder(folder);
+            return opened is not null && WindowsFiles.DeleteIn(opened, name);
+        }
+
         return IsName(name) && InFolder(folder,
             descriptor => UnlinkAt(descriptor, name, 0) == 0 || Marshal.GetLastPInvokeError() == Enoent,
             refused: false);

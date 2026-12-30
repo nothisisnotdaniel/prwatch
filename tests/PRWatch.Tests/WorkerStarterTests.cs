@@ -37,7 +37,7 @@ public sealed class WorkerStarterTests : IDisposable
         waits.Dispose();
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task NoWorker_BeforeThePageServerListens()
     {
         await starter.StartAsync(CancellationToken.None);
@@ -50,7 +50,7 @@ public sealed class WorkerStarterTests : IDisposable
         await StopAsync(run);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task EveryExit_DoublesTheWait_UpToAMinute()
     {
         await Begin();
@@ -70,7 +70,7 @@ public sealed class WorkerStarterTests : IDisposable
         await StopAsync(run);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task AWorkerThatCantBeStarted_IsTriedAgain()
     {
         canStart = false;
@@ -84,7 +84,7 @@ public sealed class WorkerStarterTests : IDisposable
         await StopAsync(NextRun());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(59, 4)]
     [InlineData(60, 1)]
     public async Task AMinuteConnected_StartsTheWaitsAnew(int connectedSeconds, int nextWait)
@@ -110,7 +110,7 @@ public sealed class WorkerStarterTests : IDisposable
         await StopAsync(null);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Stop_AsksTheWorker_AndStartsNoOther()
     {
         await Begin();
@@ -124,7 +124,7 @@ public sealed class WorkerStarterTests : IDisposable
         Assert.Empty(runs);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Stop_KillsAWorkerThatDoesNotEnd_InUnderTenSeconds()
     {
         await Begin();
@@ -144,7 +144,7 @@ public sealed class WorkerStarterTests : IDisposable
         Assert.Empty(runs);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Stop_DuringAWait_StartsNoOther()
     {
         await Begin();

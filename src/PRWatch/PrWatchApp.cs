@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.Extensions.Configuration.CommandLine;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using PRWatch.Link;
 using PRWatch.Page;
 
@@ -47,6 +48,9 @@ internal static class PrWatchApp
 
     public const string RemoteWorkersNeedHostText =
         "--RemoteWorkers needs --TailnetHost, the name that the workers connect to.";
+
+    public const string NoRemoteWorkersOnWindowsText =
+        "--RemoteWorkers doesn't work on Windows yet: the page serves only this PC.";
 
     /// <summary>The page server's version: this assembly's informational version (<c>dev</c> without
     /// <c>-p:Version</c>), never RoomKit's.</summary>
@@ -106,6 +110,13 @@ internal static class PrWatchApp
             return;
         }
 
+        services.Services.TryAddSingleton(HostSystem.Current);
+        if (remote && OperatingSystem.IsWindows())
+        {
+            Refuse(NoRemoteWorkersOnWindowsText);
+            return;
+        }
+
         if (remote)
         {
             AddRemoteWorkers(services.Services, configuration);
@@ -131,7 +142,7 @@ internal static class PrWatchApp
             return;
         }
 
-        RemoteRoute.MapWithout(routes);
+        RemoteRoute.MapWithout(routes, routes.App.Services.GetRequiredService<HostSystem>());
         WorkerRoute.Map(routes, Options.DefaultPort, Version ?? "");
     }
 

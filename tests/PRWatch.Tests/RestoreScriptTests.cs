@@ -10,6 +10,7 @@ namespace PRWatch.Tests;
 /// script reads the keychain and uses BSD <c>stat</c>). After a successful restore the script checks the restored
 /// RoomKit package against <c>roomkit.sha256</c>; the fake <c>dotnet</c> "restores" the bytes of
 /// <c>package-bytes</c> (when present) into the NuGet packages folder.</summary>
+[SupportedOSPlatform("macos")]
 public sealed class RestoreScriptTests : IDisposable
 {
     private const string User = "octo-user";
@@ -81,26 +82,16 @@ public sealed class RestoreScriptTests : IDisposable
         Directory.Delete(folder, recursive: true);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Script_IsExecutable_AndNotARoomKitCopy()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         Assert.Equal(Executable, File.GetUnixFileMode(RepoFiles.PathOf("scripts/restore.sh")));
         Assert.DoesNotContain("roomkit:app-begin", RepoFiles.Read("scripts/restore.sh"), StringComparison.Ordinal);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void Keychain_SetsTheCredentialOnlyForOneDotnetRestore_InTheRepoRoot_AndPassesItsExitCode()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
         File.WriteAllText(Path.Combine(folder, "dotnet-exit"), "3\n");
 
@@ -117,14 +108,9 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void File_IsUsed_WhenTheKeychainHasNoItem()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteTokenFile(User + ":" + Token + "\n", UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         (int code, string stdout, string stderr) = RunScript([]);
@@ -135,14 +121,9 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void File_WithoutFinalNewline_IsUsed()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteTokenFile(User + ":" + Token, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         (int code, string stdout, string stderr) = RunScript([]);
@@ -153,14 +134,9 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void NoTokenAnywhere_FailsWithoutRunningDotnet()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         (int code, _, string stderr) = RunScript([]);
 
         Assert.Equal(1, code);
@@ -169,25 +145,15 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.False(File.Exists(dotnetLog));
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void DeniedKeychainPrompt_FailsWithoutRunningDotnet_AndDoesNotFallBackToTheFile()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         AssertFailedKeychainRead("deny", 51);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void LockedKeychain_FailsWithoutRunningDotnet_AndDoesNotFallBackToTheFile()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         AssertFailedKeychainRead("locked", 36);
     }
 
@@ -217,7 +183,7 @@ public sealed class RestoreScriptTests : IDisposable
             File.ReadAllLines(securityLog));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Readme_SaysTheRestoreNeedsAGuiSession()
     {
         string[] lines = RepoFiles.Read("README.md").Split('\n');
@@ -230,7 +196,7 @@ public sealed class RestoreScriptTests : IDisposable
             line => line.Contains("GUI session", StringComparison.Ordinal) && line.Contains("SSH", StringComparison.Ordinal));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Script_ShowsTheAddCommandWithAPrompt_AndWarnsAboutTheFile()
     {
         string text = RepoFiles.Read("scripts/restore.sh");
@@ -249,7 +215,7 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.Contains(header, line => line.Contains("did not hand it out", StringComparison.Ordinal));
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("group-readable")]
     [InlineData("symlink")]
     [InlineData("no-colon")]
@@ -259,11 +225,6 @@ public sealed class RestoreScriptTests : IDisposable
     [InlineData("empty")]
     public void TokenFile_Refused_FailsWithoutRunningDotnet(string scene)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         UnixFileMode privateFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         switch (scene)
         {
@@ -306,7 +267,7 @@ public sealed class RestoreScriptTests : IDisposable
         }
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData(User, "ghp_a;Password=b")]
     [InlineData(User, "")]
     [InlineData("octo user", Token)]
@@ -314,11 +275,6 @@ public sealed class RestoreScriptTests : IDisposable
     [InlineData("", Token)]
     public void RefusedValues_FailWithoutRunningDotnet(string user, string token)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(user, token);
 
         (int code, string stdout, string stderr) = RunScript([]);
@@ -331,14 +287,9 @@ public sealed class RestoreScriptTests : IDisposable
         }
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void GloballyExportedVariable_IsWarnedAbout_AndTheStoredTokenIsUsed()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
 
         (int code, _, string stderr) = RunScript([], new() { ["NuGetPackageSourceCredentials_github"] = "Username=old;Password=old" });
@@ -348,14 +299,9 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.Contains("cred: Username=" + User + ";Password=" + Token, File.ReadAllLines(dotnetLog));
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void MatchingPackage_PassesTheCheck()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
 
         (int code, string stdout, string stderr) = RunScript([]);
@@ -366,14 +312,9 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void DifferentBytes_FailWith4_AndRemoveOnlyThatVersionFolder()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
         File.WriteAllBytes(packageBytes, "tampered bytes"u8.ToArray());
         string sibling = Path.Combine(DefaultPackages, "roomkit", "9.9.9");
@@ -389,18 +330,13 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("other-version")]
     [InlineData("missing")]
     [InlineData("two-lines")]
     [InlineData("one-field")]
     public void BadHashFile_FailsWith4_AndRemovesTheVersionFolder(string scene)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
         string hashFile = Path.Combine(repo, "roomkit.sha256");
         string hash = HashOf(PackageBytes);
@@ -428,14 +364,9 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void NoRestoredPackage_FailsWith4()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
         File.Delete(packageBytes);
 
@@ -446,17 +377,12 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("file")]
     [InlineData("folder")]
     [InlineData("matching-folder")]
     public void SymlinkedPackage_FailsWith4_AndTheTargetIsNotTouched(string scene)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
         File.Delete(packageBytes);
         string outside = Path.Combine(folder, "outside");
@@ -491,14 +417,9 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void NoPin_FailsWith4_AndDeletesNothing()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
         WriteCsproj("    <PackageReference Include=\"RoomKit\" Version=\"" + Version + "\" />\n");
         File.WriteAllBytes(packageBytes, "tampered bytes"u8.ToArray());
@@ -511,14 +432,9 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public void FailedRestore_PassesItsCode_WithoutTheCheck()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
         File.WriteAllText(Path.Combine(folder, "dotnet-exit"), "3\n");
         string versionFolder = Path.Combine(DefaultPackages, "roomkit", Version);
@@ -533,16 +449,11 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData(true)]
     [InlineData(false)]
     public void NuGetPackagesVariable_IsWhereTheCheckReadsAndDeletes(bool matching)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         WriteKeychain(User, Token);
         if (!matching)
         {
@@ -572,7 +483,7 @@ public sealed class RestoreScriptTests : IDisposable
         Assert.DoesNotContain(Token, stdout + stderr, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void Script_HeaderDescribesTheCheck()
     {
         string[] header = RepoFiles.Read("scripts/restore.sh").Split('\n').TakeWhile(line => line.StartsWith('#')).ToArray();

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 
 namespace PRWatch.Tests;
@@ -11,6 +12,7 @@ namespace PRWatch.Tests;
 /// has its own rig and temp folder; the hook acts only on its own rig's root, so polls of other tests running at
 /// the same time pass through, and it is reset to null in <c>finally</c>.</summary>
 [Collection("ActiveJobsHook")]
+[UnsupportedOSPlatform("windows")]
 public sealed class ActiveJobsNoFollowTests
 {
     private const string ActiveAlpha = "{\"project\":\"Alpha\",\"stage\":\"build\"}";
@@ -27,14 +29,9 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- AC-2: a normal active job still skips its project ---------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task ActiveJob_WithoutASwap_SkipsItsProject()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Job("1-a", ActiveAlpha);
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
@@ -47,14 +44,9 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-3: a readable job that is not active lets the PR start -----------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task DoneJob_LetsThePrStart()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"done\"}");
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
@@ -66,14 +58,9 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-5: the job folder swapped for a link after the listing fails closed -----------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task JobFolder_SwappedForALinkAfterTheListing_FailsClosed()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"done\"}");
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
@@ -107,14 +94,9 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-5, AC-6: the factory/jobs folder swapped for a link after the listing fails closed ---
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task JobsFolder_SwappedForALinkAfterTheListing_FailsClosed()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Job("1-a", "{\"project\":\"Alpha\",\"stage\":\"done\"}");
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
@@ -148,16 +130,11 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-1: a linked state.json makes the project busy, whatever its target says -------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.UnixFiles)]
     [InlineData("active-alpha")]
     [InlineData("done-beta")]
     public async Task StateJson_ALink_FailsClosed(string target)
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
         string outside = Path.Combine(rig.Folder, "outside-state.json");
@@ -173,18 +150,13 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-2, AC-5: an unreadable state.json makes the project busy -----------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.UnixFiles)]
     [InlineData("fifo")]
     [InlineData("folder")]
     [InlineData("dangling-link")]
     [InlineData("too-large")]
     public async Task StateJson_Unreadable_FailsClosed(string kind)
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
         Unreadable(rig.Root, "9-f", kind);
@@ -196,14 +168,9 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-5: a job folder listed as a link fails closed ----------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task JobFolder_ListedAsALink_FailsClosed()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
         string outside = Path.Combine(rig.Folder, "outside-job");
@@ -219,14 +186,9 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-6: a linked factory/jobs folder fails closed, a missing one makes nothing active ------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task JobsFolder_ALink_FailsClosed()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
         string jobs = Path.Combine(rig.Root, "factory", "jobs");
@@ -245,14 +207,9 @@ public sealed class ActiveJobsNoFollowTests
         AssertBusy(rig);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task JobsFolder_Missing_MakesNothingActive()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
         string jobs = Path.Combine(rig.Root, "factory", "jobs");
@@ -268,14 +225,9 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-7: a job folder with no state.json stays ignored --------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task JobFolder_WithoutStateJson_IsIgnored()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
         Directory.CreateDirectory(Path.Combine(rig.Root, "factory", "jobs", "9-empty"));
@@ -287,16 +239,11 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-5: a pr project with an unreadable job keeps its PRs but starts no release PR ---------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.UnixFiles)]
     [InlineData(false)]
     [InlineData(true)]
     public async Task PrProject_WithAnUnreadableJob_StartsOnlyItsNormalPrs(bool release)
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.Projects("{\"Alpha\":{\"merge\":\"pr\"}}");
         Unreadable(rig.Root, "9-f", "dangling-link");
@@ -326,14 +273,9 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 AC-8: fail closed acts per root ----------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task UnreadableJob_InTheGameRoot_LeavesTheClaudeRootAlone()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.AddGame();
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
@@ -351,14 +293,9 @@ public sealed class ActiveJobsNoFollowTests
         Assert.Equal(("claude", "Alpha", 1), (call.Root, call.Project, call.Number));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public async Task UnreadableJob_InTheClaudeRoot_LeavesTheGameRootAlone()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         using WatcherRig rig = new();
         rig.AddGame();
         rig.Output([WatcherRig.Pr("Alpha", 1)]);
@@ -377,12 +314,12 @@ public sealed class ActiveJobsNoFollowTests
 
     // --- 954 round 3: a folder that cannot be searched or listed fails closed ------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.UnixFiles)]
     [InlineData("job-folder")]
     [InlineData("jobs-folder")]
     public async Task Folder_WithoutPermissions_FailsClosed(string which)
     {
-        if (!FolderHandleWriter.IsSupported || OperatingSystem.IsWindows() || Geteuid() == 0)
+        if (Geteuid() == 0)
         {
             return;
         }

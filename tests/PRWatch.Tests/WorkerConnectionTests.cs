@@ -51,7 +51,7 @@ public sealed class WorkerConnectionTests : IDisposable
 
     // --- who may connect -------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task WorkerRoute_WithoutTheToken_Is401()
     {
         using HttpClient bare = factory.CreateClient();
@@ -62,7 +62,7 @@ public sealed class WorkerConnectionTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => ConnectAsync(token: "wrong"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData("127.0.0.1:8101", "http://127.0.0.1:8101")]
     [InlineData("127.0.0.1:8101", "null")]
     [InlineData("localhost:8101", null)]
@@ -75,7 +75,7 @@ public sealed class WorkerConnectionTests : IDisposable
         Assert.Equal("{\"error\":\"forbidden\"}", body);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData("evil.example")]
     [InlineData("127.0.0.1:8100")]
     public async Task WorkerRoute_UnderAForeignHost_Is421(string host)
@@ -86,7 +86,7 @@ public sealed class WorkerConnectionTests : IDisposable
         Assert.Equal("{\"error\":\"bad_host\"}", body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task WorkerRoute_WithoutAWebSocket_Is400()
     {
         (HttpStatusCode status, string body) = await GetWorkerRoute("127.0.0.1:8101", origin: null);
@@ -95,7 +95,7 @@ public sealed class WorkerConnectionTests : IDisposable
         Assert.Equal("{\"error\":\"no_websocket\"}", body);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData("0.0.1")]
     [InlineData("")]
     [InlineData(null)]
@@ -105,7 +105,7 @@ public sealed class WorkerConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await Code(PrWatchApp.StatusRoute));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task ASecondWorker_Is409_UntilTheFirstHasGone()
     {
         using WebSocket first = await ConnectAsync();
@@ -119,7 +119,7 @@ public sealed class WorkerConnectionTests : IDisposable
 
     // --- without a worker ------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task WithoutAWorker_EveryRouteOfTheWorker_Is503_AndNothingIsKept()
     {
         foreach (string route in StateRoutes)
@@ -140,7 +140,7 @@ public sealed class WorkerConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, status.StatusCode);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task WithoutAWorker_ThePagesOwnRoutes_AnswerAsBefore()
     {
         foreach (string route in new[] { "/", "/health", PrWatchApp.UpdateResultRoute, "/api/update", "/api/push" })
@@ -152,7 +152,7 @@ public sealed class WorkerConnectionTests : IDisposable
 
     // --- without an answer -----------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task AChangeWithoutAnAnswer_Is504AfterTenSeconds_AndIsNeverSentAgain()
     {
         using WebSocket worker = await ConnectAsync();
@@ -180,7 +180,7 @@ public sealed class WorkerConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, status.StatusCode);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AnEndedConnection_EndsTheWaitingCalls(bool closed)
@@ -221,7 +221,7 @@ public sealed class WorkerConnectionTests : IDisposable
         };
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [MemberData(nameof(BadMessages))]
     public async Task ABadMessage_ClosesTheConnection(string kind, WebSocketCloseStatus status)
     {
@@ -246,7 +246,7 @@ public sealed class WorkerConnectionTests : IDisposable
         Assert.Equal(status, end.CloseStatus);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task AMessageOfTheLargestSize_IsRead()
     {
         using FakeSocket socket = new();
@@ -259,7 +259,7 @@ public sealed class WorkerConnectionTests : IDisposable
 
     // --- the worker's own end --------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task TheWorkersEnd_AnswersEachCall_AndConnectsAgainAfterAnEndedConnection()
     {
         FakeWorker worker = new();
@@ -311,7 +311,7 @@ public sealed class WorkerConnectionTests : IDisposable
         await serving.WaitAsync(WatcherRig.Bound);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData(false, WebSocketCloseStatus.InvalidPayloadData)]
     [InlineData(true, WebSocketCloseStatus.MessageTooBig)]
     public async Task TheWorkersEnd_ClosesAfterABadMessage_AndConnectsAgain(bool tooLarge, WebSocketCloseStatus status)
@@ -351,7 +351,7 @@ public sealed class WorkerConnectionTests : IDisposable
         await serving.WaitAsync(WatcherRig.Bound);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task TheWorkersEnd_WithoutAToken_WaitsAndAsksNobody()
     {
         int opened = 0;

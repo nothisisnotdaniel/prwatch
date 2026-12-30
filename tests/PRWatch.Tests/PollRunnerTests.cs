@@ -14,7 +14,7 @@ public sealed class PollRunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(timeout.IsCancellationRequested), "the poll timeout to fire");
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task CleanExit_ThenTimeout_CountsAsASuccessfulPoll()
     {
         using WatcherRig rig = new(timeout: OneSecond, pollOnClock: true, afterExit: FireTimeout);
@@ -29,7 +29,7 @@ public sealed class PollRunnerTests
         Assert.Equal(1, pr.Number);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task NonZeroExit_ThenTimeout_GivesPollFailed()
     {
         using WatcherRig rig = new(timeout: OneSecond, pollOnClock: true, afterExit: FireTimeout);
@@ -42,7 +42,7 @@ public sealed class PollRunnerTests
         Assert.Null(rig.Status.Current.LastPoll);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task TimeoutWhileRunning_StillGivesPollTimeout_AndKillsTheTree()
     {
         using WatcherRig rig = new(timeout: OneSecond, pollOnClock: true);
@@ -59,7 +59,7 @@ public sealed class PollRunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the poll to exit");
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task CallerCancel_WhileRunning_KillsThePoll_AndThrows()
     {
         using WatcherRig rig = new(pollOnClock: true);
@@ -75,7 +75,7 @@ public sealed class PollRunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the poll to exit");
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task CallerCancel_AfterACleanExit_Throws()
     {
         using CancellationTokenSource caller = new();
@@ -100,7 +100,7 @@ public sealed class PollRunnerTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task CleanExit_ThenTimeout_NeverKills()
     {
         Kills kills = new();
@@ -117,7 +117,7 @@ public sealed class PollRunnerTests
         Assert.Equal(1, pr.Number);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task CleanExit_ThenCallerCancel_NeverKills_AndThrows()
     {
         Kills kills = new();
@@ -131,7 +131,7 @@ public sealed class PollRunnerTests
         Assert.Single(rig.Calls());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task NonZeroExit_ThenTimeout_NeverKills()
     {
         Kills kills = new();
@@ -146,7 +146,7 @@ public sealed class PollRunnerTests
         Assert.Null(rig.Status.Current.LastPoll);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task TimeoutWhileRunning_Kills()
     {
         Kills kills = new();
@@ -164,7 +164,7 @@ public sealed class PollRunnerTests
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the poll to exit");
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task CallerCancelWhileRunning_Kills()
     {
         Kills kills = new();

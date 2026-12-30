@@ -47,8 +47,12 @@ internal static class RequestErrors
     /// <summary>The signing key or its folder is there but is a link, the wrong kind or holds no key.</summary>
     public const string KeyInvalid = "key_invalid";
 
+    /// <summary>The worker runs on Windows, where reviews and actions aren't built yet.</summary>
+    public const string NotOnWindows = "not_on_windows";
+
     public static readonly string[] All =
     [
         Invalid, RootNotReady, UnknownPr, Stale, BaseRefused, WriteFailed, RemoteTap, KeyNotPrivate, KeyInvalid,
+        NotOnWindows,
     ];
 }

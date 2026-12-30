@@ -63,7 +63,7 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
     }
 
     /// <summary>AC-1, AC-4, AC-5, AC-15.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AWorker_PairsByItsCode_IsShown_AndComesBackAfterABreak()
     {
         int port = await StartPageAsync();
@@ -134,7 +134,7 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
     }
 
     /// <summary>AC-2: over HTTPS, a key the page server doesn't know.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AnUnknownKey_IsRefused()
     {
         using TlsFront front = new(await StartPageAsync());
@@ -151,7 +151,7 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
     }
 
     /// <summary>AC-2, AC-7: the worker ends the connection before it has sent a byte of a request.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("unknown authority")]
     [InlineData("expired")]
     [InlineData("other name")]
@@ -169,7 +169,7 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
 
     /// <summary>The positive control of <see cref="AWrongCertificate_IsRefused_BeforeARequest"/>: with the right
     /// certificate the request arrives.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ARightCertificate_LetsTheRequestThrough()
     {
         using TlsFront front = new(target: null);
@@ -182,7 +182,7 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
     }
 
     /// <summary>AC-6.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(PrWatchApp.RemoteWorkersNeedHostText, "--RemoteWorkers", "true")]
     [InlineData(PrWatchApp.BadRemoteWorkersText, "--RemoteWorkers", "maybe", "--TailnetHost", TlsFront.Host)]
     public async Task ABadStart_IsRefusedWithAFixedText(string text, params string[] args)

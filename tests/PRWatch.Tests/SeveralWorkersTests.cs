@@ -94,7 +94,7 @@ public sealed partial class RemoteWorkerTests
     // --- each request reaches its own machine ------------------------------------------------------
 
     /// <summary>AC-1, AC-2.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task TwoMachines_ShowTheirOwnProjects_AndEachRequestReachesOnlyItsOwn()
     {
         SaveBoth();
@@ -141,7 +141,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-7: with one paired machine the query may be left out.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task OneMachine_IsMeantWithAndWithoutItsId()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
@@ -165,7 +165,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>The id is the SHA-256 of the public key's bytes in lower-case hex.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public void TheId_IsTheHashOfThePublicKeysBytes()
     {
         byte[] bytes = Convert.FromBase64String(RemoteKeys.PublicText(key));
@@ -175,7 +175,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-8: with several paired, one of them connected.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ARequestThatNamesNoPairedMachine_ReachesNoWorker()
     {
         SaveBoth();
@@ -209,7 +209,7 @@ public sealed partial class RemoteWorkerTests
 
     /// <summary>AC-9: one machine's answer is held while the other is used; an unreadable one ends only its own
     /// connection.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ASlowOrBrokenMachine_ChangesNothingForTheOther()
     {
         SaveBoth();
@@ -240,7 +240,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-9: its last state and time stay; nothing goes to the other machine or is kept for later.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AMachineThatIsAway_ShowsItsLastState_AndItsTapsGoNowhere()
     {
         SaveBoth();
@@ -274,7 +274,7 @@ public sealed partial class RemoteWorkerTests
     // --- all off -----------------------------------------------------------------------------------
 
     /// <summary>AC-3, AC-10: one machine each that answers, is away, stays silent and can't save.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AllOff_StopsEveryConnectedMachine_AndNamesTheOthers()
     {
         using ECDsa silentKey = RemoteKeys.Create();
@@ -318,7 +318,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>The new routes need the token and a known host, as every <c>POST</c> route does.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(PrWatchApp.AllOffRoute)]
     [InlineData(PrWatchApp.RemoveWorkerRoute)]
     public async Task TheNewRoutes_NeedTheTokenAndAKnownHost(string route)
@@ -339,7 +339,7 @@ public sealed partial class RemoteWorkerTests
     // --- remove ------------------------------------------------------------------------------------
 
     /// <summary>AC-4, AC-11.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ARemovedMachine_ConnectsAgainOnlyAfterPairing()
     {
         SaveBoth();
@@ -370,7 +370,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-11: the wait for a tap ends without an answer, and a late state brings nothing back.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task Remove_EndsAWaitingTap_AndALateStateBringsNothingBack()
     {
         SaveBoth();
@@ -397,7 +397,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-11: a state answer held at its machine while that is removed.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task Remove_DuringAHeldStateAnswer_KeepsNoState()
     {
         SaveBoth();
@@ -423,7 +423,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-11: a machine that got its place but wasn't told yet that it is accepted.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task Remove_DuringAHandshake_EndsIt()
     {
         RemoteWorkers workers = new(factory.Clock);
@@ -443,7 +443,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-11: the running pairing ends, whichever machine is removed.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task Remove_EndsARunningPairing()
     {
         SaveBoth();
@@ -458,7 +458,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-11: a list that can't be read or saved changes nothing.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("broken", RemoteErrors.WorkersUnknown)]
     [InlineData("no space", RemoteErrors.NotSaved)]
     public async Task Remove_WithoutAUsableList_ChangesNothing(string how, string error)
@@ -483,7 +483,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-11: the codes and bodies of the route; the connected machine stays.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task TheRemoveRoute_RefusesABadBody_AndAListThatCantBeRead()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
@@ -509,7 +509,7 @@ public sealed partial class RemoteWorkerTests
     // --- names, the limit and versions ---------------------------------------------------------------
 
     /// <summary>AC-12: refused at the start, and again before saving.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task ANameOfAnotherMachine_IsRefused()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
@@ -535,7 +535,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-12: equal names of an older list both keep working.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task EqualNamesInTheList_KeepWorking()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"),
@@ -552,7 +552,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-13: the 20th is paired, the 21st refused, and all 20 are connected at once.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task TwentyMachines_ArePairedAndConnected_AndNoMore()
     {
         ECDsa[] keys = [.. Enumerable.Range(0, Pairings.MaxPaired).Select(_ => RemoteKeys.Create())];
@@ -593,7 +593,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-13: a list from before the limit is still read, and refuses a new key.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public void AListOf50Machines_IsStillRead()
     {
         KnownWorker[] many = [.. Enumerable.Range(0, 50).Select(index =>
@@ -612,7 +612,7 @@ public sealed partial class RemoteWorkerTests
     }
 
     /// <summary>AC-14: the time of the refusal is told for 2 minutes and connected machines stay.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public async Task AnotherVersion_IsToldFor2Minutes()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));

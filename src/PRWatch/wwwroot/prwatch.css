@@ -199,6 +199,10 @@
   background: var(--card);
 }
 
+.status-bar.windows {
+  overflow-wrap: anywhere;
+}
+
 .status-line,
 .status-root-polls {
   margin: 4px 0;
@@ -294,6 +298,7 @@ span.pr-link {
   color: var(--fg);
 }
 
+.no-reviews,
 .pr-meta,
 .pr-job,
 .pr-nits,

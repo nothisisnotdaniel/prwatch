@@ -25,14 +25,14 @@ public sealed class FakeJobPyTests : IDisposable
         Directory.Delete(folder, recursive: true);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void HoldDeadline_IsAtMostAMinute()
     {
         Assert.InRange(FakeJobPy.HoldSeconds, 1, 60);
         Assert.NotEqual(0, FakeJobPy.HoldExpiredExit);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task HeldPoll_NeverReleased_EndsAtItsDeadline_WithAFailureAndNoOutput()
     {
         FakeJobPy.Hold(root);
@@ -49,7 +49,7 @@ public sealed class FakeJobPyTests : IDisposable
         await stderr.WaitAsync(WatcherRig.Bound);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task HeldPoll_ReleasedBeforeItsDeadline_PrintsTheOutput()
     {
         FakeJobPy.Hold(root);

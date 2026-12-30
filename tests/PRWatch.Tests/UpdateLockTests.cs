@@ -18,7 +18,7 @@ public sealed class UpdateLockTests
 
     // --- AC-2: held for the whole run, for every result ----------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Updates)]
     [InlineData(RunStatus.Ok)]
     [InlineData(RunStatus.Error)]
     [InlineData(RunStatus.Timeout)]
@@ -96,7 +96,7 @@ public sealed class UpdateLockTests
 
     // --- AC-5: app start -----------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task AppStart_RemovesALockPRWatchLeftBehind()
     {
         using PrWatchFactory factory = new();
@@ -112,7 +112,7 @@ public sealed class UpdateLockTests
 
     // --- job 461: the marker names its owner -------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public void TryAcquire_WritesThePidAndStartTicksOfThisProcess_InAPrivateFolder()
     {
         string folder = NewFolder();
@@ -146,7 +146,7 @@ public sealed class UpdateLockTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task AppStart_WithALockOfALiveOtherProcess_LeavesIt_ShowsRun_AndStartsNoRun()
     {
         string folder = NewFolder();
@@ -183,7 +183,7 @@ public sealed class UpdateLockTests
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Updates)]
     [InlineData("exited")]
     [InlineData("reused-pid")]
     [InlineData("empty")]
@@ -241,7 +241,7 @@ public sealed class UpdateLockTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public void Release_OfALockOfALiveOtherProcess_ReturnsFalseAndLeavesIt_OfItsOwnLock_RemovesIt()
     {
         string folder = NewFolder();
@@ -272,7 +272,7 @@ public sealed class UpdateLockTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task Release_OfALockWithAnUnreadableOrDeadOwner_ReturnsFalse()
     {
         string folder = NewFolder();
@@ -296,7 +296,7 @@ public sealed class UpdateLockTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task AMarkerThatIsASymlink_IsNeverFollowedOrDeleted_ByReleaseOrReleaseLeftBehind()
     {
         string folder = NewFolder();
@@ -322,7 +322,7 @@ public sealed class UpdateLockTests
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Updates)]
     [InlineData("1 2\n", 1, 2L)]
     [InlineData("1 2", 1, 2L)]
     [InlineData("123 638000000000000000\n", 123, 638000000000000000L)]
@@ -331,7 +331,7 @@ public sealed class UpdateLockTests
         Assert.Equal(new UpdateLock.Owner(pid, ticks), UpdateLock.ParseOwner(Encoding.ASCII.GetBytes(text)));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Updates)]
     [InlineData("")]
     [InlineData("\n")]
     [InlineData("abc")]
@@ -351,7 +351,7 @@ public sealed class UpdateLockTests
         Assert.Null(UpdateLock.ParseOwner(Encoding.ASCII.GetBytes(text)));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Updates)]
     [InlineData("folder-without-marker")]
     [InlineData("link-to-a-folder-with-the-marker")]
     [InlineData("marker-that-is-a-link-to-a-dead-owner")]
@@ -405,7 +405,7 @@ public sealed class UpdateLockTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task AppStart_WithTheUpdatersLock_StartsNoRun()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-lock-" + Guid.NewGuid().ToString("N"));

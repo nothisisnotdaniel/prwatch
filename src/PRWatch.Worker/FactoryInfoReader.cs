@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace PRWatch;
@@ -22,7 +23,9 @@ internal static class FactoryInfoReader
         List<string> modes = [];
         Dictionary<string, string?> models = new(StringComparer.Ordinal);
         string? defaultMode = null;
-        string? text = SafeFileReader.ReadText(Path.Combine(root, "factory", "modes.json"), MaxModesBytes);
+        string? text = OperatingSystem.IsWindows()
+            ? ReadOnWindows(root)
+            : SafeFileReader.ReadText(Path.Combine(root, "factory", "modes.json"), MaxModesBytes);
         if (text is not null)
         {
             try
@@ -56,6 +59,13 @@ internal static class FactoryInfoReader
 
         modes.Sort(StringComparer.Ordinal);
         return new FactoryInfo(projects, modes, defaultMode, models);
+    }
+
+    /// <summary>The file read without following a link at <c>factory</c> or at the file.</summary>
+    private static string? ReadOnWindows(string root)
+    {
+        byte[]? bytes = FolderHandleWriter.ReadNoFollow(root, ["factory"], "modes.json", (int)MaxModesBytes);
+        return bytes is null || bytes.Length > MaxModesBytes ? null : Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
     }
 
     private static IEnumerable<JsonProperty> EnumerateModes(JsonElement all)

@@ -24,15 +24,10 @@ public sealed class ReadNoFollowTests
 
     // --- AC-1, AC-2, AC-6: the update lock reader ------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.UnixFiles)]
     [MemberData(nameof(Swaps))]
     public void UpdateLockMarker_SwappedBetweenCheckAndOpen_IsRefused(string swap)
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -71,15 +66,10 @@ public sealed class ReadNoFollowTests
 
     // --- AC-1, AC-2, AC-6: the state.json reader -------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.UnixFiles)]
     [MemberData(nameof(Swaps))]
     public void StateJson_SwappedBetweenCheckAndOpen_IsRefused(string swap)
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -120,14 +110,9 @@ public sealed class ReadNoFollowTests
 
     // --- AC-5: a name that is no regular file is never opened ------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public void FifoAtTheNameBeforeTheCheck_IsRefused_WithoutCallingTheHook()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -156,14 +141,9 @@ public sealed class ReadNoFollowTests
 
     // --- AC-7: with the hook null a regular file reads as before ----------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.UnixFiles)]
     public void RegularFile_WithTheHookNull_ReadsTheSameBytes_CappedAtMaxPlusOne()
     {
-        if (!FolderHandleWriter.IsSupported)
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {

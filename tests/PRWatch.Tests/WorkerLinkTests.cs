@@ -59,6 +59,7 @@ public sealed class WorkerLinkTests
             Settings = new Settings(),
             Ledger = [new LedgerEntry { StartedAt = DateTimeOffset.MaxValue }],
             Roots = new RootInfos { Claude = FactoryInfo.Empty, Game = FactoryInfo.Empty },
+            ReviewsUnavailable = false,
         };
 
         WorkerState back = AssertRoundTrip(state);
@@ -209,7 +210,7 @@ public sealed class WorkerLinkTests
 
     // --- AC-8: the real worker through the JSON form ---------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ReviewTapAndSettingsChange_ThroughJson_EndAsOverTheDirectLink()
     {
         IReadOnlyDictionary<string, string> direct = await TapAndChange(throughJson: false);
@@ -276,7 +277,7 @@ public sealed class WorkerLinkTests
 
     // --- AC-9: the worker checks every command itself --------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("over-cap")]
     [InlineData("malformed")]
     [InlineData("not-utf8")]
@@ -311,7 +312,7 @@ public sealed class WorkerLinkTests
         Assert.Null(status.Prs.Single().Request);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task RequestCalledDirectly_AtTheCap_IsAccepted()
     {
         using PrWatchFactory factory = CreateHost(out string root);
@@ -331,7 +332,7 @@ public sealed class WorkerLinkTests
         Assert.True(File.Exists(Path.Combine(root, "factory", "prs", "Alpha-1", RequestWriter.FileName)));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("over-cap", "")]
     [InlineData("malformed", "")]
     [InlineData("not-utf8", "")]
@@ -365,7 +366,7 @@ public sealed class WorkerLinkTests
 
     /// <summary>Job 1083, AC-5: a local body that names a path is refused, whatever its value and whatever is beside it, and
     /// changes nothing.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{\"claudePath\":null}")]
     [InlineData("{\"claudePath\":5,\"claudePath\":null}")]
     [InlineData("{\"pollMinutes\":9,\"claudePath\":\"/bin/sh\"}")]
@@ -406,7 +407,7 @@ public sealed class WorkerLinkTests
 
     /// <summary>Job 1083, AC-6: a change that nobody gave an origin counts as remote, as does a body over the cap or with
     /// invalid UTF-16 in it.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task AChangeWithoutAnOrigin_CountsAsRemote()
     {
         using PrWatchFactory factory = CreateHost(out _);
