@@ -3,10 +3,10 @@ using PRWatch.Link;
 
 namespace PRWatch;
 
-/// <summary>The command <c>devices</c>, the only way to trust or remove a device for Face ID and to set the page's address
-/// for it: the user runs it on the worker's machine. It reads the request that the worker left, shows the device with its
-/// code and asks. It needs no running worker and opens no connection. Every text is fixed but for names, addresses, dates
-/// and the code.</summary>
+/// <summary>The command <c>devices</c>, the only way to trust or remove a device for Face ID and to set the page's
+/// address for it: the user runs it on the worker's machine. It reads the request that the worker left, shows the
+/// device with its code and asks. It needs no running worker and opens no connection. Every text is fixed but for
+/// names, addresses, dates and the code.</summary>
 internal sealed class DevicesCommand
 {
     public const string Name = "devices";
@@ -30,9 +30,9 @@ internal sealed class DevicesCommand
         + "Each also takes --TokenFile <file>.";
 
     public const string UnreadableText =
-        "The list of devices can't be read: devices.json in the data folder is a link, has a wrong owner or mode, or isn't "
-        + "valid, or the folder itself isn't private. Nothing was changed. Correct or remove the file, on a Mac usually in "
-        + "~/Library/Application Support/PRWatch.";
+        "The list of devices can't be read: devices.json in the data folder is a link, has a wrong owner or "
+        + "mode, or isn't valid, or the folder itself isn't private. Nothing was changed. Correct or remove the "
+        + "file, on a Mac usually in ~/Library/Application Support/PRWatch.";
 
     public const string EmptyText = "No device is registered.";
 
@@ -60,12 +60,13 @@ internal sealed class DevicesCommand
         + "changed.";
 
     public const string NameTakenText =
-        "A device with this name is registered already. Remove it first, or register again with another name. Nothing was "
-        + "registered.";
+        "A device with this name is registered already. Remove it first, or register again with another name. "
+        + "Nothing was registered.";
 
     public const string AlreadyText = "This passkey is registered already. Nothing was changed.";
 
-    public const string TooManyText = "20 devices are registered, which is the most. Remove one first. Nothing was registered.";
+    public const string TooManyText =
+        "20 devices are registered, which is the most. Remove one first. Nothing was registered.";
 
     public const string NotSavedText = "The device can't be saved. Nothing was registered. Start again on the page.";
 
@@ -75,9 +76,11 @@ internal sealed class DevicesCommand
 
     public const string NotRemovedText = "The list can't be saved. Nothing was removed.";
 
-    public const string RemovedText = "Removed. The passkey stays on the device until you delete it there in the Passwords app.";
+    public const string RemovedText =
+        "Removed. The passkey stays on the device until you delete it there in the Passwords app.";
 
-    /// <summary>Under the list while no address is known, whatever the reason: the command it names says more.</summary>
+    /// <summary>Under the list while no address is known, whatever the reason: the command it names says
+    /// more.</summary>
     public const string ListNoAddressText =
         "The page's address isn't known, so no device can be registered. See: scripts/launch-agent.sh devices address";
 
@@ -87,17 +90,19 @@ internal sealed class DevicesCommand
         + "scripts/launch-agent.sh devices address https://<machine>.<tailnet>.ts.net[:<port>]";
 
     public const string AddressFormText =
-        "This is not an address that PRWatch's page can have. The right form is https://<machine>.<tailnet>.ts.net, with "
-        + ":<port> after it for a port other than 443, and nothing else. Nothing was changed.";
+        "This is not an address that PRWatch's page can have. The right form is "
+        + "https://<machine>.<tailnet>.ts.net, with :<port> after it for a port other than 443, and nothing else. "
+        + "Nothing was changed.";
 
     public const string AddressUnreadableText =
-        "The address can't be read: face-id-address.json in the data folder is a link, has a wrong owner or mode, or isn't "
-        + "valid, or the folder itself isn't private. No device can be registered. Set the address again:\n"
+        "The address can't be read: face-id-address.json in the data folder is a link, has a wrong owner or "
+        + "mode, or isn't valid, or the folder itself isn't private. No device can be registered. Set the address "
+        + "again:\n"
         + "scripts/launch-agent.sh devices address https://<machine>.<tailnet>.ts.net[:<port>]";
 
     public const string ElsewhereUnreadableText =
-        "The address can't be read: page-address.json in the data folder, which counts for a machine connected to a page "
-        + "server elsewhere, can't be used. No device can be registered. Correct or remove that file.";
+        "The address can't be read: page-address.json in the data folder, which counts for a machine connected "
+        + "to a page server elsewhere, can't be used. No device can be registered. Correct or remove that file.";
 
     public const string FromStoredText = "It comes from face-id-address.json (devices address).";
 
@@ -110,11 +115,16 @@ internal sealed class DevicesCommand
 
     /// <summary>Before the question whether to remove the stored address while another one counts.</summary>
     public const string NotInForceText =
-        "This is only the stored address in face-id-address.json. Face ID uses page-address.json, which stays.";
+        "This is only the stored address in face-id-address.json. Face ID uses page-address.json, which stays. A "
+        + "registration that waits ends.";
 
     public const string SameAddressText = "This address is set already. Nothing was changed.";
 
     public const string NoneSetText = "No address is set. Nothing was changed.";
+
+    /// <summary>For <c>none</c> with nothing stored while another file counts.</summary>
+    public const string NoneStoredText =
+        "No address is stored in face-id-address.json, and page-address.json stays. Nothing was changed.";
 
     public const string AddressEffectText =
         "Devices registered for another address stay in the list but don't count. A registration that waits ends.";
@@ -124,7 +134,8 @@ internal sealed class DevicesCommand
     public const string AddressKeptText = "The address was not changed.";
 
     public const string AddressBusyText =
-        "The address can't be locked: something else is changing it, or the data folder can't be used. Nothing was changed.";
+        "The address can't be locked: something else is changing it, or the data folder can't be used. Nothing "
+        + "was changed.";
 
     public const string AddressNotSavedText =
         "The change can't be saved. The address was not changed, but a registration that waited may have ended.";
@@ -161,8 +172,8 @@ internal sealed class DevicesCommand
         return args.Count > 0 && args[0] == Name;
     }
 
-    /// <summary>Runs the command in <paramref name="args"/> and gives the exit code: 0 done, 1 refused, declined or failed,
-    /// 2 a wrong command line.</summary>
+    /// <summary>Runs the command in <paramref name="args"/> and gives the exit code: 0 done, 1 refused, declined or
+    /// failed, 2 a wrong command line.</summary>
     public int Run(IReadOnlyList<string> args)
     {
         if (!IsCommand(args) || !TryRead(args, out List<string> words, out string? tokenFile))
@@ -232,16 +243,17 @@ internal sealed class DevicesCommand
     /// <summary>Stores <paramref name="wanted"/>, or removes the stored address without one, after a yes.</summary>
     private int ChangeAddress(DeviceFiles files, PageAddress? wanted)
     {
-        bool elsewhere = files.ReadAddress().Elsewhere;
+        DeviceAddress now = files.ReadAddress();
+        bool elsewhere = now.Elsewhere;
         if (elsewhere && wanted is not null)
         {
-            return Say(ElsewhereText, 1);
+            return RefuseElsewhere(now);
         }
 
         DeviceAddress stored = files.ReadStoredAddress();
         if (!stored.Unusable && stored.Address == wanted)
         {
-            return Say(wanted is null ? NoneSetText : SameAddressText, 0);
+            return Say(wanted is not null ? SameAddressText : elsewhere ? NoneStoredText : NoneSetText, 0);
         }
 
         output.WriteLine("Old address: " + (stored.Unusable ? "can't be read" : stored.Address?.Text ?? NoAddress));
@@ -259,9 +271,9 @@ internal sealed class DevicesCommand
             return Say(AddressBusyText, 1);
         }
 
-        if (wanted is not null && files.ReadAddress().Elsewhere)
+        if (wanted is not null && files.ReadAddress() is { Elsewhere: true } found)
         {
-            return Say(ElsewhereText, 1);
+            return RefuseElsewhere(found);
         }
 
         // The request first: none may wait for an address that no longer counts.
@@ -272,6 +284,10 @@ internal sealed class DevicesCommand
 
         return Say(wanted is null ? AddressRemovedText : AddressSavedText, 0);
     }
+
+    /// <summary>Why no address is set on a machine that is connected to a page server elsewhere.</summary>
+    private int RefuseElsewhere(DeviceAddress found) =>
+        Say(found.Unusable ? ElsewhereUnreadableText + " Nothing was changed." : ElsewhereText, 1);
 
     private bool IsYes(string question)
     {
@@ -320,7 +336,8 @@ internal sealed class DevicesCommand
         return isShown && shown.IsOpen(answeredAt) ? Trust(files, shown, answeredAt) : Say(GoneText, 1);
     }
 
-    /// <summary>Uses the request up, then stores its device: a request never counts twice, whatever fails after.</summary>
+    /// <summary>Uses the request up, then stores its device: a request never counts twice, whatever fails
+    /// after.</summary>
     private int Trust(DeviceFiles files, DeviceRequest request, DateTimeOffset now)
     {
         if (!files.RemoveRequest())

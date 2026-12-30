@@ -322,8 +322,8 @@ public sealed partial class UpdatesWebAppTests
             Assert.Contains("role=\"status\"", StartTag(html, id), StringComparison.Ordinal);
         }
 
-        // 28 is the role="alert" count on the page before job 905, and job 1090 adds machines-error and paired-error, and
-        // job 1113 device-error; a new alert region on the page changes it.
+        // 28 is the role="alert" count on the page before job 905, and job 1090 adds machines-error and paired-error,
+        // and job 1113 device-error; a new alert region on the page changes it.
         Assert.Equal(31, Regex.Count(html, "role=\"alert\""));
         foreach (string id in new[] { "updates-error", "auto-update-error", "update-channel-error",
             "update-interval-error", "settings-error" })

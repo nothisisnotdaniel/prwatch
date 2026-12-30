@@ -178,8 +178,9 @@ internal static class PageRoutes
         return Json(context, error.ToJsonString(), StatusCodes.Status400BadRequest);
     }
 
-    /// <summary>Sends one step of a registration to the worker and answers the challenge, the end of the waiting request,
-    /// or the worker's fixed error code. A body over the cap is <c>400 invalid_registration</c> and is not sent.</summary>
+    /// <summary>Sends one step of a registration to the worker and answers the challenge, the end of the waiting
+    /// request, or the worker's fixed error code. A body over the cap is <c>400 invalid_registration</c> and is not
+    /// sent.</summary>
     private static async Task<IResult> RegisterDevice(HttpContext context, string action, IWorkerLink worker)
     {
         byte[]? body = await ReadCapped(context.Request, DeviceCommand.MaxBodyBytes);

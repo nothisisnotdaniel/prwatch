@@ -6,9 +6,9 @@ namespace PRWatch.Tests;
 /// passkeys.</summary>
 public sealed partial class UpdatesWebAppTests
 {
-    /// <summary>The page at an address with passkeys; <c>made</c> holds the options of each <c>create</c>, whose answer is
-    /// <c>passkey()</c>. <c>until</c> waits for a state of the page, as the hash for the code takes its own time;
-    /// 60 s of the real clock bound it, since the page's own is a stand-in.</summary>
+    /// <summary>The page at an address with passkeys; <c>made</c> holds the options of each <c>create</c>, whose answer
+    /// is <c>passkey()</c>. <c>until</c> waits for a state of the page, as the hash for the code takes its own time; 60
+    /// s of the real clock bound it, since the page's own is a stand-in.</summary>
     private const string Phone = """
         globalThis.location = { origin: Page, hostname: "mac.example.ts.net" };
         globalThis.PublicKeyCredential = class {};
@@ -44,8 +44,8 @@ public sealed partial class UpdatesWebAppTests
 
         """;
 
-    /// <summary>AC-1, AC-12: the code is made from the page's own values (<see cref="CodeSample"/>), and the page says when
-    /// the device is listed.</summary>
+    /// <summary>AC-1, AC-12: the code is made from the page's own values (<see cref="CodeSample"/>), and the page says
+    /// when the device is listed.</summary>
     [Fact]
     public async Task ADevice_IsRegisteredInTwoTaps_AndItsCodeIsShown()
     {
@@ -142,7 +142,8 @@ public sealed partial class UpdatesWebAppTests
             """);
 
         string[] rows = Lines(seen, "rows");
-        Assert.Matches("^Set\\|Set up:\\|iPhone, registered [^|]+\\|Old, registered [^|]+, for another address: register it again"
+        Assert.Matches("^Set\\|Set up:\\|iPhone, registered [^|]+\\|Old, registered [^|]+, "
+            + "for another address: register it again"
             + "\\|Register this device on Set$", rows[0]);
         Assert.Equal("None|Not set up: no device is registered.|Register this device on None", rows[1]);
         Assert.StartsWith("Moved|Not set up: a device is registered only for another address of the page. Register it again.|",
@@ -246,6 +247,7 @@ public sealed partial class UpdatesWebAppTests
             """);
 
         Assert.StartsWith("A device with this name is registered already.", Text(seen, "error"), StringComparison.Ordinal);
+        Assert.Contains("tap Continue with Face ID", Text(seen, "error"), StringComparison.Ordinal);
         Assert.Equal(0, seen.GetProperty("made").GetInt32());
         Assert.False(seen.GetProperty("form").GetBoolean());
         Assert.Equal(1, seen.GetProperty("starts").GetInt32());
@@ -297,7 +299,8 @@ public sealed partial class UpdatesWebAppTests
         Assert.Equal(["/api/devices/start?worker=studio", "/api/devices/register?worker=studio"], Lines(seen, "posts"));
     }
 
-    /// <summary>The refusals of the machine as fixed texts; an unknown code or address shows none of its own words.</summary>
+    /// <summary>The refusals of the machine as fixed texts; an unknown code or address shows none of its own
+    /// words.</summary>
     [Theory]
     [InlineData("start", "409", "too_many_devices", "This machine has 20 devices")]
     [InlineData("start", "503", "worker_not_running", "Not sent: the review worker isn't connected.")]

@@ -38,8 +38,8 @@ All of it must be done within 5 minutes from the tap on Register. Then start aga
 | `scripts/launch-agent.sh devices address <address>` | shows the old and the new address, asks `[y/N]`, then sets it |
 | `scripts/launch-agent.sh devices address none` | the same, but removes the address |
 
-Without the script run `PRWatch.Worker devices …` in the app folder; it also takes `--TokenFile`, whose folder is the data
-folder. The command needs no running worker and opens no connection. An installed version from before this command
+Without the script run `PRWatch.Worker devices …` in the app folder; it also takes `--TokenFile`, whose folder is the
+data folder. The command needs no running worker and opens no connection. An installed version from before this command
 doesn't know it: update PRWatch first.
 
 | Exit code | When |
@@ -70,23 +70,23 @@ Only a command on the machine sets the address that a passkey must be made for. 
   again", but don't count. They count again when their address is set again. A registration that waits ends.
 - A wrong address trusts nothing: the page then names that address and shows no button.
 
-Without an address nothing can be registered (`no_address`); the page and `devices` then name the command. The page never
-fills in its own address, because the machine must not take it from there.
+Without an address nothing can be registered (`no_address`); the page and `devices` then name the command. The page
+never fills in its own address, because the machine must not take it from there.
 
 **A machine connected to a page server elsewhere** has an entry `page-address.json`
 ([A worker on another machine](remote-worker.md)). That address counts for Face ID, and none while the file can't be
 used: correct or remove it then. Setting another one is refused. `devices address none` still removes the stored address
 in `face-id-address.json`, not the one that counts.
 
-`face-id-address.json` serves Face ID only: it never changes where the worker connects to. When it can't be used (a link,
-a wrong mode, invalid content) there is no address, and `devices address` says so; setting or removing replaces or deletes
-the entry itself, never what a link points to. Worker and command read the address with the same function
+`face-id-address.json` serves Face ID only: it never changes where the worker connects to. When it can't be used (a
+link, a wrong mode, invalid content) there is no address, and `devices address` says so; setting or removing replaces or
+deletes the entry itself, never what a link points to. Worker and command read the address with the same function
 (`DeviceFiles.ReadAddress`). `register` reads it again under the lock, so no request is left for an old address.
 
 ## What the worker checks
 
-`POST /api/devices/start` gets a random 32-byte challenge. The worker keeps only the newest one, in memory. Every register
-call uses it up, a refused one too. `PasskeyRules` then checks what the browser sent:
+`POST /api/devices/start` gets a random 32-byte challenge. The worker keeps only the newest one, in memory. Every
+register call uses it up, a refused one too. `PasskeyRules` then checks what the browser sent:
 
 - the type `webauthn.create`, the challenge, the origin (exactly the address, with its port) and no `crossOrigin`;
 - in the authenticator's data the hash of the host name, user present, user verified and the same credential ID;
@@ -112,9 +112,9 @@ All are in the data folder, `0600`, and are read and written only through `Priva
 | `devices.json` | the trusted devices: name, credential ID, public key, address, date | only the command, under the lock `.prwatch-devices.lock` |
 | `face-id-address.json` | the page's address for Face ID | only the command, under the same lock |
 
-- After the question the command reads both files again under the lock. If the request is gone, expired or another one, it
-  saves nothing and says so. On a yes it deletes the request before it saves, so no yes counts twice, even when saving
-  fails. On a no it deletes only the request it showed.
+- After the question the command reads both files again under the lock. If the request is gone, expired or another one,
+  it saves nothing and says so. On a yes it deletes the request before it saves, so no yes counts twice, even when
+  saving fails. On a no it deletes only the request it showed.
 - A `devices.json` that can't be used (a link, a wrong mode, invalid content) stops everything: nothing is registered,
   removed or overwritten until it is corrected or deleted by hand. A missing file is an empty list; removing the last
   device leaves an empty one.
@@ -126,5 +126,5 @@ other routes do. No route and no link message trusts or removes a device. A refu
 `invalid_registration` 400, `save_failed` 500 and the others 409: `not_on_windows`, `no_address`, `challenge_expired`,
 `name_taken`, `already_registered`, `too_many_devices`, `devices_unreadable`. Neither the challenge nor a key is logged.
 
-`DeviceRegistrationTests` runs the routes and the command on one data folder, `DevicesCommandTests` the command alone and
-`DevicesWebAppTests.cs` the page.
+`DeviceRegistrationTests` runs the routes and the command on one data folder, `DevicesCommandTests` the command alone
+and `DevicesWebAppTests.cs` the page.

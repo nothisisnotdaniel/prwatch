@@ -25,7 +25,8 @@ internal static class PasskeyRules
     /// <summary>The longest credential ID that WebAuthn allows.</summary>
     private const int MaxCredentialBytes = 1023;
 
-    // authenticatorData: SHA-256 of the host, flags, counter, authenticator's ID, length of the credential ID, that ID, key.
+    // authenticatorData: SHA-256 of the host, flags, counter, authenticator's ID, length of the credential ID, that ID,
+    // key.
     private const int FlagsAt = 32;
 
     private const int CredentialLengthAt = 53;
@@ -96,8 +97,8 @@ internal static class PasskeyRules
         return Base64Url.EncodeToString(bytes);
     }
 
-    /// <summary>The 8 digits that the page and the machine each work out themselves. No part can hold a line break, so no
-    /// two registrations share a text. <c>app.js</c> has the same.</summary>
+    /// <summary>The 8 digits that the page and the machine each work out themselves. No part can hold a line break, so
+    /// no two registrations share a text. <c>app.js</c> has the same.</summary>
     public static string Code(string address, string challenge, string credentialId, string publicKey, string name)
     {
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(

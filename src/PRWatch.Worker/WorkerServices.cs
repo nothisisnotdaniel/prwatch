@@ -15,8 +15,8 @@ internal static class WorkerServices
     /// value <c>RunTimeoutSeconds</c>, unless one is already registered), which is stopped with the app, the
     /// registering of devices (<see cref="DeviceRequests"/>) and the real <see cref="IWorkerLink"/>
     /// (<see cref="WorkerLink"/>).
-    /// <paramref name="toolPath"/> is the checked <c>--ToolPath</c> of a <c>dev</c> build (<see cref="DevOptions"/>): the
-    /// folder where <c>git</c> and <c>gh</c> are looked up first; <c>null</c> in every release.</summary>
+    /// <paramref name="toolPath"/> is the checked <c>--ToolPath</c> of a <c>dev</c> build (<see cref="DevOptions"/>):
+    /// the folder where <c>git</c> and <c>gh</c> are looked up first; <c>null</c> in every release.</summary>
     public static void Add(IServiceCollection services, IConfiguration configuration, string folder, string? toolPath)
     {
         ArgumentNullException.ThrowIfNull(services);

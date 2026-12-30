@@ -19,9 +19,9 @@ example with `scripts/launch-agent.sh paths --claude-root <folder>`; it shows th
 installed version from before this command doesn't know it, so update PRWatch first. See `docs/settings-paths.md`.
 
 In Settings, "Face ID" registers a device (its passkey) on a machine. First tell that machine the page's Tailscale
-address with `scripts/launch-agent.sh devices address <address>`. After registering, `devices confirm` there shows a code to
-compare and asks before it trusts the device. `devices` lists and `devices remove <name>` removes. Do this only on a page
-server you trust. Nothing asks for Face ID yet. See `docs/face-id-devices.md`.
+address with `scripts/launch-agent.sh devices address <address>`. After registering, `devices confirm` there shows a
+code to compare and asks before it trusts the device. `devices` lists and `devices remove <name>` removes. Do this only
+on a page server you trust. Nothing asks for Face ID yet. See `docs/face-id-devices.md`.
 
 Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
 for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the

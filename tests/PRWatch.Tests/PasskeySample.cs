@@ -7,8 +7,8 @@ using PRWatch.Link;
 
 namespace PRWatch.Tests;
 
-/// <summary>What a device answers to <c>navigator.credentials.create</c>, with a real P-256 key. A test changes one part
-/// before <see cref="Body"/>.</summary>
+/// <summary>What a device answers to <c>navigator.credentials.create</c>, with a real P-256 key. A test changes one
+/// part before <see cref="Body"/>.</summary>
 internal sealed class PasskeySample
 {
     public const string Host = "mac.example.ts.net";

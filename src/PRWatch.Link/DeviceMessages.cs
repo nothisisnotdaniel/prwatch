@@ -1,8 +1,8 @@
 namespace PRWatch.Link;
 
-/// <summary>One step of registering a device for Face ID on its way to the worker. The body's bytes are as the client sent
-/// them, so the worker alone judges them. No step trusts or removes a device: only the command <c>devices</c> on the
-/// worker's machine does.</summary>
+/// <summary>One step of registering a device for Face ID on its way to the worker. The body's bytes are as the client
+/// sent them, so the worker alone judges them. No step trusts or removes a device: only the command <c>devices</c> on
+/// the worker's machine does.</summary>
 internal sealed record DeviceCommand
 {
     /// <summary>The largest body; the page sends none above it and the worker refuses one.</summary>
@@ -19,8 +19,8 @@ internal sealed record DeviceCommand
     public required byte[] Body { get; init; }
 }
 
-/// <summary>The worker's answer to a <see cref="DeviceCommand"/>: a challenge, the end of the request it wrote, or a fixed
-/// error code.</summary>
+/// <summary>The worker's answer to a <see cref="DeviceCommand"/>: a challenge, the end of the request it wrote, or a
+/// fixed error code.</summary>
 internal sealed record DeviceAnswer
 {
     public DeviceChallenge? Challenge { get; init; }
@@ -92,7 +92,8 @@ internal sealed record DeviceInfo
 
     public required DateTimeOffset RegisteredAt { get; init; }
 
-    /// <summary>True when it was registered for <see cref="DeviceState.Address"/>. Any other one doesn't count.</summary>
+    /// <summary>True when it was registered for <see cref="DeviceState.Address"/>. Any other one doesn't
+    /// count.</summary>
     public required bool Current { get; init; }
 }
 

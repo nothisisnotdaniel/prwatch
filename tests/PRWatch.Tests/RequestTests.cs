@@ -83,7 +83,8 @@ public sealed partial class RequestTests
         Assert.Equal(["request.json"], Directory.GetFiles(folder).Select(Path.GetFileName));
     }
 
-    /// <summary>Job 1113: a registered device changes neither a tap nor a settings change; nothing asks for it.</summary>
+    /// <summary>Job 1113: a registered device changes neither a tap nor a settings change; nothing asks for
+    /// it.</summary>
     [NotWindowsFact(SkipReasons.Taps)]
     public async Task ARegisteredDevice_ChangesNoTapAndNoSetting()
     {

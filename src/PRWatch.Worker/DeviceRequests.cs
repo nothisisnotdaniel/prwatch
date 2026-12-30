@@ -116,7 +116,8 @@ internal sealed class DeviceRequests
         };
     }
 
-    /// <summary>Checks the passkey and writes the request. The challenge is used up first, whatever the outcome.</summary>
+    /// <summary>Checks the passkey and writes the request. The challenge is used up first, whatever the
+    /// outcome.</summary>
     private DeviceAnswer Register(byte[] body)
     {
         (byte[] Bytes, DateTimeOffset At)? used = open;

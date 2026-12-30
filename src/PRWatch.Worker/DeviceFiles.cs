@@ -39,7 +39,8 @@ internal sealed record DeviceRequest
         return ChallengedAt + PasskeyRules.Lifetime;
     }
 
-    /// <summary>True from the challenge until its end; false when the clock was set back before the challenge.</summary>
+    /// <summary>True from the challenge until its end; false when the clock was set back before the
+    /// challenge.</summary>
     public bool IsOpen(DateTimeOffset now)
     {
         return now >= ChallengedAt && now - ChallengedAt < PasskeyRules.Lifetime;
@@ -234,7 +235,8 @@ internal sealed class DeviceFiles
                 : null;
     }
 
-    /// <summary>Why a device with this name and passkey can't join <paramref name="devices"/>, or <c>null</c>.</summary>
+    /// <summary>Why a device with this name and passkey can't join <paramref name="devices"/>, or
+    /// <c>null</c>.</summary>
     public static string? Refusal(IReadOnlyList<Device> devices, string name, string credentialId)
     {
         ArgumentNullException.ThrowIfNull(devices);

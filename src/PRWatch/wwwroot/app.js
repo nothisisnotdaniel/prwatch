@@ -2526,6 +2526,8 @@ const DeviceTexts = {
   timeLeft: "Time left: ",
   done: " is registered.",
   ended: "This registration ended without a yes on the machine. To try again, tap Register. A passkey you don't use stays in the Passwords app until you delete it there.",
+  nameTaken: "A device with this name is registered already. Use another name and tap Continue with Face ID, or "
+    + "remove the old one on the machine first.",
 };
 
 const ConfirmCommand = "scripts/launch-agent.sh devices confirm";
@@ -2782,7 +2784,7 @@ async function createPasskey(event) {
     return;
   }
   if (nameTaken(mine.machine, name)) {
-    showMessage("device-error", DeviceErrors.name_taken);
+    showMessage("device-error", DeviceTexts.nameTaken);
     return;
   }
   if (Date.now() >= mine.endsAt) {

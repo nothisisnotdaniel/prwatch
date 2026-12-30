@@ -2,8 +2,8 @@ using PRWatch.Link;
 
 namespace PRWatch.Tests;
 
-/// <summary>The command <c>devices</c> (<see cref="DevicesCommand"/>, job 1113) with given input and output on a data folder
-/// of its own. The clock is a fake.</summary>
+/// <summary>The command <c>devices</c> (<see cref="DevicesCommand"/>, job 1113) with given input and output on a data
+/// folder of its own. The clock is a fake.</summary>
 public sealed class DevicesCommandTests : IDisposable
 {
     private const string Other = "https://new.example.ts.net";
@@ -149,7 +149,8 @@ public sealed class DevicesCommandTests : IDisposable
         Assert.Equal(replaced ? other : null, files.ReadRequest());
     }
 
-    /// <summary>A list that goes bad while the command asks: the device isn't saved, and the request is used up.</summary>
+    /// <summary>A list that goes bad while the command asks: the device isn't saved, and the request is used
+    /// up.</summary>
     [NotWindowsFact(SkipReasons.MacPaths)]
     public void AfterAFailedSave_TheRequestIsGone()
     {
@@ -411,7 +412,8 @@ public sealed class DevicesCommandTests : IDisposable
         File.WriteAllText(AddressFile, "{");
 
         Assert.Equal(1, Run("y", "address", PasskeySample.Address));
-        Assert.Equal(DevicesCommand.ElsewhereText + "\n", Shown);
+        Assert.Equal((usable ? DevicesCommand.ElsewhereText
+            : DevicesCommand.ElsewhereUnreadableText + " Nothing was changed.") + "\n", Shown);
         Assert.Equal("{", File.ReadAllText(AddressFile));
         Assert.Equal(usable ? 0 : 1, Run("", "address"));
         Assert.Equal(usable ? "Address: " + Other + "\n" + DevicesCommand.FromElsewhereText + "\n"
@@ -421,6 +423,8 @@ public sealed class DevicesCommandTests : IDisposable
         Assert.Contains(DevicesCommand.NotInForceText, Shown, StringComparison.Ordinal);
         Assert.False(File.Exists(AddressFile));
         Assert.Equal(before, File.ReadAllBytes(elsewhere));
+        Assert.Equal(0, Run("", "address", "none"));
+        Assert.Equal(DevicesCommand.NoneStoredText + "\n", Shown);
     }
 
     /// <summary>AC-18: looked at again under the lock.</summary>

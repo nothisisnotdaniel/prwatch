@@ -227,7 +227,8 @@ public sealed class DeviceRegistrationTests : IDisposable
         Assert.False(File.Exists(AddressFile));
     }
 
-    /// <summary>The address of a page server elsewhere wins over the stored one, and an unusable entry leaves none.</summary>
+    /// <summary>The address of a page server elsewhere wins over the stored one, and an unusable entry leaves
+    /// none.</summary>
     [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task TheSetAddress_Wins_AndAnUnusableOneLeavesNone()
     {

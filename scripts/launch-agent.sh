@@ -179,8 +179,8 @@ valid_tag() {
 }
 
 # prwatch:paths-begin
-# PRWatch's own commands, not in RoomKit's copy: each hands its words and options, each as one argument, to the installed
-# worker, which checks, asks and saves (docs/settings-paths.md, docs/face-id-devices.md).
+# PRWatch's own commands, not in RoomKit's copy: each hands its words and options, each as one argument, to the
+# installed worker, which checks, asks and saves (docs/settings-paths.md, docs/face-id-devices.md).
 USAGE="$USAGE
        scripts/launch-agent.sh paths [--claude-root <folder>|none] [--game-root <folder>|none] [--claude-program <file>|none]
        scripts/launch-agent.sh devices [confirm|remove <name>|address [<address>|none]]"
