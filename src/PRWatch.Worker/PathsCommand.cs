@@ -32,6 +32,11 @@ internal sealed class PathsCommand
         " must be the absolute path of a real folder, not a link, with factory/tools/job.py and factory/modes.json. "
         + "Nothing was changed.";
 
+    /// <summary><see cref="BadRootText"/> on Windows, where a network path is no root.</summary>
+    public const string BadWindowsRootText =
+        " must be the absolute path, with its drive, of a real folder, not a link, with factory/tools/job.py and "
+        + "factory/modes.json. Nothing was changed.";
+
     public const string BadProgramText =
         " must be the absolute path of a program that you may run. Nothing was changed.";
 
@@ -43,6 +48,11 @@ internal sealed class PathsCommand
     /// <summary>Follows the option.</summary>
     public const string ProgramInRootText =
         " must be outside the factory roots, where a job can replace files. Nothing was changed.";
+
+    /// <summary>Follows the option of a program that was set before and lies in the new root.</summary>
+    public const string SetProgramInRootText =
+        " is set to a program inside that root, where a job can replace files. Give this option too, with another "
+        + "program or 'none'. Nothing was changed.";
 
     public const string LinkedText = "The settings file is a link, so it is neither read nor written. Nothing was changed.";
 
@@ -308,7 +318,8 @@ internal sealed class PathsCommand
 
         return option == ProgramOption
             ? SettingsRules.IsExecutable(value) ? null : option + BadProgramText
-            : SettingsRules.IsFactoryRoot(value) ? null : option + BadRootText;
+            : SettingsRules.IsFactoryRoot(value) ? null
+            : option + (system.IsWindows ? BadWindowsRootText : BadRootText);
     }
 
     /// <summary>What the given paths make of the file: the new values with the lines that say what changes, or the text of
@@ -401,7 +412,7 @@ internal sealed class PathsCommand
                 && WindowsPrograms.SetPath(values, option) is { } set
                 && WindowsPrograms.IsInRoot(set, values))
             {
-                return Plan.Refused(option + ProgramInRootText);
+                return Plan.Refused(option + (given.ContainsKey(option) ? ProgramInRootText : SetProgramInRootText));
             }
         }
 

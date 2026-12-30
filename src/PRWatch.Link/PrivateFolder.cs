@@ -109,7 +109,7 @@ internal static class PrivateFolder
 
     /// <summary>False only when there is truly no entry at <c>&lt;folder&gt;/&lt;name&gt;</c>, whatever the folder's
     /// mode and also when the folder is a link. The entry itself is never followed, so a dangling link is
-    /// one.</summary>
+    /// one. Where these calls don't exist, as on Windows, the answer is always false.</summary>
     public static bool HasEntry(string folder, string name)
     {
         ArgumentNullException.ThrowIfNull(folder);

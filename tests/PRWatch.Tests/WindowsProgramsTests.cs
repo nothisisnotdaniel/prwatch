@@ -211,8 +211,17 @@ public sealed class WindowsProgramsTests : IDisposable
         Assert.Null(WindowsPrograms.SetPath(Stored(), option));
 
         Assert.Equal(0, Paths(HostSystem.Windows, "--claude-root", "none", option, program).Code);
-        Assert.Equal((1, refusal), Trimmed(Paths(HostSystem.Windows, "--claude-root", root)));
+        Assert.Equal((1, option + PathsCommand.SetProgramInRootText),
+            Trimmed(Paths(HostSystem.Windows, "--claude-root", root)));
         Assert.Null(Stored().Roots.Claude.Path);
+    }
+
+    [Fact]
+    public void Paths_RefusesARoot_AndSaysThatItNeedsADrive()
+    {
+        Assert.Equal((1, "--claude-root" + PathsCommand.BadWindowsRootText),
+            Trimmed(Paths(HostSystem.Windows, "--claude-root", "relative")));
+        Assert.False(Directory.Exists(Data));
     }
 
     /// <summary>AC-18: the Mac doesn't know the three options.</summary>

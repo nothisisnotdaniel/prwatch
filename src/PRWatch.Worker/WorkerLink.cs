@@ -20,15 +20,14 @@ internal sealed class WorkerLink : ITapLink
 
     private readonly TimeProvider time;
 
+    private readonly HostSystem system;
+
     /// <summary>Test-only: called right before a tap asks for <see cref="Watcher.RequestGate"/>. Null in
     /// production.</summary>
     internal Action? BeforeStore { get; set; }
 
-    private readonly HostSystem system;
-
     public WorkerLink(SettingsStore settings, StatusStore status, UsageLedger ledger, UpdateLock updateLock,
-        Watcher watcher, TimeProvider time,
-        HostSystem? system = null)
+        Watcher watcher, TimeProvider time, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);

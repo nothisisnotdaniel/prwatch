@@ -199,6 +199,10 @@
   background: var(--card);
 }
 
+.status-bar.windows {
+  overflow-wrap: anywhere;
+}
+
 .status-line,
 .status-root-polls {
   margin: 4px 0;

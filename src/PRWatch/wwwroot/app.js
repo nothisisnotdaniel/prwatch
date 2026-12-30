@@ -262,8 +262,8 @@ const StatusErrors = {
   settings_unreadable: "The settings file can't be used, so the defaults are in use and watching is off. If a folder or the Claude program moved or isn't connected, reconnect it, or run `scripts/launch-agent.sh paths` on the worker's machine. For any other fault, correct the file, or save the settings below to replace it and then set the paths with that command.",
   status_write_failed: "PRWatch could not save its status file.",
   python_missing: "python3 was not found, so PRWatch can't poll.",
-  git_missing: "git was not found, so PRWatch can't poll. Install it, or set it with `.\\src\\PRWatch\\bin\\Debug\\net10.0\\PRWatch.Worker.exe paths --git-program <file>` in PRWatch's repo folder.",
-  gh_missing: "gh was not found, so PRWatch can't poll. Install it, or set it with `.\\src\\PRWatch\\bin\\Debug\\net10.0\\PRWatch.Worker.exe paths --gh-program <file>` in PRWatch's repo folder.",
+  git_missing: "git was not found, so PRWatch can't poll. Install it, or set it with `.\\src\\PRWatch\\bin\\Debug\\net10.0\\PRWatch.Worker.exe paths --git-program <file>` in PRWatch's repo folder. A program behind a link or inside a factory root is not used.",
+  gh_missing: "gh was not found, so PRWatch can't poll. Install it, or set it with `.\\src\\PRWatch\\bin\\Debug\\net10.0\\PRWatch.Worker.exe paths --gh-program <file>` in PRWatch's repo folder. A program behind a link or inside a factory root is not used.",
   poll_timeout: "The last poll took too long and was stopped.",
   poll_failed: "The last poll failed.",
   poll_output_invalid: "The last poll printed something PRWatch can't read.",
@@ -292,7 +292,7 @@ const WindowsTexts = [
   }],
   [StatusErrors, {
     settings_unreadable: "The settings file can't be used, so the defaults are in use and watching is off. If a folder or a program moved, run `" + WindowsPaths + "` in PRWatch's repo folder. If another user owns the file or may open it, or it has another fault, correct or remove it, then set the paths with that command.",
-    python_missing: "python was not found, so PRWatch can't poll. Install it, or set it with `" + WindowsPaths + " --python-program <file>` in PRWatch's repo folder.",
+    python_missing: "python was not found, so PRWatch can't poll. Install it, or set it with `" + WindowsPaths + " --python-program <file>` in PRWatch's repo folder. A program behind a link or inside a factory root is not used.",
   }],
 ];
 
@@ -316,6 +316,8 @@ function showWindows() {
   for (const id of ["updates", "limits", "root-game"]) {
     document.getElementById(id).hidden = true;
   }
+  // The long command paths stay inside the status card.
+  document.getElementById("status-bar").classList.add("windows");
 }
 
 // Why the token brake holds.

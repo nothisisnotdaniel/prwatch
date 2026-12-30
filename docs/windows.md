@@ -63,7 +63,7 @@ Do steps 1 and 2 again after a RoomKit version bump.
 Set the factory's folder once. The command shows the old and the new value and asks before it saves:
 
 ```powershell
-.\src\PRWatch\bin\Debug\net10.0\PRWatch.Worker.exe paths --claude-root C:\path\to\factory
+.\src\PRWatch\bin\Debug\net10.0\PRWatch.Worker.exe paths --claude-root "C:\path\to\factory"
 ```
 
 Start PRWatch. This one command starts the page and the worker, and Ctrl+C ends both:
@@ -80,6 +80,9 @@ the one the page names, which is for the Mac. Then switch watching on in Setting
 ```
 
 The page server listens only on this PC, and `PRWatch.Worker.exe connect` is refused.
+
+A settings file copied from another machine that switches watching on with only a Game Factory root counts as faulty as
+a whole: the page says that the settings file can't be used, not that the Game Factory doesn't work here.
 
 ## Where python, git and gh are looked up
 
