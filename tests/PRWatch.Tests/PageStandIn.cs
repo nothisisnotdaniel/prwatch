@@ -324,6 +324,9 @@ internal static class PageStandIn
               one.settings.enabled = false;
               return reply(200, one.settings);
             case "POST /api/prs/review": case "POST /api/prs/merge": case "POST /api/prs/cancel": return reply(202, {});
+            case "POST /api/prs/challenge":
+              return reply(200, { challenge: Challenge, address: one.devices.address,
+                machine: "00112233-4455-6677-8899-aabbccddeeff", credentials: ["AwQF"] });
             case "GET /api/devices": return reply(200, one.devices);
             case "POST /api/devices/start":
               return reply(200, { challenge: Challenge, address: one.devices.address, host: "mac.example.ts.net",

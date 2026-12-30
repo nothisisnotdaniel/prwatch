@@ -15,8 +15,8 @@ internal static class PageRoutes
     /// <c>GET /api/limits</c> (<see cref="Limits.Build"/> at the clock's time), <c>GET /api/update-result</c>
     /// (<see cref="UpdateInfo.Read"/> on <paramref name="dataFolder"/> at the clock's time; it reads the updater's two
     /// files, never writes), the request routes <c>POST /api/prs/review</c>, <c>/api/prs/merge</c> and
-    /// <c>/api/prs/cancel</c>, and for Face ID <c>GET /api/devices</c> and <c>POST /api/devices/start</c> and
-    /// <c>/api/devices/register</c>, none of which can trust or remove a device.</summary>
+    /// <c>/api/prs/cancel</c>, and for Face ID <c>POST /api/prs/challenge</c>, <c>GET /api/devices</c> and <c>POST
+    /// /api/devices/start</c> and <c>/api/devices/register</c>, none of which can trust or remove a device.</summary>
     public static void Map(RoomRoutes routes, string dataFolder)
     {
         ArgumentNullException.ThrowIfNull(routes);
@@ -36,10 +36,14 @@ internal static class PageRoutes
             return Json(context, JsonSerializer.Serialize(state.Status, PrWatchJson.Options),
                 StatusCodes.Status200OK);
         })));
+        // A worker takes every tap of a page server elsewhere only with Face ID.
+        bool isRemote = routes.App.Services.GetService<RemoteHost>() is not null;
         routes.App.MapGet(PrWatchApp.PrsRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
         {
             WorkerState state = await worker.GetStateAsync();
-            return Json(context, PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable).ToJsonString(),
+            return Json(context,
+                PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable, isRemote || state.FaceId)
+                    .ToJsonString(),
                 StatusCodes.Status200OK);
         })));
         routes.App.MapGet(PrWatchApp.LimitsRoute, (HttpContext context, TimeProvider time) =>
@@ -58,6 +62,8 @@ internal static class PageRoutes
             Answer(context, worker => SubmitRequest(context, PrActions.Merge, worker)));
         routes.MapPost(PrWatchApp.CancelRoute, (HttpContext context) =>
             Answer(context, worker => SubmitRequest(context, PrActions.Cancel, worker)));
+        routes.MapPost(PrWatchApp.ChallengeRoute, (HttpContext context) =>
+            Answer(context, worker => TapChallenge(context, worker)));
         routes.App.MapGet(PrWatchApp.DevicesRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
         {
             WorkerState state = await worker.GetStateAsync();
@@ -132,7 +138,9 @@ internal static class PageRoutes
         {
             RequestErrors.Invalid => StatusCodes.Status400BadRequest,
             RequestErrors.RootNotReady or RequestErrors.Stale or RequestErrors.BaseRefused
-                or RequestErrors.RemoteTap or RequestErrors.NotOnWindows or RequestErrors.KeyNotPrivate
+                or RequestErrors.DevicesUnreadable or RequestErrors.NoAddress or RequestErrors.NoDevice
+                or RequestErrors.MachineIdUnusable or RequestErrors.FaceIdRequired or RequestErrors.FaceIdExpired
+                or RequestErrors.FaceIdRefused or RequestErrors.NotOnWindows or RequestErrors.KeyNotPrivate
                 or RequestErrors.KeyInvalid =>
                 StatusCodes.Status409Conflict,
             RequestErrors.UnknownPr => StatusCodes.Status404NotFound,
@@ -201,6 +209,17 @@ internal static class PageRoutes
         };
     }
 
+    /// <summary>Asks the worker for the challenge that one tap signs, or answers the worker's fixed error code. The
+    /// request needs no body, and none is read.</summary>
+    private static async Task<IResult> TapChallenge(HttpContext context, IWorkerLink worker)
+    {
+        DeviceAnswer answer = await worker.RegisterDeviceAsync(
+            new DeviceCommand { Action = DeviceCommand.Tap, Body = [] });
+        return answer is { Error: null, Tap: { } challenge }
+            ? Json(context, JsonSerializer.Serialize(challenge, PrWatchJson.Options), StatusCodes.Status200OK)
+            : DeviceError(context, answer.Error);
+    }
+
     private static IResult DeviceError(HttpContext context, string? code)
     {
         int status = code switch
@@ -208,7 +227,8 @@ internal static class PageRoutes
             DeviceErrors.Invalid => StatusCodes.Status400BadRequest,
             DeviceErrors.NotOnWindows or DeviceErrors.NoAddress or DeviceErrors.ChallengeExpired
                 or DeviceErrors.NameTaken or DeviceErrors.AlreadyRegistered or DeviceErrors.TooMany
-                or DeviceErrors.Unreadable => StatusCodes.Status409Conflict,
+                or DeviceErrors.Unreadable or DeviceErrors.NoDevice or DeviceErrors.MachineIdUnusable =>
+                StatusCodes.Status409Conflict,
             DeviceErrors.SaveFailed => StatusCodes.Status500InternalServerError,
             _ => throw new InvalidOperationException("The worker's answer has no known error code."),
         };

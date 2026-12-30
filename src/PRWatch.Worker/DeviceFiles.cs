@@ -69,8 +69,9 @@ internal sealed record DeviceAddress
 }
 
 /// <summary>The files for Face ID in the data folder, read and written through <see cref="PrivateFolder"/> only:
-/// <c>devices.json</c> and <c>face-id-address.json</c>, which only the command <c>devices</c> writes, and
-/// <c>device-request.json</c>, which the worker leaves for it.</summary>
+/// <c>devices.json</c> and <c>face-id-address.json</c>, which only the command <c>devices</c> writes,
+/// <c>device-request.json</c>, which the worker leaves for it, and the marker <c>face-id-required.json</c>, which both
+/// make and nothing deletes.</summary>
 internal sealed class DeviceFiles
 {
     public const string ListFileName = "devices.json";
@@ -79,6 +80,10 @@ internal sealed class DeviceFiles
 
     /// <summary>The page's address, for Face ID only: it never changes where the worker connects to.</summary>
     public const string AddressFileName = "face-id-address.json";
+
+    /// <summary>Says that a device was registered once, so that a tap needs Face ID also after <c>devices.json</c> was
+    /// deleted by hand. Only its presence counts.</summary>
+    public const string RequiredFileName = "face-id-required.json";
 
     public const string LockFileName = ".prwatch-devices.lock";
 
@@ -137,6 +142,23 @@ internal sealed class DeviceFiles
     {
         ArgumentNullException.ThrowIfNull(devices);
         return PrivateFolder.Replace(folder, ListFileName, LinkJson.Write(new Content { Devices = devices }));
+    }
+
+    /// <summary>True when a tap from this machine's own page needs Face ID: a list or the marker is there, usable or
+    /// not.</summary>
+    public bool NeedsFaceId()
+    {
+        return PrivateFolder.HasEntry(folder, ListFileName) || PrivateFolder.HasEntry(folder, RequiredFileName);
+    }
+
+    /// <summary>Makes the marker when there is a list without it. A failure changes nothing: the list itself still counts,
+    /// and the next call tries again.</summary>
+    public void KeepFaceId()
+    {
+        if (PrivateFolder.HasEntry(folder, ListFileName) && !PrivateFolder.HasEntry(folder, RequiredFileName))
+        {
+            _ = PrivateFolder.Create(folder, RequiredFileName, "{}\n"u8.ToArray());
+        }
     }
 
     /// <summary>The waiting request, expired or not; <c>null</c> without one that can be used.</summary>

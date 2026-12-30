@@ -291,6 +291,7 @@ public sealed partial class WebAppTests
             ["ReviewRoute"] = PrWatchApp.ReviewRoute,
             ["MergeRoute"] = PrWatchApp.MergeRoute,
             ["CancelRoute"] = PrWatchApp.CancelRoute,
+            ["ChallengeRoute"] = PrWatchApp.ChallengeRoute,
             ["LimitsRoute"] = PrWatchApp.LimitsRoute,
             ["UpdateRoute"] = "/api/update",
             ["UpdateSettingsRoute"] = "/api/update/" + "settings",
@@ -430,7 +431,7 @@ public sealed partial class WebAppTests
             app, StringComparison.Ordinal);
         Assert.Contains("if (!armedFor(action, pr)) {", app, StringComparison.Ordinal);
         Assert.Contains("button.textContent = confirm + head;", app, StringComparison.Ordinal);
-        Match tap = new Regex(@"async function tap\(action, pr\) \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(app);
+        Match tap = new Regex(@"async function tap\(action, pr, faceId\) \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(app);
         Assert.True(tap.Success);
         Assert.EndsWith("await refresh();", tap.Groups["body"].Value.TrimEnd(), StringComparison.Ordinal);
     }

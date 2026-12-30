@@ -7,8 +7,8 @@ using PRWatch.Link;
 
 namespace PRWatch.Tests;
 
-/// <summary>What a device answers to <c>navigator.credentials.create</c>, with a real P-256 key. A test changes one
-/// part before <see cref="Body"/>.</summary>
+/// <summary>What a device answers to <c>navigator.credentials.create</c> and <c>get</c>, with a real P-256 key. A test
+/// changes one part before <see cref="Body"/>, or by a parameter of <see cref="FaceId"/>.</summary>
 internal sealed class PasskeySample
 {
     public const string Host = "mac.example.ts.net";
@@ -17,10 +17,13 @@ internal sealed class PasskeySample
 
     private readonly string publicKey;
 
+    private readonly ECParameters secret;
+
     public PasskeySample(string challenge, string name = "iPhone")
     {
         using ECDsa key = RemoteKeys.Create();
         publicKey = RemoteKeys.PublicText(key);
+        secret = key.ExportParameters(includePrivateParameters: true);
         Name = name;
         Client = new JsonObject
         {
@@ -61,6 +64,33 @@ internal sealed class PasskeySample
     public DeviceRegistration Registration()
     {
         return JsonSerializer.Deserialize<DeviceRegistration>(Body(), PrWatchJson.Options)!;
+    }
+
+    /// <summary>The <c>faceId</c> of a tap: a good signature of <paramref name="tapHash"/>, as a synced passkey makes it
+    /// (counter 0, both backup flags), but for what a test changes.</summary>
+    public JsonObject FaceId(string challenge, byte[] tapHash, byte flags = 0x1D, string host = Host,
+        Action<JsonObject>? change = null)
+    {
+        JsonObject client = new()
+        {
+            ["type"] = "webauthn.get",
+            ["challenge"] = PasskeyRules.Text(tapHash),
+            ["origin"] = Address,
+            ["crossOrigin"] = false,
+        };
+        change?.Invoke(client);
+        byte[] signedClient = Encoding.UTF8.GetBytes(client.ToJsonString());
+        byte[] data = [.. SHA256.HashData(Encoding.ASCII.GetBytes(host)), flags, 0, 0, 0, 0];
+        using ECDsa key = ECDsa.Create(secret);
+        return new JsonObject
+        {
+            ["challenge"] = challenge,
+            ["credentialId"] = PasskeyRules.Text(CredentialId),
+            ["authenticatorData"] = PasskeyRules.Text(data),
+            ["clientDataJson"] = PasskeyRules.Text(signedClient),
+            ["signature"] = PasskeyRules.Text(key.SignData([.. data, .. SHA256.HashData(signedClient)],
+                HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)),
+        };
     }
 
     /// <summary>The device as the machine stores it.</summary>

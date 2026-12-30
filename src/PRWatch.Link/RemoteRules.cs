@@ -154,6 +154,22 @@ internal static class RemoteKeys
             && key.VerifyData(text, bytes.AsSpan(0, length), HashAlgorithmName.SHA256);
     }
 
+    /// <summary>The same for a passkey's signature, which WebAuthn gives in the DER form.</summary>
+    public static bool IsSignedByDevice(string publicText, byte[] signature, byte[] text)
+    {
+        using ECDsa? key = ReadPublic(publicText);
+        try
+        {
+            return key is not null && key.VerifyData(
+                text, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        }
+        catch (CryptographicException)
+        {
+            // Not a signature.
+            return false;
+        }
+    }
+
     /// <summary>True for a P-256 public key in exactly the form of <see cref="PublicText"/>.</summary>
     public static bool IsPublic(string? publicText)
     {

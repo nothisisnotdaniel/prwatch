@@ -205,7 +205,8 @@ public sealed class WindowsHostTests
         Assert.Equal(windows ? "{\"remote\":false,\"windows\":true}" : "{\"remote\":false}",
             await client.GetStringAsync("/api/connection"));
         Assert.Equal(windows
-                ? "{\"prs\":[],\"reviewsUnavailable\":true,\"gameUnavailable\":false}" : "{\"prs\":[]}",
+                ? "{\"prs\":[],\"faceId\":false,\"reviewsUnavailable\":true,\"gameUnavailable\":false}"
+                : "{\"prs\":[],\"faceId\":false}",
             await client.GetStringAsync(PrWatchApp.PrsRoute));
     }
 

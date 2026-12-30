@@ -105,10 +105,10 @@ public sealed partial class UpdatesWebAppTests
             await click(button(blocks()[1], "Merge"));
             seen.armedOther = labels();
             seen.before = posts();
-            fleet[1].refuse["POST /api/prs/merge"] = [409, "remote_tap"];
+            fleet[1].refuse["POST /api/prs/merge"] = [409, "key_invalid"];
             await click(button(blocks()[1], "Tap again to merge"));
             await loaded();
-            seen.errors = blocks().map(block => shown(block).includes("Not sent: the review worker runs on another")).join();
+            seen.errors = blocks().map(block => shown(block).includes("Not sent: the Game Factory")).join();
             await flip(blocks()[0].querySelector(".switch"), false);
             await loaded();
             seen.switches = blocks().map(block => block.querySelector(".switch").checked).join();

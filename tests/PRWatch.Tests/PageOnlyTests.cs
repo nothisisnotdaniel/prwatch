@@ -39,7 +39,8 @@ public sealed class PageOnlyTests
 
         Assert.Contains("PRWatch", page, StringComparison.Ordinal);
         Assert.Equal(JsonSerializer.Serialize(state.Status, PrWatchJson.Options), status);
-        Assert.Equal(PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable).ToJsonString(), prs);
+        Assert.Equal(PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable, state.FaceId)
+            .ToJsonString(), prs);
         Assert.Equal("Gamma", (string?)JsonNode.Parse(prs)!["prs"]![0]!["project"]);
         JsonNode game = JsonNode.Parse(settings)!["roots"]!["game"]!;
         Assert.Equal("cheap", (string?)game["effectiveMode"]);
@@ -179,9 +180,9 @@ public sealed class PageOnlyTests
     }
 
     [Theory]
-    [InlineData(PrWatchApp.ReviewRoute, 1024, "{\"error\":\"invalid_request\"}")]
-    [InlineData(PrWatchApp.MergeRoute, 1024, "{\"error\":\"invalid_request\"}")]
-    [InlineData(PrWatchApp.CancelRoute, 1024, "{\"error\":\"invalid_request\"}")]
+    [InlineData(PrWatchApp.ReviewRoute, RequestCommand.MaxBodyBytes, "{\"error\":\"invalid_request\"}")]
+    [InlineData(PrWatchApp.MergeRoute, RequestCommand.MaxBodyBytes, "{\"error\":\"invalid_request\"}")]
+    [InlineData(PrWatchApp.CancelRoute, RequestCommand.MaxBodyBytes, "{\"error\":\"invalid_request\"}")]
     [InlineData(PrWatchApp.SettingsRoute, 16 * 1024, "{\"error\":\"invalid_settings\",\"fields\":[]}")]
     public async Task BodyOverTheCap_Is400_WithoutACommand(string route, int cap, string error)
     {

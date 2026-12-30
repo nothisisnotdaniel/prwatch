@@ -9,10 +9,10 @@ the reviews and listens on no port. They stop together, and a worker that ends o
 the page says that the review worker isn't running. See `docs/worker-link.md`.
 
 The page and the worker can also run on two machines, paired once by a matching code (`PRWatch.Worker connect
-https://<host>`). Don't set an address for real use before #140: until then whoever controls the page server can send
-the worker taps. Of the settings it can only switch PRWatch off (until #135). Also, while no worker is known, any machine
-that reaches the page server can pair first. See `docs/remote-worker.md`. Up to 20 machines can be paired with one page,
-which shows each with its own switch, settings and pull requests. See `docs/several-workers.md`.
+https://<host>`). Every Merge, Consent, Review and Cancel through such a page needs Face ID on a device that the
+worker's machine trusts. Of the settings the page can only switch PRWatch off (until #135). While no worker is known,
+any machine that reaches the page server can pair first. See `docs/remote-worker.md`. Up to 20 machines can be paired
+with one page, which shows each with its own switch, settings and pull requests. See `docs/several-workers.md`.
 
 The page shows the factory roots and the `claude` program but can't change them. Change them on the worker's machine, for
 example with `scripts/launch-agent.sh paths --claude-root <folder>`; it shows the old and new value and asks first. An
@@ -21,7 +21,9 @@ installed version from before this command doesn't know it, so update PRWatch fi
 In Settings, "Face ID" registers a device (its passkey) on a machine. First tell that machine the page's Tailscale
 address with `scripts/launch-agent.sh devices address <address>`. After registering, `devices confirm` there shows a
 code to compare and asks before it trusts the device. `devices` lists and `devices remove <name>` removes. Do this only
-on a page server you trust. Nothing asks for Face ID yet. See `docs/face-id-devices.md`.
+on a page server you trust. From the first device on, every Merge, Consent, Review and Cancel of that machine asks for
+Face ID or Touch ID, so open the page at its Tailscale address then: the one at `127.0.0.1` can't tap any more. There is
+no way back to the token alone. See `docs/face-id-devices.md`.
 
 Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
 for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the

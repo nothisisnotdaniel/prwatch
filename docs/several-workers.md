@@ -93,8 +93,8 @@ the next one to pair needs no confirmation.
 - Names and all other text of a machine are set with `textContent` only. A name is shown only when `WorkerName` accepts
   it, and an id is used only as 64 hex digits.
 
-Until #140 and #135 whoever has the page's token can turn every machine off or remove one, and whoever controls the page
-server can send taps to every connected machine.
+Until #135 whoever has the page's token, or controls the page server, can turn every machine off or remove one. A tap
+needs Face ID, and its signature counts for one machine only ([Face ID](face-id-devices.md#signed-taps)).
 
 ## The tests
 

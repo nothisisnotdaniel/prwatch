@@ -7,20 +7,26 @@ using System.Text.Json;
 
 namespace PRWatch.Link;
 
-/// <summary>The checks of a new passkey (WebAuthn, attestation <c>none</c>) and the code that the page and the machine
-/// show for it. Pure: it reads no file and no clock.</summary>
+/// <summary>The checks of a new passkey (WebAuthn, attestation <c>none</c>), the code that the page and the machine show
+/// for it, and the checks of a tap signed with one. Pure: it reads no file and no clock.</summary>
 internal static class PasskeyRules
 {
     /// <summary>ECDSA with P-256 and SHA-256, the only accepted algorithm.</summary>
     public const int Es256 = -7;
 
-    /// <summary>How long a registration may take, from the challenge to the yes on the machine.</summary>
+    /// <summary>How long a registration may take, from the challenge to the yes on the machine, and a tap from its
+    /// challenge to the worker.</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
     /// <summary>The first line of what the code is made from.</summary>
     private const string Context = "PRWatch device registration 1";
 
+    /// <summary>The first line of the text that a tap's signature covers.</summary>
+    private const string TapContext = "PRWatch tap 1";
+
     private const string CreateType = "webauthn.create";
+
+    private const string AssertType = "webauthn.get";
 
     /// <summary>The longest credential ID that WebAuthn allows.</summary>
     private const int MaxCredentialBytes = 1023;
@@ -28,6 +34,9 @@ internal static class PasskeyRules
     // authenticatorData: SHA-256 of the host, flags, counter, authenticator's ID, length of the credential ID, that ID,
     // key.
     private const int FlagsAt = 32;
+
+    /// <summary>The hash, the flags and the counter: all that the data of a signature must hold.</summary>
+    private const int MinDataBytes = 37;
 
     private const int CredentialLengthAt = 53;
 
@@ -39,7 +48,7 @@ internal static class PasskeyRules
 
     private const byte HasCredential = 0x40;
 
-    private const byte NeededFlags = UserPresent | UserVerified | HasCredential;
+    private const byte VerifiedFlags = UserPresent | UserVerified;
 
     private static readonly JsonDocumentOptions NoDuplicates = new() { AllowDuplicateProperties = false };
 
@@ -62,7 +71,36 @@ internal static class PasskeyRules
             return DeviceErrors.Invalid;
         }
 
-        return ClientRefusal(client, challenge, address);
+        return ClientRefusal(client, CreateType, challenge, address);
+    }
+
+    /// <summary>SHA-256 of the text that stands for one tap: what is done to which pull request at which head, on which
+    /// machine (<paramref name="machine"/>, its <c>machine-id</c>) and for which challenge. It is the challenge that the
+    /// device signs. No part can hold a line break, so no two taps share a text. <c>app.js</c> has the same.</summary>
+    public static byte[] TapHash(PrRequest request, Guid machine, string challenge)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(challenge);
+        string action = request.Consent ? PrActions.Consent : request.Action;
+        return SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', TapContext, action, machine.ToString("D"),
+            request.Root, request.Project, request.Number.ToString(CultureInfo.InvariantCulture), request.HeadSha,
+            challenge)));
+    }
+
+    /// <summary>True when <paramref name="faceId"/> is the signature of <paramref name="tapHash"/>, made at
+    /// <paramref name="address"/> by a verified user with the passkey of <paramref name="publicKey"/>. A counter of 0 and
+    /// the backup flags are fine: synced passkeys have both.</summary>
+    public static bool IsSigned(TapFaceId faceId, byte[] tapHash, PageAddress address, string publicKey)
+    {
+        ArgumentNullException.ThrowIfNull(faceId);
+        ArgumentNullException.ThrowIfNull(tapHash);
+        ArgumentNullException.ThrowIfNull(address);
+        return Bytes(faceId.AuthenticatorData) is { Length: >= MinDataBytes } data
+            && IsVerifiedAt(data, address.Host)
+            && Bytes(faceId.ClientDataJson) is { } client
+            && ClientRefusal(client, AssertType, tapHash, address) is null
+            && Bytes(faceId.Signature) is { } signature
+            && RemoteKeys.IsSignedByDevice(publicKey, signature, [.. data, .. SHA256.HashData(client)]);
     }
 
     /// <summary>True for a credential ID in the one base64url form of its bytes.</summary>
@@ -111,19 +149,26 @@ internal static class PasskeyRules
     private static bool IsFor(byte[] data, string host, byte[] credentialId)
     {
         return data.Length > CredentialAt + credentialId.Length
-            && data.AsSpan(0, FlagsAt).SequenceEqual(SHA256.HashData(Encoding.ASCII.GetBytes(host)))
-            && (data[FlagsAt] & NeededFlags) == NeededFlags
+            && IsVerifiedAt(data, host)
+            && (data[FlagsAt] & HasCredential) != 0
             && BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(CredentialLengthAt)) == credentialId.Length
             && data.AsSpan(CredentialAt, credentialId.Length).SequenceEqual(credentialId);
     }
 
-    private static string? ClientRefusal(byte[] client, byte[] challenge, PageAddress address)
+    /// <summary>True for data of <paramref name="host"/> with a user who was present and verified.</summary>
+    private static bool IsVerifiedAt(byte[] data, string host)
+    {
+        return data.AsSpan(0, FlagsAt).SequenceEqual(SHA256.HashData(Encoding.ASCII.GetBytes(host)))
+            && (data[FlagsAt] & VerifiedFlags) == VerifiedFlags;
+    }
+
+    private static string? ClientRefusal(byte[] client, string type, byte[] challenge, PageAddress address)
     {
         try
         {
             using JsonDocument document = JsonDocument.Parse(client, NoDuplicates);
             JsonElement root = document.RootElement;
-            if (root.GetProperty("type").GetString() != CreateType
+            if (root.GetProperty("type").GetString() != type
                 || root.GetProperty("origin").GetString() != address.Text
                 || (root.TryGetProperty("crossOrigin", out JsonElement cross) && cross.ValueKind != JsonValueKind.False))
             {

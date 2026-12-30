@@ -73,21 +73,23 @@ connection.
 | `GetStateAsync` | nothing | `WorkerState`: `Status` (its `updateLock` read at the call), `Settings`, the ledger's entries and one `FactoryInfo` per root kind |
 | `SubmitRequestAsync` | `RequestCommand`: the action and the body's bytes | `RequestAnswer`: the accepted request, or a code of `RequestErrors` |
 | `ChangeSettingsAsync` | `SettingsCommand`: the body's bytes | `SettingsAnswer`: the saved settings and root infos, or a code of `SettingsErrors`, `invalid_settings` with the invalid fields |
-| `RegisterDeviceAsync` | `DeviceCommand`: `start`, or `register` with the body's bytes | `DeviceAnswer`: the challenge, or when the waiting request ends, or a code of `DeviceErrors` |
+| `RegisterDeviceAsync` | `DeviceCommand`: `start`, `register` with the body's bytes, or `tap` | `DeviceAnswer`: the challenge, when the waiting request ends, a tap's challenge, or a code of `DeviceErrors` |
 
-- A command carries the bytes as the client sent them. The page only caps their size (1024 bytes for a tap, 16 KiB
+- A command carries the bytes as the client sent them. The page only caps their size (4096 bytes for a tap, 16 KiB
   for the settings, 8 KiB for a passkey); the worker makes every check itself, the caps too.
-- One request command is one worker call: read the signing key when the tap needs one and refuse it if it must be, write
-  the request file, `Watcher.NoteRequest`, the status with the tap, then `PollSoon`, in this order. The file and the tap
-  share one clock read. One settings command saves the change and resets the login state.
+- One request command is one worker call: check the Face ID signature when the tap needs or has one, read the signing key
+  when the tap needs one and refuse it if it must be, write the request file, `Watcher.NoteRequest`, the status with the
+  tap, then `PollSoon`, in this order. The file and the tap share one clock read. One settings
+  command saves the change and resets the login state.
 - `PageConnection` hands a tap or a settings change to the worker with where it came from (`ITapLink`, `TapOrigin`): the
   page server on this machine, or a remote one. It takes that from the connection that carried the call, never from the
-  message. One handed over without it counts as remote. [Signed requests](signed-requests.md) says what depends on it for
-  a tap, [Folder paths](settings-paths.md) for a settings change.
+  message. One handed over without it counts as remote. [Face ID](face-id-devices.md#signed-taps) says what depends on it
+  for a tap, [Folder paths](settings-paths.md) for a settings change.
 - The HTTP code of an error code is the page's: `invalid_request` 400, `root_not_ready`, `stale_request`,
-  `base_refused`, `remote_tap`, `key_not_private` and `key_invalid` 409, `unknown_pr` 404, `write_failed` 500;
+  `base_refused`, `key_not_private`, `key_invalid` and the [codes of Face ID](face-id-devices.md#how-a-tap-is-signed)
+  409, `unknown_pr` 404, `write_failed` 500;
   `invalid_settings` 400, `paths_only_on_machine` and `remote_settings` 409, `save_failed` 500.
-- [Face ID devices](face-id-devices.md) has the codes of a registration. No call trusts or removes a device.
+- [Face ID](face-id-devices.md) has the codes of a registration. No call trusts or removes a device.
 
 ## Without a worker or an answer
 

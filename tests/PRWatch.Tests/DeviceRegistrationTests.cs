@@ -360,7 +360,10 @@ public sealed class DeviceRegistrationTests : IDisposable
         Save(new PasskeySample("AAEC").Device(FakeClock.DefaultNow));
         byte[] before = File.ReadAllBytes(ListFile);
         using HttpClient bare = factory.CreateClient();
-        foreach (string route in new[] { PrWatchApp.StartDeviceRoute, PrWatchApp.RegisterDeviceRoute })
+        foreach (string route in new[]
+        {
+            PrWatchApp.StartDeviceRoute, PrWatchApp.RegisterDeviceRoute, PrWatchApp.ChallengeRoute,
+        })
         {
             using HttpResponseMessage refused = await bare.PostAsync(route, Json("{}"));
             Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
@@ -409,6 +412,7 @@ public sealed class DeviceRegistrationTests : IDisposable
 
         Assert.Equal((HttpStatusCode.Conflict, NotYet), await Post(PrWatchApp.StartDeviceRoute, ""));
         Assert.Equal((HttpStatusCode.Conflict, NotYet), await Post(PrWatchApp.RegisterDeviceRoute, "{}"));
+        Assert.Equal((HttpStatusCode.Conflict, NotYet), await Post(PrWatchApp.ChallengeRoute, ""));
         client ??= factory.CreateTokenClient();
         using HttpResponseMessage read = await client.GetAsync(PrWatchApp.DevicesRoute);
         Assert.Equal((HttpStatusCode.Conflict, NotYet), (read.StatusCode, await read.Content.ReadAsStringAsync()));
@@ -424,6 +428,38 @@ public sealed class DeviceRegistrationTests : IDisposable
         Assert.Contains("Register a device only on a page server you trust.", doc, StringComparison.Ordinal);
         Assert.Contains("scripts/launch-agent.sh devices address <address>", doc, StringComparison.Ordinal);
         Assert.Contains("(docs/face-id-devices.md)", rules, StringComparison.Ordinal);
+    }
+
+    /// <summary>Job 1118, AC-16: the doc has both ways to register again, and no doc says any more that nothing asks for
+    /// Face ID or that a remote tap is refused.</summary>
+    [Fact]
+    public void TheDocs_SayWhenATapNeedsFaceId_AndHowToRegisterAgain()
+    {
+        string doc = Flat("docs/face-id-devices.md");
+        Assert.Contains("After the last device was removed:** tap Register on the page, then run "
+            + "`scripts/launch-agent.sh devices confirm` on the machine.", doc, StringComparison.Ordinal);
+        Assert.Contains("When `devices.json` can't be used:** correct or delete the file by hand on the machine.", doc,
+            StringComparison.Ordinal);
+        Assert.Contains("open the Mac's own page at its Tailscale address too", doc, StringComparison.Ordinal);
+        Assert.Contains("A tampered page could show one pull request and have another one signed", doc,
+            StringComparison.Ordinal);
+        foreach (string file in new[]
+        {
+            "README.md", "CLAUDE.md", "docs/face-id-devices.md", "docs/signed-requests.md", "docs/remote-worker.md",
+            "docs/several-workers.md", "docs/worker-link.md", "docs/glossary.md",
+        })
+        {
+            string text = Flat(file);
+            foreach (string outdated in new[] { "remote_tap", "asks for Face ID yet", "#140", "can't prove yet" })
+            {
+                Assert.False(text.Contains(outdated, StringComparison.OrdinalIgnoreCase), file + ": " + outdated);
+            }
+        }
+    }
+
+    private static string Flat(string file)
+    {
+        return string.Join(' ', RepoFiles.Read(file).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
     // --- helpers -------------------------------------------------------------------------------------

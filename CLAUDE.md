@@ -93,9 +93,10 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     digits>`), never another machine's; its GUID is in `machine-id` (`0600`, data folder `0700`). It never writes job
     records, backlogs, reviews, comments or any file in a project repo or a root, those two files aside. The files
     for Face ID are `device-request.json` (the worker), `devices.json` and `face-id-address.json` (only the command
-    `devices`), all `0600`, with their lock file `.prwatch-devices.lock`. For a worker on another machine the worker's
-    own files are also `page-address.json` and `worker-key.pem`, the page server's `workers.json` (all `0600`, in a
-    `0700` folder); the page server never writes a state that a worker reported, and no key or pairing code is logged.
+    `devices`) and the marker `face-id-required.json` (both; never deleted), all `0600`, with their lock file
+    `.prwatch-devices.lock`. For a worker on another machine the worker's own files are also `page-address.json` and
+    `worker-key.pem`, the page server's `workers.json` (all `0600`, in a `0700` folder); the page server never writes a
+    state that a worker reported, and no key or pairing code is logged.
   - **Processes:** PRWatch runs exactly six programs: the page server only the worker (program 5), the worker only
     programs 1 to 4 and 6. Each has a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
@@ -168,9 +169,12 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   - **Consent and merges:** PRWatch never decides them in code. An untrusted author's tests run only after the
     user taps Consent (a `review` request with `consent: true` for the current `headSha`); an untrusted clean
     round merges only after a Merge tap (a `merge` request for that head). Every request names the `headSha` the
-    user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). In a `game` root a Merge or Consent
-    is signed with the Game Factory's key, at the user's tap only, never for a retry or an automatic run; a tap through
-    a remote page server is refused while that key exists, and a key that can't be used refuses the tap. Without a key
+    user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). Each Merge, Consent, Review and
+    Cancel tap needs a Face ID signature that the worker checks itself: always through a remote page server, on this
+    machine's own page once a device was registered, never again the token alone
+    ([Face ID](docs/face-id-devices.md)). Automatic reviews, retries and merges need none. In a `game` root a Merge or
+    Consent is signed with the Game Factory's key, at the user's tap only, never for a retry or an automatic run; a key
+    that can't be used refuses the tap. Without a key
     they stay unsigned; requests to a `claude` root always do. Only the worker reads the key: it never reaches the page
     server, a log, an environment variable or a process argument. A signed tap expires after 24 hours. Auto-merge for
     trusted authors is a setting per root, off by default: `job.py pr merge` merges a trusted clean round headless
@@ -333,13 +337,13 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and
   restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
 - [A worker on another machine](docs/remote-worker.md): the switch and the commands, pairing, the key and address
-  files, the `/worker` route, `/api/connection`, what stays in memory and the known gaps until #140 and #135.
+  files, the `/worker` route, `/api/connection`, what stays in memory and the known gaps until #135.
 - [Several machines on one page](docs/several-workers.md): which machine a request means (`?worker=`), turning all off,
   removing a machine, names and the limit of 20, and what the page shows for each.
 - [Folder paths](docs/settings-paths.md): the command `paths`, which settings changes a page may make, the settings file's
   lock, its kinds (valid, stale, missing, unusable, linked) and how a running worker takes it up.
-- [Face ID devices](docs/face-id-devices.md): registering a device per machine, the command `devices`, the checks of a
-  passkey, the code, the page's address, the files and the routes.
+- [Face ID](docs/face-id-devices.md): which taps need it, what is signed and checked, registering a device per machine
+  (again), the command `devices`, the code, the page's address, the files and the routes.
 - [Signed requests](docs/signed-requests.md): which taps for the Game Factory are signed or refused, the key file and
   its checks, the expiry after 24 hours and the removal of an expired request file.
 - [Signed releases](docs/signing.md): the one-time setup of the certificate, its secrets and `signing-cert.sha1`, what is

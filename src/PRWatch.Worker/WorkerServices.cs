@@ -70,6 +70,8 @@ internal static class WorkerServices
             Environment.MachineName,
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<DeviceRandom>()));
+        services.AddHostedService(provider => new FaceIdKeeper(
+            new DeviceFiles(folder, provider.GetRequiredService<TimeProvider>())));
         services.AddSingleton<IWorkerLink, WorkerLink>();
     }
 
@@ -145,6 +147,29 @@ internal static class WorkerServices
                 });
             }
 
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>At start, makes the marker for devices that were registered before there was one
+    /// (<see cref="DeviceFiles.KeepFaceId"/>).</summary>
+    private sealed class FaceIdKeeper : IHostedService
+    {
+        private readonly DeviceFiles files;
+
+        public FaceIdKeeper(DeviceFiles files)
+        {
+            this.files = files;
+        }
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            files.KeepFaceId();
             return Task.CompletedTask;
         }
 

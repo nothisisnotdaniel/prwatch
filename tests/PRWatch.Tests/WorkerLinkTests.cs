@@ -61,6 +61,7 @@ public sealed class WorkerLinkTests
             Roots = new RootInfos { Claude = FactoryInfo.Empty, Game = FactoryInfo.Empty },
             ReviewsUnavailable = false,
             Devices = null,
+            FaceId = false,
         };
 
         WorkerState back = AssertRoundTrip(state);
@@ -105,10 +106,12 @@ public sealed class WorkerLinkTests
         {
             Challenge = LinkSamples.Challenge(),
             RequestExpiresAt = LinkSamples.Devices().RequestExpiresAt,
+            Tap = LinkSamples.TapChallenge(),
             Error = DeviceErrors.NoAddress,
         };
         AssertNoDefault(device);
         AssertRoundTrip(device);
+        AssertRoundTrip(new DeviceAnswer { Tap = LinkSamples.TapChallenge() });
         AssertRoundTrip(new DeviceAnswer { RequestExpiresAt = LinkSamples.Devices().RequestExpiresAt });
         foreach (string code in DeviceErrors.All)
         {
@@ -551,7 +554,7 @@ public sealed class WorkerLinkTests
         (object? Value, bool)? unset = null)
     {
         visit(path, value, unset);
-        if (value is null or string or byte[] || value.GetType().IsPrimitive || value is DateTimeOffset)
+        if (value is null or string or byte[] || value.GetType().IsPrimitive || value is DateTimeOffset or Guid)
         {
             return;
         }
@@ -597,6 +600,7 @@ public sealed class WorkerLinkTests
             string text => "\"" + text + "\"",
             byte[] bytes => "bytes " + Convert.ToHexString(bytes),
             DateTimeOffset time => time.Ticks.ToString(CultureInfo.InvariantCulture) + "+" + time.Offset.Ticks,
+            Guid id => id.ToString("D"),
             double number => number.ToString("R", CultureInfo.InvariantCulture),
             IFormattable number when value.GetType().IsPrimitive => number.ToString(null, CultureInfo.InvariantCulture),
             bool flag => flag ? "true" : "false",
@@ -626,7 +630,8 @@ public sealed class WorkerLinkTests
 
         public async Task<RequestAnswer> SubmitRequestAsync(RequestCommand command)
         {
-            return Cross(await worker.SubmitRequestAsync(LinkJson.Read<RequestCommand>(LinkJson.Write(command))));
+            return Cross(await worker.SubmitRequestAsync(
+                LinkJson.Read<RequestCommand>(LinkJson.Write(command)), TapOrigin.Local));
         }
 
         public async Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)

@@ -38,14 +38,22 @@ internal static class RequestWriter
 
     private static readonly string[] ReviewKeys = ["root", "project", "number", "headSha", "consent"];
 
+    private const string FaceIdKey = "faceId";
+
+    private static readonly string[] FaceIdKeys =
+        ["challenge", "credentialId", "authenticatorData", "clientDataJson", "signature"];
+
     /// <summary>The request in <paramref name="body"/> when it keeps every rule for <paramref name="action"/>, else
     /// <c>null</c>: a JSON object of at most <see cref="MaxBodyBytes"/> with only the allowed keys (each once), a
     /// <c>root</c> that is a kind of <see cref="RootKinds"/> for which <paramref name="projectsOf"/> gives a list
     /// (a configured root), a project in that root's list only, an integer number from 1 to
-    /// <see cref="PrRules.MaxNumber"/>, a 40-hex head and, for <c>review</c> only, a bool <c>consent</c>.</summary>
+    /// <see cref="PrRules.MaxNumber"/>, a 40-hex head and, for <c>review</c> only, a bool <c>consent</c>. Any body may
+    /// have a <c>faceId</c> of the right form, given in <paramref name="faceId"/>; whether it is a good signature is
+    /// <see cref="TapChecks"/>'s question.</summary>
     public static PrRequest? Parse(string action, byte[] body,
-        Func<string, IReadOnlyCollection<string>?> projectsOf)
+        Func<string, IReadOnlyCollection<string>?> projectsOf, out TapFaceId? faceId)
     {
+        faceId = null;
         ArgumentNullException.ThrowIfNull(action);
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(projectsOf);
@@ -68,7 +76,8 @@ internal static class RequestWriter
             HashSet<string> seen = new(StringComparer.Ordinal);
             foreach (JsonProperty property in top.EnumerateObject())
             {
-                if (!allowed.Contains(property.Name, StringComparer.Ordinal) || !seen.Add(property.Name))
+                if ((property.Name != FaceIdKey && !allowed.Contains(property.Name, StringComparer.Ordinal))
+                    || !seen.Add(property.Name))
                 {
                     return null;
                 }
@@ -108,12 +117,58 @@ internal static class RequestWriter
                 consent = consentValue.GetBoolean();
             }
 
+            if (top.TryGetProperty(FaceIdKey, out JsonElement signed))
+            {
+                faceId = ReadFaceId(signed);
+                if (faceId is null)
+                {
+                    return null;
+                }
+            }
+
             return new PrRequest(root, action, project, number, headSha, consent);
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            // InvalidOperationException: a name or text that is no valid UTF-16 ("\ud800").
+            return null;
+        }
+    }
+
+    /// <summary>An object with exactly the five keys, each once and a base64url text; else <c>null</c>.</summary>
+    private static TapFaceId? ReadFaceId(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
         {
             return null;
         }
+
+        Dictionary<string, string> texts = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in value.EnumerateObject())
+        {
+            if (!FaceIdKeys.Contains(property.Name, StringComparer.Ordinal)
+                || property.Value.ValueKind != JsonValueKind.String
+                || property.Value.GetString() is not { } text
+                || PasskeyRules.Bytes(text) is null
+                || !texts.TryAdd(property.Name, text))
+            {
+                return null;
+            }
+        }
+
+        if (texts.Count != FaceIdKeys.Length || !PasskeyRules.IsCredentialId(texts["credentialId"]))
+        {
+            return null;
+        }
+
+        return new TapFaceId
+        {
+            Challenge = texts["challenge"],
+            CredentialId = texts["credentialId"],
+            AuthenticatorData = texts["authenticatorData"],
+            ClientDataJson = texts["clientDataJson"],
+            Signature = texts["signature"],
+        };
     }
 
     /// <summary>The file's bytes: exactly <c>{"action","headSha","consent"}</c>.</summary>

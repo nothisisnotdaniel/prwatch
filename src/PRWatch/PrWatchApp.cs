@@ -28,6 +28,9 @@ internal static class PrWatchApp
 
     public const string CancelRoute = "/api/prs/cancel";
 
+    /// <summary>Gives the challenge that one tap signs with Face ID.</summary>
+    public const string ChallengeRoute = "/api/prs/challenge";
+
     public const string DevicesRoute = "/api/devices";
 
     public const string StartDeviceRoute = "/api/devices/start";

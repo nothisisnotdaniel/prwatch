@@ -23,6 +23,8 @@ public sealed class DevicesCommandTests : IDisposable
 
     private string ListFile => Path.Combine(folder, DeviceFiles.ListFileName);
 
+    private string MarkerFile => Path.Combine(folder, DeviceFiles.RequiredFileName);
+
     private string AddressFile => Path.Combine(folder, DeviceFiles.AddressFileName);
 
     private string Shown => output.ToString();
@@ -88,6 +90,7 @@ public sealed class DevicesCommandTests : IDisposable
     public void Remove_TakesOnlyTheNamedDevice_AndTheLastLeavesAnEmptyList()
     {
         Save(Sample("iPhone").Device(clock.GetUtcNow()), Sample("iPad").Device(clock.GetUtcNow()));
+        files.KeepFaceId();
         byte[] before = File.ReadAllBytes(ListFile);
 
         Assert.Equal(1, Run("", "remove", "Mac"));
@@ -98,6 +101,8 @@ public sealed class DevicesCommandTests : IDisposable
         Assert.Equal(0, Run("", "remove", "iPad"));
         Assert.True(File.Exists(ListFile));
         Assert.Empty(files.ReadList()!);
+        // Taps still need Face ID.
+        Assert.True(File.Exists(MarkerFile));
     }
 
     // --- the question (AC-7) -------------------------------------------------------------------------
@@ -123,6 +128,7 @@ public sealed class DevicesCommandTests : IDisposable
             + "\n", Shown, StringComparison.Ordinal);
         Assert.Contains("[y/N]", Shown, StringComparison.Ordinal);
         Assert.Equal(stored ? 1 : 0, files.ReadList()!.Count);
+        Assert.Equal(stored, File.Exists(MarkerFile));
         Assert.Null(files.ReadRequest());
     }
 

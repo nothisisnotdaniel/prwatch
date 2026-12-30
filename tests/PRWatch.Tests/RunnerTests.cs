@@ -193,6 +193,26 @@ public sealed class RunnerTests
         AssertOnlyTheFixedEnvironment(env);
     }
 
+    /// <summary>Job 1118, AC-14: merging on its own needs no Face ID, neither with a registered device nor with a
+    /// separate page and none.</summary>
+    [NotWindowsTheory(SkipReasons.Reviews)]
+    [InlineData("a device")]
+    [InlineData("a separate page")]
+    public async Task Start_WithAutoMergeOn_PassesAutoMerge_WithoutFaceId(string setup)
+    {
+        using Rig rig = new();
+        FaceIdSetup.Make(rig.Watch, setup);
+        rig.Watch.Change("{\"roots\":{\"claude\":{\"autoMergeTrusted\":true}}}");
+        FakeClaude.SetStream(rig.Claude, Result());
+
+        Assert.True(rig.Runner.TryStart(Alpha1));
+
+        await rig.WaitForEnd("claude/Alpha-1");
+        JsonElement env = Assert.Single(rig.Calls()).GetProperty("env");
+        Assert.Equal("1", env.GetProperty(ClaudeReviewRunner.AutoMergeVariable).GetString());
+        AssertOnlyTheFixedEnvironment(env);
+    }
+
     /// <summary>Job 600: with <c>autoMergeTrusted</c> on, a trusted <c>factory</c> PR into <c>develop</c> gets
     /// <c>FACTORY_PR_AUTOMERGE</c> as an <c>Alpha</c> PR into <c>develop</c> does, and a <c>factory</c> release into
     /// <c>main</c> does not.</summary>

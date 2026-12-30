@@ -7,19 +7,21 @@ for a `claude` root stays as it was, and no key is looked for.
 
 ## Which form a tap gets
 
-Only for a `game` root. A refusal is a 409 with the code.
+Only for a `game` root, and only for a tap that got past the check of its Face ID signature
+([Signed taps](face-id-devices.md#signed-taps)): a tap from a remote page server always needs one, a tap from the page
+server on this machine once a device was registered. A refusal is a 409 with the code.
 
-| Tap | Key | From the page server on this machine | From a remote page server |
-|---|---|---|---|
-| Cancel, Review without consent | not looked at | unsigned | unsigned |
-| Merge, Consent | absent | unsigned | unsigned |
-| Merge, Consent | good | signed | `remote_tap` |
-| Merge, Consent | there, but not usable | `key_not_private` or `key_invalid` | `remote_tap` |
+| Tap | Key | Form |
+|---|---|---|
+| Cancel, Review without consent | not looked at | unsigned |
+| Merge, Consent | absent | unsigned |
+| Merge, Consent | good | signed |
+| Merge, Consent | there, but not usable | refused: `key_not_private` or `key_invalid` |
 
 - A refused tap changes nothing: no request file, no status, no tap. The page shows a fixed text for each code, without
   the key's path or content.
-- `PageConnection` takes where a tap came from once for each connection. An unknown origin counts as remote: only a tap
-  that is marked as local is signed. A remote page can't prove yet that a tap is the user's; Face ID (#140) adds that.
+- `PageConnection` takes where a tap came from once for each connection. An unknown origin counts as remote, so it needs
+  the Face ID signature, which proves that the tap is the user's.
 - A poll, an automatic run, a retry and a restart write no request file and never read the key.
 
 ## The key
