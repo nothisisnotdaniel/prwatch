@@ -91,7 +91,8 @@ public sealed partial class RequestTests
         List<string> with = await TapsAndSettings(registered: true);
 
         Assert.Equal(8, without.Count);
-        Assert.All(without.Where((_, index) => index % 2 == 0), answer => Assert.StartsWith("OK ", answer, StringComparison.Ordinal));
+        Assert.All(without.Where((_, index) => index % 2 == 0),
+            answer => Assert.StartsWith("OK ", answer, StringComparison.Ordinal));
         Assert.Equal(without, with);
     }
 

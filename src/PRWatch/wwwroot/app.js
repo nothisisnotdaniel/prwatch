@@ -52,6 +52,9 @@ const MaxNits = 20;
 const WorkerName = /^[A-Za-z0-9._ -]{1,40}$/;
 const PairingCode = /^[0-9]{8}$/;
 
+// The form of the page's address that a machine names; an origin, with a port only when it isn't 443.
+const PageAddress = /^https:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/;
+
 // A paired machine's id; nothing else gets into a request's address.
 const WorkerId = /^[0-9a-f]{64}$/;
 const ShortWorkerId = 6;
@@ -2499,12 +2502,15 @@ async function setUpdateInterval() {
 
 // --- Face ID devices ---
 
+const AddressCommand = "scripts/launch-agent.sh install --release --tailnet-host <name>";
+
 const DeviceTexts = {
+  setUp: "Set up:",
   none: "Not set up: no device is registered.",
   otherAddress: "Not set up: a device is registered only for another address of the page. Register it again.",
   unreadable: "This machine can't read its list of devices (devices.json). Nothing can be registered until that file is corrected or removed there.",
-  noAddress: "This machine doesn't know the page's address. Set it with scripts/launch-agent.sh install --tailnet-host <name> on the machine that serves this page.",
-  openAddress: "To register a device, open this page there at ",
+  noAddress: "This machine doesn't know the page's address. To set it, run this command in PRWatch's repo folder on the machine that serves this page:",
+  openAddress: "To register a device, open this page at ",
   noPasskeys: "This browser can't make passkeys. Open the page in Safari on your iPhone to register it.",
   registered: ", registered ",
   otherDevice: ", for another address: register it again",
@@ -2515,7 +2521,7 @@ const DeviceTexts = {
   notConfirmed: "Not confirmed. Try again.",
   passkeyFailed: "This device couldn't make a passkey that PRWatch accepts.",
   codeFor: "Code for ",
-  run: "Run this on the machine, compare the code and say yes only if it is the same:",
+  run: "Run this command in PRWatch's repo folder on the worker's machine, compare the code and say yes only if it is the same:",
   timeLeft: "Time left: ",
   done: " is registered.",
   ended: "This registration ended without a yes on the machine. To try again, tap Register. A passkey you don't use stays in the Passwords app until you delete it there.",
@@ -2526,7 +2532,7 @@ const ConfirmCommand = "scripts/launch-agent.sh devices confirm";
 // The fixed texts of the device routes' error codes.
 const DeviceErrors = {
   not_on_windows: "Face ID doesn't work on Windows yet.",
-  no_address: DeviceTexts.noAddress,
+  no_address: DeviceTexts.noAddress + " " + AddressCommand,
   invalid_registration: "The machine refused this passkey. Nothing was registered. Tap Register to try again.",
   challenge_expired: "This registration is too old or was replaced by a newer one. Tap Register to try again.",
   name_taken: "A device with this name is registered already. Tap Register and use another name, or remove the old one first.",
@@ -2624,34 +2630,42 @@ async function loadAllDevices() {
   await Promise.all(machines.map(loadDevices));
 }
 
-// The lines of one machine and whether a device can be registered for it from here.
+// One machine's row: its status, the names below it, a note on registering from here, a command for it, and whether
+// a device can be registered. warn marks a status that is a problem on the machine.
 function deviceLines(machine) {
+  const only = (status, warn) => ({ status, warn, names: [], note: "", command: "", can: false });
   if (machine.devices === null) {
-    return { lines: [Texts.loading], names: [], can: false };
+    return only(Texts.loading, false);
   }
   const state = machine.devices.state;
   if (!state) {
-    return { lines: [machine.devices.failure], names: [], can: false };
+    return only(machine.devices.failure, false);
   }
   if (state.unreadable) {
-    return { lines: [DeviceTexts.unreadable], names: [], can: false };
+    return only(DeviceTexts.unreadable, true);
   }
   const devices = state.devices.filter(device => device && WorkerName.test(device.name));
-  const lines = devices.some(device => device.current) ? []
-    : [devices.length === 0 ? DeviceTexts.none : DeviceTexts.otherAddress];
-  const names = devices.map(device => device.name + DeviceTexts.registered + formatTime(device.registeredAt)
+  const row = only(devices.some(device => device.current) ? DeviceTexts.setUp
+    : devices.length === 0 ? DeviceTexts.none : DeviceTexts.otherAddress, false);
+  row.names = devices.map(device => device.name + DeviceTexts.registered + formatTime(device.registeredAt)
     + (device.current ? "" : DeviceTexts.otherDevice));
-  let can = false;
-  if (typeof state.address !== "string") {
-    lines.push(DeviceTexts.noAddress);
+  if (typeof state.address !== "string" || !PageAddress.test(state.address)) {
+    row.note = DeviceTexts.noAddress;
+    row.command = AddressCommand;
   } else if (state.address !== location.origin) {
-    lines.push(DeviceTexts.openAddress + state.address);
+    row.note = DeviceTexts.openAddress + state.address;
   } else if (!canMakePasskeys()) {
-    lines.push(DeviceTexts.noPasskeys);
+    row.note = DeviceTexts.noPasskeys;
   } else {
-    can = true;
+    row.can = true;
   }
-  return { lines, names, can };
+  return row;
+}
+
+function commandBlock(text) {
+  const command = element("p", "path-command");
+  command.append(element("code", "", text));
+  return command;
 }
 
 // One row per machine; written only on a change, so a focused button stays.
@@ -2668,14 +2682,21 @@ function renderDevices() {
     if (row.name !== "") {
       item.append(element("p", "paired-name", row.name));
     }
-    item.append(...row.lines.map(line => element("p", "devices-line", line)));
+    item.append(element("p", row.warn ? "status-line warn" : "devices-line", row.status));
     if (row.names.length > 0) {
       const names = element("ul", "devices-names");
       names.append(...row.names.map(name => element("li", "", name)));
       item.append(names);
     }
+    if (row.note !== "") {
+      item.append(element("p", "devices-line", row.note));
+    }
+    if (row.command !== "") {
+      item.append(commandBlock(row.command));
+    }
     if (row.can) {
-      const button = element("button", "action", DeviceTexts.register + (row.name === "" ? "" : DeviceTexts.on + row.name));
+      const button = element("button", "action",
+        DeviceTexts.register + (row.name === "" ? "" : DeviceTexts.on + row.name));
       button.type = "button";
       button.addEventListener("click", () => startDevice(machines[index], button));
       item.append(button);
@@ -2737,6 +2758,14 @@ async function startDevice(machine, button) {
   document.getElementById("device-name").focus();
 }
 
+// Whether the machine's list, as last loaded, has name already, whatever its case. Asked before Face ID, because a
+// passkey that the machine then refuses would stay unused in the Passwords app.
+function nameTaken(machine, name) {
+  const state = machine.devices && machine.devices.state;
+  return Boolean(state) && state.devices.some(device =>
+    device && typeof device.name === "string" && device.name.toLowerCase() === name.toLowerCase());
+}
+
 // The second tap. Nothing is awaited before create: Safari opens Face ID only directly in a tap.
 async function createPasskey(event) {
   event.preventDefault();
@@ -2747,6 +2776,10 @@ async function createPasskey(event) {
   const name = document.getElementById("device-name").value;
   if (!WorkerName.test(name) || name.trim() !== name) {
     showMessage("device-error", DeviceTexts.badName);
+    return;
+  }
+  if (nameTaken(mine.machine, name)) {
+    showMessage("device-error", DeviceErrors.name_taken);
     return;
   }
   if (Date.now() >= mine.endsAt) {
@@ -2782,14 +2815,16 @@ async function createPasskey(event) {
 }
 
 function passkeyOptions(challenge) {
-  const name = "PRWatch on " + challenge.machine;
+  const name = WorkerName.test(challenge.machine) ? "PRWatch on " + challenge.machine : "PRWatch";
   return {
     rp: { id: location.hostname, name: "PRWatch" },
     user: { id: crypto.getRandomValues(new Uint8Array(32)), name, displayName: name },
     challenge: fromBase64Url(challenge.challenge),
     pubKeyCredParams: [{ type: "public-key", alg: -7 }],
     excludeCredentials: challenge.registered.map(id => ({ type: "public-key", id: fromBase64Url(id) })),
-    authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" },
+    authenticatorSelection: {
+      authenticatorAttachment: "platform", residentKey: "required", userVerification: "required",
+    },
     attestation: "none",
     timeout: RegisterSeconds * 1000,
   };
@@ -2836,12 +2871,10 @@ async function sendPasskey(mine, name, credential) {
   mine.name = name;
   mine.expiresAt = body.requestExpiresAt;
   document.getElementById("device-form").hidden = true;
-  const command = element("p", "path-command");
-  command.append(element("code", "", ConfirmCommand));
   document.getElementById("device-note").replaceChildren(
     element("p", "", DeviceTexts.codeFor + name + (several() ? DeviceTexts.on + mine.machine.name : "") + ":"),
     element("p", "pairing-code", code.slice(0, 4) + " " + code.slice(4)),
-    element("p", "", DeviceTexts.run), command);
+    element("p", "", DeviceTexts.run), commandBlock(ConfirmCommand));
   showTimeLeft(mine);
   registrationTimer = setInterval(() => tickRegistration(mine), 1000);
 }
@@ -2864,8 +2897,8 @@ async function tickRegistration(mine) {
   }
 }
 
-// The registration is over once its device is listed, or once the machine doesn't have its request any more. The command
-// removes the request just before it lists the device, so only a second answer without both ends it.
+// The registration is over once its device is listed, or once the machine doesn't have its request any more. The
+// command removes the request just before it lists the device, so only a second answer without both ends it.
 function checkRegistration(state) {
   const mine = registration;
   if (mine.expiresAt === null) {

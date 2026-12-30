@@ -217,8 +217,9 @@ public sealed partial class ScriptTests
         }
     }
 
-    /// <summary>The other commands don't enter the block: it is one <c>if</c> on the words <c>paths</c> and <c>devices</c>, after a longer
-    /// usage text, right before RoomKit's own choice of the command; and it has no <c>eval</c>.</summary>
+    /// <summary>The other commands don't enter the block: it is one <c>if</c> on the words <c>paths</c> and
+    /// <c>devices</c>, after a longer usage text, right before RoomKit's own choice of the command; and it has no
+    /// <c>eval</c>.</summary>
     [NotWindowsFact(SkipReasons.MacScripts)]
     public void PathsBlock_IsOnlyForItsOwnCommand()
     {

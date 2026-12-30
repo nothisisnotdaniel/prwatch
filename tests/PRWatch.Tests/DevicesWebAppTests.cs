@@ -7,7 +7,8 @@ namespace PRWatch.Tests;
 public sealed partial class UpdatesWebAppTests
 {
     /// <summary>The page at an address with passkeys; <c>made</c> holds the options of each <c>create</c>, whose answer is
-    /// <c>passkey()</c>. <c>until</c> waits for a state of the page, as the hash for the code takes its own time.</summary>
+    /// <c>passkey()</c>. <c>until</c> waits for a state of the page, as the hash for the code takes its own time;
+    /// 60 s of the real clock bound it, since the page's own is a stand-in.</summary>
     private const string Phone = """
         globalThis.location = { origin: Page, hostname: "mac.example.ts.net" };
         globalThis.PublicKeyCredential = class {};
@@ -18,7 +19,8 @@ public sealed partial class UpdatesWebAppTests
           getAuthenticatorData: () => bytes("AQID"), clientDataJSON: bytes("e30=") } });
         navigator.credentials = { create: (options) => { made.push(options.publicKey); return passkey(); } };
         const until = async (what, ready) => {
-          for (let turn = 0; turn < 100000; turn += 1) {
+          const end = process.hrtime.bigint() + 60_000_000_000n;
+          while (process.hrtime.bigint() < end) {
             if (ready()) { return; }
             await settle();
           }
@@ -106,7 +108,7 @@ public sealed partial class UpdatesWebAppTests
             sent.EnumerateObject().Select(property => property.Name));
         Assert.Equal("Time left: 3:55", Text(seen, "later"));
         Assert.Equal("My iPhone is registered.", Text(seen, "done"));
-        Assert.StartsWith("My iPhone, registered ", Text(seen, "listed"), StringComparison.Ordinal);
+        Assert.StartsWith("Set up:|My iPhone, registered ", Text(seen, "listed"), StringComparison.Ordinal);
         // At most the page's own refresh every 30 s, no more the question every 5 s.
         Assert.InRange(seen.GetProperty("quiet").GetInt32(), 0, 1);
         Assert.True(seen.GetProperty("regions").GetBoolean());
@@ -128,15 +130,19 @@ public sealed partial class UpdatesWebAppTests
               machine(id("6"), "Windows", "A", { refuse: { "GET /api/devices": [409, "not_on_windows"] } }),
               machine(id("7"), "Homeless", "A", state({ address: null })),
               machine(id("8"), "Markup", "A", state({ devices: [listed("<img src=x>", true)] })),
+              machine(id("9"), "Odd", "A", state({ address: "https://" + "x".repeat(300) })),
             ];
             """, """
             await loaded();
             await open();
-            return { rows: $("devices-list").children.map(shown), images: $("devices").querySelectorAll("img").length };
+            const rows = $("devices-list").children;
+            return { rows: rows.map(shown), images: $("devices").querySelectorAll("img").length,
+              warned: rows.map(row => row.querySelectorAll(".warn").length).join(""),
+              command: shown(rows[6].querySelector(".path-command")) };
             """);
 
         string[] rows = Lines(seen, "rows");
-        Assert.Matches("^Set\\|iPhone, registered [^|]+\\|Old, registered [^|]+, for another address: register it again"
+        Assert.Matches("^Set\\|Set up:\\|iPhone, registered [^|]+\\|Old, registered [^|]+, for another address: register it again"
             + "\\|Register this device on Set$", rows[0]);
         Assert.Equal("None|Not set up: no device is registered.|Register this device on None", rows[1]);
         Assert.StartsWith("Moved|Not set up: a device is registered only for another address of the page. Register it again.|",
@@ -145,8 +151,13 @@ public sealed partial class UpdatesWebAppTests
         Assert.StartsWith("Broken|This machine can't read its list of devices", rows[3], StringComparison.Ordinal);
         Assert.Equal("NoData|No data until a worker connects.", rows[4]);
         Assert.Equal("Windows|Face ID doesn't work on Windows yet.", rows[5]);
-        Assert.Contains("--tailnet-host", rows[6], StringComparison.Ordinal);
-        Assert.All(rows[3..7], row => Assert.DoesNotContain("Register this device", row, StringComparison.Ordinal));
+        // Without --release the script would build from source and remove the updater.
+        Assert.Equal("scripts/launch-agent.sh install --release --tailnet-host <name>", Text(seen, "command"));
+        Assert.Contains("doesn't know the page's address", rows[6], StringComparison.Ordinal);
+        Assert.Equal(rows[6].Replace("Homeless", "Odd", StringComparison.Ordinal), rows[8]);
+        Assert.Equal("000100000", Text(seen, "warned"));
+        Assert.All((string[])[.. rows[3..7], rows[8]],
+            row => Assert.DoesNotContain("Register this device", row, StringComparison.Ordinal));
         Assert.Equal(0, seen.GetProperty("images").GetInt32());
     }
 
@@ -210,6 +221,48 @@ public sealed partial class UpdatesWebAppTests
         Assert.Equal("This device's passkey is registered on this machine already.", Text(seen, "known"));
         Assert.True(seen.GetProperty("form").GetBoolean());
         Assert.Equal(1, seen.GetProperty("registers").GetInt32());
+    }
+
+    /// <summary>AC-8, AC-10: a name that the machine lists already is refused before Face ID, so no unused passkey is
+    /// left behind; another name goes on with the same challenge.</summary>
+    [Fact]
+    public async Task ATakenName_IsRefusedBeforeFaceId()
+    {
+        JsonElement seen = await OnThePage(Phone + One, """
+            await loaded();
+            fleet[0].devices = { ...fleet[0].devices, devices: [listed("iPhone", false)] };
+            await open();
+            await start("Register this device");
+            await proceed("IPHONE");
+            const seen = { error: shown($("device-error")), made: made.length, form: $("device-form").hidden };
+            await proceed("New iPhone");
+            await until("the code", () => shown($("device-note")).includes("Code for"));
+            seen.starts = posts().filter(post => post.startsWith("/api/devices/start")).length;
+            seen.after = shown($("device-error"));
+            return seen;
+            """);
+
+        Assert.StartsWith("A device with this name is registered already.", Text(seen, "error"), StringComparison.Ordinal);
+        Assert.Equal(0, seen.GetProperty("made").GetInt32());
+        Assert.False(seen.GetProperty("form").GetBoolean());
+        Assert.Equal(1, seen.GetProperty("starts").GetInt32());
+        Assert.Equal("", Text(seen, "after"));
+    }
+
+    /// <summary>A machine's name of another form doesn't get into the passkey's name.</summary>
+    [Fact]
+    public async Task AnOddMachineName_StaysOutOfThePasskey()
+    {
+        JsonElement seen = await OnThePage(Phone + One, """
+            await loaded();
+            fleet[0].name = "x".repeat(41);
+            await open();
+            await start("Register this device");
+            await proceed("iPhone");
+            return { user: made[0].user.name };
+            """);
+
+        Assert.Equal("PRWatch", Text(seen, "user"));
     }
 
     /// <summary>AC-12: the code goes when the machine doesn't have the request any more, or after 5 minutes.</summary>

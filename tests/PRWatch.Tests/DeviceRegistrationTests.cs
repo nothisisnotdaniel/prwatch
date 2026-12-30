@@ -159,7 +159,8 @@ public sealed class DeviceRegistrationTests : IDisposable
         string challenge = await Challenge();
         PasskeySample passkey = new(challenge);
 
-        Assert.Equal((HttpStatusCode.BadRequest, Invalid), await Post(PrWatchApp.RegisterDeviceRoute, Spoiled(passkey, wrong)));
+        Assert.Equal((HttpStatusCode.BadRequest, Invalid),
+            await Post(PrWatchApp.RegisterDeviceRoute, Spoiled(passkey, wrong)));
 
         Assert.False(File.Exists(RequestFile));
         // The page server itself refuses a body above the cap, so that one never reaches the worker.

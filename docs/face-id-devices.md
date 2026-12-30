@@ -12,8 +12,8 @@ register another device and still show you the code that the machine expects.
 
 1. Open the page at its Tailscale address in Safari, then Settings, "Face ID". The page at `127.0.0.1` has no button
    and names the address to open.
-2. Tap Register, give the device a name (1 to 40 letters, digits, spaces, dots, underscores or dashes), tap Create
-   passkey and confirm with Face ID.
+2. Tap Register, give the device a name (1 to 40 letters, digits, spaces, dots, underscores or dashes), tap
+   Continue with Face ID and confirm.
 3. Run the command on the machine, compare the code and answer `y` only if it is the same:
 
 ```
@@ -26,7 +26,7 @@ All of it must be done within 5 minutes from the tap on Register. Then start aga
 |---|---|
 | `scripts/launch-agent.sh devices` | lists the devices with the date and the address each was registered for |
 | `scripts/launch-agent.sh devices confirm` | shows the waiting device's name, address and code, then asks `[y/N]` |
-| `scripts/launch-agent.sh devices remove <name>` | removes a device |
+| `scripts/launch-agent.sh devices remove <name>` | removes a device; quote a name with spaces |
 
 Without the script run `PRWatch.Worker devices …` in the app folder; it also takes `--TokenFile`, whose folder is the data
 folder. The command needs no running worker and opens no connection. An installed version from before this command
@@ -54,11 +54,14 @@ The worker takes the page's address only from its own setup, never from a messag
 1. With an entry `page-address.json` ([A worker on another machine](remote-worker.md)) it is that address, and none while
    the entry can't be used.
 2. Without the entry it is `--TailnetHost` and `--TailnetPort`, which the page server hands to the worker it starts
-   (`scripts/launch-agent.sh install --tailnet-host <host>`).
+   (`scripts/launch-agent.sh install --release --tailnet-host <host>`, with `--tailnet-port <port>` for a port other
+   than 443). Without `--release` that command builds from source and removes the updater.
 
-Without an address nothing can be registered (`no_address`). The command knows the address only from a usable
-`page-address.json`: with one that differs it marks a device "must be registered again". Otherwise it can't tell, and only
-shows the address of each device.
+Without an address nothing can be registered (`no_address`), and the page shows that install command. It changes nothing
+while an entry `page-address.json` can't be used, because the entry wins: correct or remove that file first.
+
+The command `devices` knows the address only from a usable `page-address.json`: with one that differs it marks a device
+"must be registered again". Otherwise it can't tell, and only shows the address of each device.
 
 ## What the worker checks
 
@@ -74,10 +77,10 @@ at most 20 devices. The command checks these again after the `y`.
 
 ## The code
 
-8 digits from a SHA-256 over a fixed context, the address, the challenge, the credential ID, the public key and the name,
-one per line; none of them can hold a line break. The page works it out from its own values (`deviceCode` in `app.js`), the command from the
-request file (`PasskeyRules.Code`). It is never sent, stored or logged. A test on each side holds both to the same fixed
-values.
+8 digits from a SHA-256 over a fixed context, the address, the challenge, the credential ID, the public key and the
+name, one per line; none of them can hold a line break. The page works it out from its own values (`deviceCode` in
+`app.js`), the command from the request file (`PasskeyRules.Code`). It is never sent, stored or logged. A test on each
+side holds both to the same fixed values.
 
 ## The files
 

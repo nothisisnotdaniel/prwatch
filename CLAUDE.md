@@ -91,11 +91,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     writes or deletes `factory/prs/<repo>-<n>/earlier-rounds.md` of the root (the reviews of the user's other
     machines, fenced as data, never through a symlink). On GitHub it writes only its own label (`prwatch: <name> <8
     digits>`), never another machine's; its GUID is in `machine-id` (`0600`, data folder `0700`). It never writes job
-    records, backlogs, reviews, comments or any file in a project repo or a root, those two files aside. The devices for Face ID are
-    `device-request.json` (the worker) and `devices.json` (only the command `devices`), both `0600`. For a worker
-    on another machine the worker's own files are also `page-address.json` and `worker-key.pem`, the page server's
-    `workers.json` (all `0600`, in a `0700` folder); the page server never writes a state that a worker reported, and
-    no key or pairing code is logged.
+    records, backlogs, reviews, comments or any file in a project repo or a root, those two files aside. The devices
+    for Face ID are `device-request.json` (the worker) and `devices.json` (only the command `devices`), both `0600`,
+    with their lock file `.prwatch-devices.lock`. For a worker on another machine the worker's own
+    files are also `page-address.json` and `worker-key.pem`, the page server's `workers.json` (all `0600`, in a `0700`
+    folder); the page server never writes a state that a worker reported, and no key or pairing code is logged.
   - **Processes:** PRWatch runs exactly six programs: the page server only the worker (program 5), the worker only
     programs 1 to 4 and 6. Each has a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
@@ -137,7 +137,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
        repo. Never a `gh` command that prints the token.
     5. `PRWatch.Worker` beside the page server (`WorkerProcess`; `dotnet PRWatch.Worker.dll` when that runs under
        `dotnet`), with only `--TokenFile`, `--FactoryRoot`, `--PollTimeoutSeconds`, `--RunTimeoutSeconds`, `--Port`,
-       `--ToolPath`, `--TailnetHost` and `--TailnetPort`, each only when given, and only `HOME`, `USER`, `TMPDIR` and `PATH` = `FIXED_PATH` as environment.
+       `--ToolPath`, `--TailnetHost` and `--TailnetPort`, each only when given, and only `HOME`, `USER`, `TMPDIR` and
+       `PATH` = `FIXED_PATH` as environment.
        The token is never an argument: the worker reads its file. One worker at a time; what is left of its process
        group is killed before the next one starts.
     6. `gh api --include --hostname github.com` (`GitHubCalls`; the `gh` and environment of program 4, cwd the

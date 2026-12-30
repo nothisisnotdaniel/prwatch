@@ -5,9 +5,10 @@ namespace PRWatch.Page;
 
 /// <summary>The page server's end of the connection to the worker: an <see cref="IWorkerLink"/> over the one WebSocket
 /// that the worker opened (<see cref="WorkerRoute"/>). Without a connected worker every call throws
-/// <see cref="LinkErrors.NotRunning"/> and nothing is kept for later. A tap, settings change or registration whose answer
-/// doesn't come within <see cref="AnswerTimeout"/>, or before the connection ends, throws <see cref="LinkErrors.NoAnswer"/> and is
-/// never sent again; a question for the state then throws <see cref="LinkErrors.NotRunning"/>.</summary>
+/// <see cref="LinkErrors.NotRunning"/> and nothing is kept for later. A tap, settings change or registration whose
+/// answer doesn't come within <see cref="AnswerTimeout"/>, or before the connection ends, throws
+/// <see cref="LinkErrors.NoAnswer"/> and is never sent again; a question for the state then throws
+/// <see cref="LinkErrors.NotRunning"/>.</summary>
 internal sealed class WorkerConnection : IWorkerLink
 {
     public static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(10);

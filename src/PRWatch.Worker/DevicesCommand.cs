@@ -17,7 +17,7 @@ internal sealed class DevicesCommand
     public const string Usage =
         "Usage: devices                  lists the devices registered for Face ID\n"
         + "       devices confirm          asks whether to register the device that waits\n"
-        + "       devices remove <name>    removes a device\n"
+        + "       devices remove <name>    removes a device (quote a name with spaces)\n"
         + "Each also takes --TokenFile <file>.";
 
     public const string UnreadableText =
