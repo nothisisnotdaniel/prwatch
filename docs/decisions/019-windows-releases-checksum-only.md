@@ -9,4 +9,4 @@ A code-signing certificate for Windows costs money every year and needs a verifi
 
 ## Decision
 
-Windows releases are not signed with a certificate. Install and update check the download against the release's SHA256SUMS and refuse it when the checksum is wrong. The README describes the possible warning about an unknown publisher.
+Windows releases are not signed with a certificate. Install and update check the download against the release's SHA256SUMS and refuse it when the checksum is wrong. SHA256SUMS comes from the same release, so this finds a damaged download but not a release that someone replaced together with its checksums; that risk is accepted. The README describes the possible warning about an unknown publisher.
