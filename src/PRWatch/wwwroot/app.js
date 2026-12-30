@@ -207,6 +207,7 @@ const UnknownWorker = "Nothing was sent: this machine isn't paired any more. The
 // The commands of docs/face-id-devices.md that the user runs on the worker's machine.
 const AddressCommand = "scripts/launch-agent.sh devices address <address>";
 const ConfirmCommand = "scripts/launch-agent.sh devices confirm";
+const RemoveCommand = "scripts/launch-agent.sh devices remove <name>";
 
 // The texts of a tap that ended before it was sent.
 const TapTexts = {
@@ -231,7 +232,7 @@ const RequestErrors = {
   machine_id_unusable: "Not sent: the file machine-id in PRWatch's data folder on the worker's machine can't be used. Correct or delete it there, then tap again.",
   face_id_required: "Not sent: taps on this machine need Face ID or Touch ID. Tap again.",
   face_id_expired: "Not sent: this confirmation was too old or used already. Tap again.",
-  face_id_refused: "Not sent: the worker's machine didn't accept this confirmation. Tap again. If that doesn't help, register this device again in Settings, under \"Face ID\".",
+  face_id_refused: "Not sent: the worker's machine didn't accept this confirmation. Tap again. If that doesn't help and Settings still lists this device under \"Face ID\", run `" + RemoveCommand + "` in PRWatch's repo folder on the worker's machine, then register it again.",
   key_not_private: "Not sent: the Game Factory's signing key or its folder has the wrong owner or permissions. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
   key_invalid: "Not sent: the Game Factory's signing key couldn't be read or isn't valid. Tap again. If that doesn't help, remove the key file (if it or its folder is a link, remove that link), run `python3 factory/tools/job.py pr key` in the Game Factory, then tap again.",
   not_on_windows: "Reviews and actions don't work on Windows yet.",
@@ -314,6 +315,7 @@ const WindowsTexts = [
   [RequestErrors, {
     no_address: RequestErrors.not_on_windows,
     face_id_no_device: RequestErrors.not_on_windows,
+    face_id_refused: RequestErrors.not_on_windows,
   }],
   [SettingsErrors, {
     paths_only_on_machine: "Not saved: folders and programs can't be changed on this page. Run `" + WindowsPaths + "` in PRWatch's repo folder. If you didn't try that, reload the page.",
@@ -1545,7 +1547,9 @@ async function tapHash(action, pr, machineId, challenge) {
 }
 
 // Has the device sign this tap: { faceId } for its body, or { error } when nothing can be sent. refused marks an answer
-// of the machine, after which the page loads again.
+// of the machine, after which the page loads again. Unlike createPasskey it awaits the challenge
+// before Face ID. That is deliberate (the hash it signs holds the challenge; tried in spike #133), so neither of the two
+// is a bug.
 async function signTap(action, pr) {
   const machine = pr.machine;
   let response;

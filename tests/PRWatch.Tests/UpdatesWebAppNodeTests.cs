@@ -250,7 +250,7 @@ public sealed partial class UpdatesWebAppTests
         foreach (string shared in new[]
         {
             "const WorkerNotRunning = ", "const WorkerAway = ", "const WorkerRequired = ", "const UnknownWorker = ",
-            "const AddressCommand = ", "const ConfirmCommand = ",
+            "const AddressCommand = ", "const ConfirmCommand = ", "const RemoveCommand = ",
         })
         {
             script.Append(app.Split('\n').Single(line => line.StartsWith(shared, StringComparison.Ordinal)))

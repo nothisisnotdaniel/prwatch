@@ -11,8 +11,6 @@ internal sealed class ReviewTag : IReviewTag
 {
     public const string IdFileName = MachineId.FileName;
 
-    private const int MaxIdBytes = 64;
-
     /// <summary>A tag without a sign of life for this long may be taken over.</summary>
     public static readonly TimeSpan LiveTime = TimeSpan.FromMinutes(30);
 

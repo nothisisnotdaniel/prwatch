@@ -106,6 +106,7 @@ public sealed partial class RequestTests
     [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("the last device was removed")]
     [InlineData("the list can't be used")]
+    [InlineData("the list is corrected")]
     public async Task ADevice_CanBeRegisteredAgain_AndThenItsTapsCount(string why)
     {
         using Rig rig = await Rig.Start();
@@ -115,6 +116,17 @@ public sealed partial class RequestTests
         if (why == "the last device was removed")
         {
             Assert.Equal(0, Devices(rig, "remove", "iPhone"));
+        }
+        else if (why == "the list is corrected")
+        {
+            string good = File.ReadAllText(list);
+            File.WriteAllText(list, "{");
+            Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"devices_unreadable\"}"),
+                await Tap(rig, PrActions.Merge, false, null));
+            File.WriteAllText(list, good);
+            JsonObject again = await Sign(rig, old, PrActions.Merge, false);
+            Assert.Equal(HttpStatusCode.OK, (await Tap(rig, PrActions.Merge, false, again)).Status);
+            return;
         }
         else
         {
