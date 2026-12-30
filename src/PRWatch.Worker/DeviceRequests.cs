@@ -16,18 +16,14 @@ internal sealed record DeviceRandom
 }
 
 /// <summary>The worker's part of registering a device: it makes the challenge, checks the new passkey and leaves
-/// <c>device-request.json</c> for the command <see cref="DevicesCommand"/>. It never writes <c>devices.json</c>. The
-/// page's address comes from this machine's own setup alone: <c>page-address.json</c>, or without that entry the worker's
-/// start arguments. It logs nothing.</summary>
+/// <c>device-request.json</c> for the command <see cref="DevicesCommand"/>. It never writes <c>devices.json</c>
+/// or the page's address, which it takes from <see cref="DeviceFiles.ReadAddress"/> alone, at each call. It logs
+/// nothing.</summary>
 internal sealed class DeviceRequests
 {
     private readonly object gate = new();
 
     private readonly DeviceFiles files;
-
-    private readonly RemoteFiles pageFiles;
-
-    private readonly PageAddress? ownAddress;
 
     private readonly string machineName;
 
@@ -38,39 +34,22 @@ internal sealed class DeviceRequests
     /// <summary>The newest challenge, until any registration uses it up.</summary>
     private (byte[] Bytes, DateTimeOffset At)? open;
 
-    public DeviceRequests(string folder, PageAddress? ownAddress, string machineName, TimeProvider time,
-        DeviceRandom random)
+    public DeviceRequests(string folder, string machineName, TimeProvider time, DeviceRandom random)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(machineName);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(random);
         files = new DeviceFiles(folder, time);
-        pageFiles = new RemoteFiles(folder);
-        this.ownAddress = ownAddress;
         this.machineName = RemoteForms.DefaultName(machineName);
         this.time = time;
         this.random = random;
     }
 
-    /// <summary>The address of the page server on this machine from the worker's start arguments <c>--TailnetHost</c> and
-    /// <c>--TailnetPort</c>, or <c>null</c>.</summary>
-    public static PageAddress? OwnAddress(IConfiguration configuration)
-    {
-        ArgumentNullException.ThrowIfNull(configuration);
-        if (configuration["TailnetHost"] is not { Length: > 0 } host)
-        {
-            return null;
-        }
-
-        string? port = configuration["TailnetPort"];
-        return PageAddress.Read(string.IsNullOrEmpty(port) ? "https://" + host : "https://" + host + ":" + port);
-    }
-
     /// <summary>What the page shows of this machine.</summary>
     public DeviceState State()
     {
-        string? address = Page().Address?.Text;
+        string? address = files.ReadAddress().Address?.Text;
         IReadOnlyList<Device>? devices = files.ReadList();
         DeviceRequest? request = files.ReadRequest();
         return new DeviceState
@@ -106,8 +85,8 @@ internal sealed class DeviceRequests
 
     private DeviceAnswer Start()
     {
-        (PageAddress? address, string machine) = Page();
-        if (address is null)
+        DeviceAddress page = files.ReadAddress();
+        if (page.Address is not { } address)
         {
             return Refused(DeviceErrors.NoAddress);
         }
@@ -131,7 +110,7 @@ internal sealed class DeviceRequests
                 Challenge = PasskeyRules.Text(challenge),
                 Address = address.Text,
                 Host = address.Host,
-                Machine = machine,
+                Machine = page.MachineName.Length > 0 ? page.MachineName : machineName,
                 Registered = [.. devices.Select(device => device.CredentialId)],
             },
         };
@@ -147,7 +126,7 @@ internal sealed class DeviceRequests
             return Refused(DeviceErrors.Invalid);
         }
 
-        if (Page().Address is not { } address)
+        if (files.ReadAddress().Address is not { } address)
         {
             return Refused(DeviceErrors.NoAddress);
         }
@@ -181,6 +160,18 @@ internal sealed class DeviceRequests
             return Refused(DeviceErrors.SaveFailed);
         }
 
+        // The command deletes a waiting request and changes the address under this lock: no request for the old address
+        // may follow.
+        if (files.ReadAddress().Address is not { } current)
+        {
+            return Refused(DeviceErrors.NoAddress);
+        }
+
+        if (current != address)
+        {
+            return Refused(DeviceErrors.Invalid);
+        }
+
         if (files.ReadList() is not { } devices)
         {
             return Refused(DeviceErrors.Unreadable);
@@ -195,15 +186,6 @@ internal sealed class DeviceRequests
         return files.SaveRequest(request)
             ? new DeviceAnswer { RequestExpiresAt = request.ExpiresAt() }
             : Refused(DeviceErrors.SaveFailed);
-    }
-
-    /// <summary>The page's address and this machine's name there, read at each call.</summary>
-    private (PageAddress? Address, string Machine) Page()
-    {
-        PageTarget target = pageFiles.ReadTarget();
-        return target.IsSet
-            ? (target.Address, target.Name.Length > 0 ? target.Name : machineName)
-            : (ownAddress, machineName);
     }
 
     private static DeviceRegistration? Read(byte[] body)

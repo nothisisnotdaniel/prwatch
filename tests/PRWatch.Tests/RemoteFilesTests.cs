@@ -114,6 +114,16 @@ public sealed class RemoteFilesTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(folder));
     }
 
+    /// <summary>Job 1113: the address for Face ID doesn't change where the worker connects to.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public void TheAddressForFaceId_IsNoTarget()
+    {
+        Assert.True(new DeviceFiles(folder, TimeProvider.System).SaveAddress(
+            PageAddress.Read("https://page.tailnet.ts.net:8443")!));
+
+        Assert.Same(PageTarget.Loopback, files.ReadTarget());
+    }
+
     /// <summary>AC-7: never a fall back to loopback.</summary>
     [NotWindowsTheory(SkipReasons.Remote)]
     [MemberData(nameof(BadEntries))]

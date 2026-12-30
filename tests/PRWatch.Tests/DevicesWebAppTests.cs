@@ -128,9 +128,9 @@ public sealed partial class UpdatesWebAppTests
               machine(id("4"), "Broken", "A", state({ unreadable: true })),
               machine(id("5"), "NoData", "A", { hasState: false, connected: false }),
               machine(id("6"), "Windows", "A", { refuse: { "GET /api/devices": [409, "not_on_windows"] } }),
-              machine(id("7"), "Homeless", "A", state({ address: null })),
+              machine(id("7"), "Homeless", "A", state({ address: null, devices: [listed("iPhone", false)] })),
               machine(id("8"), "Markup", "A", state({ devices: [listed("<img src=x>", true)] })),
-              machine(id("9"), "Odd", "A", state({ address: "https://" + "x".repeat(300) })),
+              machine(id("9"), "Odd", "A", state({ address: "https://" + "x".repeat(300), devices: [listed("iPhone", false)] })),
             ];
             """, """
             await loaded();
@@ -151,9 +151,12 @@ public sealed partial class UpdatesWebAppTests
         Assert.StartsWith("Broken|This machine can't read its list of devices", rows[3], StringComparison.Ordinal);
         Assert.Equal("NoData|No data until a worker connects.", rows[4]);
         Assert.Equal("Windows|Face ID doesn't work on Windows yet.", rows[5]);
-        // Without --release the script would build from source and remove the updater.
-        Assert.Equal("scripts/launch-agent.sh install --release --tailnet-host <name>", Text(seen, "command"));
-        Assert.Contains("doesn't know the page's address", rows[6], StringComparison.Ordinal);
+        // Without an address nothing says to register again: setting the old address is enough.
+        Assert.Equal("scripts/launch-agent.sh devices address <address>", Text(seen, "command"));
+        Assert.Matches("^Homeless\\|Not set up: the devices below count only while [^|]+\\|iPhone, registered [^|,]+(, [^|,]+)?\\|"
+            + "This machine doesn't know the page's address. To set it, for example to https://mac.example.ts.net:8443, "
+            + "run this command in PRWatch's repo folder on the worker's machine:\\|", rows[6]);
+        Assert.DoesNotContain("egister it again", rows[6], StringComparison.Ordinal);
         Assert.Equal(rows[6].Replace("Homeless", "Odd", StringComparison.Ordinal), rows[8]);
         Assert.Equal("000100000", Text(seen, "warned"));
         Assert.All((string[])[.. rows[3..7], rows[8]],

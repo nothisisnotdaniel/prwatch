@@ -2502,14 +2502,15 @@ async function setUpdateInterval() {
 
 // --- Face ID devices ---
 
-const AddressCommand = "scripts/launch-agent.sh install --release --tailnet-host <name>";
+const AddressCommand = "scripts/launch-agent.sh devices address <address>";
 
 const DeviceTexts = {
   setUp: "Set up:",
   none: "Not set up: no device is registered.",
   otherAddress: "Not set up: a device is registered only for another address of the page. Register it again.",
+  unknownAddress: "Not set up: the devices below count only while the page's address they were registered for is set.",
   unreadable: "This machine can't read its list of devices (devices.json). Nothing can be registered until that file is corrected or removed there.",
-  noAddress: "This machine doesn't know the page's address. To set it, run this command in PRWatch's repo folder on the machine that serves this page:",
+  noAddress: "This machine doesn't know the page's address. To set it, for example to https://mac.example.ts.net:8443, run this command in PRWatch's repo folder on the worker's machine:",
   openAddress: "To register a device, open this page at ",
   noPasskeys: "This browser can't make passkeys. Open the page in Safari on your iPhone to register it.",
   registered: ", registered ",
@@ -2645,11 +2646,13 @@ function deviceLines(machine) {
     return only(DeviceTexts.unreadable, true);
   }
   const devices = state.devices.filter(device => device && WorkerName.test(device.name));
+  const known = typeof state.address === "string" && PageAddress.test(state.address);
   const row = only(devices.some(device => device.current) ? DeviceTexts.setUp
-    : devices.length === 0 ? DeviceTexts.none : DeviceTexts.otherAddress, false);
+    : devices.length === 0 ? DeviceTexts.none
+    : known ? DeviceTexts.otherAddress : DeviceTexts.unknownAddress, false);
   row.names = devices.map(device => device.name + DeviceTexts.registered + formatTime(device.registeredAt)
-    + (device.current ? "" : DeviceTexts.otherDevice));
-  if (typeof state.address !== "string" || !PageAddress.test(state.address)) {
+    + (device.current || !known ? "" : DeviceTexts.otherDevice));
+  if (!known) {
     row.note = DeviceTexts.noAddress;
     row.command = AddressCommand;
   } else if (state.address !== location.origin) {

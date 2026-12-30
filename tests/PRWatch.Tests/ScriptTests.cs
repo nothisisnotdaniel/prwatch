@@ -142,6 +142,7 @@ public sealed partial class ScriptTests
     [InlineData]
     [InlineData("confirm")]
     [InlineData("remove", "a b$(touch x);*")]
+    [InlineData("address", "https://mac.example.ts.net:8443")]
     public async Task Devices_HandsItsWordsOn_ToTheInstalledWorker(params string[] words)
     {
         string folder = NewFolder();

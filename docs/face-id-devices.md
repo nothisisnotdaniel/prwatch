@@ -10,11 +10,18 @@ register another device and still show you the code that the machine expects.
 
 ## Register a device
 
-1. Open the page at its Tailscale address in Safari, then Settings, "Face ID". The page at `127.0.0.1` has no button
+1. Once per machine, tell it the page's Tailscale address ([The address](#the-address)), with your own in the place of
+   the example, and answer `y`:
+
+```
+scripts/launch-agent.sh devices address https://mac.example.ts.net:8443
+```
+
+2. Open the page at its Tailscale address in Safari, then Settings, "Face ID". The page at `127.0.0.1` has no button
    and names the address to open.
-2. Tap Register, give the device a name (1 to 40 letters, digits, spaces, dots, underscores or dashes), tap
+3. Tap Register, give the device a name (1 to 40 letters, digits, spaces, dots, underscores or dashes), tap
    Continue with Face ID and confirm.
-3. Run the command on the machine, compare the code and answer `y` only if it is the same:
+4. Run the command on the machine, compare the code and answer `y` only if it is the same:
 
 ```
 scripts/launch-agent.sh devices confirm
@@ -27,6 +34,9 @@ All of it must be done within 5 minutes from the tap on Register. Then start aga
 | `scripts/launch-agent.sh devices` | lists the devices with the date and the address each was registered for |
 | `scripts/launch-agent.sh devices confirm` | shows the waiting device's name, address and code, then asks `[y/N]` |
 | `scripts/launch-agent.sh devices remove <name>` | removes a device; quote a name with spaces |
+| `scripts/launch-agent.sh devices address` | shows the address and which file it comes from, or how to set one |
+| `scripts/launch-agent.sh devices address <address>` | shows the old and the new address, asks `[y/N]`, then sets it |
+| `scripts/launch-agent.sh devices address none` | the same, but removes the address |
 
 Without the script run `PRWatch.Worker devices …` in the app folder; it also takes `--TokenFile`, whose folder is the data
 folder. The command needs no running worker and opens no connection. An installed version from before this command
@@ -34,34 +44,44 @@ doesn't know it: update PRWatch first.
 
 | Exit code | When |
 |---|---|
-| 0 | listed, saved or removed |
-| 1 | no `y`, nothing waiting, an unknown name, a list that can't be read, a failed lock or save, or Windows |
-| 2 | an unknown, repeated or missing word or option |
+| 0 | listed, shown, saved, removed, or an address that is already so |
+| 1 | no `y`, nothing waiting, an unknown name, a list or address that can't be read, a failed lock or save, an address while `page-address.json` exists, or Windows |
+| 2 | an unknown, repeated or missing word or option, or an address of another form |
 
 - The passkey is synced through iCloud, so it works on all your Apple devices
   ([record 013](decisions/013-allow-synced-passkeys.md)).
 - With several machines, register on each one. Each registration makes its own passkey, named after the machine.
-- A passkey belongs to a host name. After a new host name or port, register again; the old entry stays in the list until
-  you remove it.
+- A passkey belongs to a host name. After a new host name or port, set the new address and register again; the
+  old entry stays in the list until you remove it.
 - A declined, expired or removed passkey stays in the iPhone's Passwords app until you delete it there. The machine
   can't delete it.
 - On Windows it doesn't work yet; the command and the page say so and nothing is changed.
 
 ## The address
 
-The worker takes the page's address only from its own setup, never from a message of the page:
+Only a command on the machine sets the address that a passkey must be made for. No page, message or start argument does.
 
-1. With an entry `page-address.json` ([A worker on another machine](remote-worker.md)) it is that address, and none while
-   the entry can't be used.
-2. Without the entry it is `--TailnetHost` and `--TailnetPort`, which the page server hands to the worker it starts
-   (`scripts/launch-agent.sh install --release --tailnet-host <host>`, with `--tailnet-port <port>` for a port other
-   than 443). Without `--release` that command builds from source and removes the updater.
+- **Find it:** `tailscale serve status`, on the machine with the page, shows the address that leads to PRWatch. It is
+  also what you type in Safari.
+- **Form:** `https://<machine>.<tailnet>.ts.net`, and nothing after it but the port. The port is needed when it isn't
+  443: `https://mac.example.ts.net:8443`. Another kind of host is refused.
+- **Change or remove it:** run `devices address` with the new address, or with `none`. A running worker follows at its
+  next call. A change means registering again: devices of another address stay in the list, marked "must be registered
+  again", but don't count. They count again when their address is set again. A registration that waits ends.
+- A wrong address trusts nothing: the page then names that address and shows no button.
 
-Without an address nothing can be registered (`no_address`), and the page shows that install command. It changes nothing
-while an entry `page-address.json` can't be used, because the entry wins: correct or remove that file first.
+Without an address nothing can be registered (`no_address`); the page and `devices` then name the command. The page never
+fills in its own address, because the machine must not take it from there.
 
-The command `devices` knows the address only from a usable `page-address.json`: with one that differs it marks a device
-"must be registered again". Otherwise it can't tell, and only shows the address of each device.
+**A machine connected to a page server elsewhere** has an entry `page-address.json`
+([A worker on another machine](remote-worker.md)). That address counts for Face ID, and none while the file can't be
+used: correct or remove it then. Setting another one is refused. `devices address none` still removes the stored address
+in `face-id-address.json`, not the one that counts.
+
+`face-id-address.json` serves Face ID only: it never changes where the worker connects to. When it can't be used (a link,
+a wrong mode, invalid content) there is no address, and `devices address` says so; setting or removing replaces or deletes
+the entry itself, never what a link points to. Worker and command read the address with the same function
+(`DeviceFiles.ReadAddress`). `register` reads it again under the lock, so no request is left for an old address.
 
 ## What the worker checks
 
@@ -84,12 +104,13 @@ side holds both to the same fixed values.
 
 ## The files
 
-Both are in the data folder, `0600`, and are read and written only through `PrivateFolder`.
+All are in the data folder, `0600`, and are read and written only through `PrivateFolder`.
 
 | File | Holds | Written by |
 |---|---|---|
 | `device-request.json` | the one device that waits for the command; a newer one replaces it | the worker; the command deletes it |
 | `devices.json` | the trusted devices: name, credential ID, public key, address, date | only the command, under the lock `.prwatch-devices.lock` |
+| `face-id-address.json` | the page's address for Face ID | only the command, under the same lock |
 
 - After the question the command reads both files again under the lock. If the request is gone, expired or another one, it
   saves nothing and says so. On a yes it deletes the request before it saves, so no yes counts twice, even when saving

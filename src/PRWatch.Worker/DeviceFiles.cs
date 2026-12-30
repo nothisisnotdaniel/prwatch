@@ -51,14 +51,33 @@ internal sealed record DeviceRequest
     }
 }
 
-/// <summary>The two files of the registered devices in the data folder, read and written through
-/// <see cref="PrivateFolder"/> only: <c>devices.json</c>, which only the command <c>devices</c> writes, and
+/// <summary>The page's address for Face ID as this machine's data folder says it now.</summary>
+internal sealed record DeviceAddress
+{
+    /// <summary><c>null</c> when none is set or the file that counts can't be used.</summary>
+    public PageAddress? Address { get; init; }
+
+    /// <summary>The file that counts can't be used.</summary>
+    public bool Unusable { get; init; }
+
+    /// <summary>The machine is connected to a page server elsewhere: <c>page-address.json</c> counts.</summary>
+    public bool Elsewhere { get; init; }
+
+    /// <summary>The name this worker paired with, with an <see cref="Elsewhere"/> address only.</summary>
+    public string MachineName { get; init; } = "";
+}
+
+/// <summary>The files for Face ID in the data folder, read and written through <see cref="PrivateFolder"/> only:
+/// <c>devices.json</c> and <c>face-id-address.json</c>, which only the command <c>devices</c> writes, and
 /// <c>device-request.json</c>, which the worker leaves for it.</summary>
 internal sealed class DeviceFiles
 {
     public const string ListFileName = "devices.json";
 
     public const string RequestFileName = "device-request.json";
+
+    /// <summary>The page's address, for Face ID only: it never changes where the worker connects to.</summary>
+    public const string AddressFileName = "face-id-address.json";
 
     public const string LockFileName = ".prwatch-devices.lock";
 
@@ -67,6 +86,10 @@ internal sealed class DeviceFiles
     private const int MaxListBytes = 64 * 1024;
 
     private const int MaxRequestBytes = 16 * 1024;
+
+    private const int MaxAddressBytes = 4096;
+
+    private const string TailnetSuffix = ".ts.net";
 
     private readonly string folder;
 
@@ -80,7 +103,7 @@ internal sealed class DeviceFiles
         this.time = time;
     }
 
-    /// <summary>The lock that every change of the two files holds, or <c>null</c> when it can't be had.</summary>
+    /// <summary>The lock that every change of these files holds, or <c>null</c> when it can't be had.</summary>
     public SettingsLock? Lock()
     {
         return SettingsLock.Take(folder, time, LockFileName);
@@ -148,6 +171,69 @@ internal sealed class DeviceFiles
         return PrivateFolder.Delete(folder, RequestFileName);
     }
 
+    /// <summary>The address that counts, for the worker and the command alike: an entry <c>page-address.json</c> wins,
+    /// usable or not; without one it is the address that the command <c>devices address</c> stored.</summary>
+    public DeviceAddress ReadAddress()
+    {
+        PageTarget target = new RemoteFiles(folder).ReadTarget();
+        return target.IsSet
+            ? new DeviceAddress
+            {
+                Address = target.Address,
+                Unusable = target.Address is null,
+                Elsewhere = true,
+                MachineName = target.Name,
+            }
+            : ReadStoredAddress();
+    }
+
+    /// <summary>Only what <c>face-id-address.json</c> says, whether it counts or not.</summary>
+    public DeviceAddress ReadStoredAddress()
+    {
+        PrivateEntry entry = PrivateFolder.Read(folder, AddressFileName, MaxAddressBytes, out byte[] bytes);
+        if (entry != PrivateEntry.Read)
+        {
+            return new DeviceAddress { Unusable = entry != PrivateEntry.Missing };
+        }
+
+        try
+        {
+            string stored = LinkJson.Read<AddressContent>(bytes).Address;
+            PageAddress? address = ReadTailnetAddress(stored);
+            return address?.Text == stored
+                ? new DeviceAddress { Address = address }
+                : new DeviceAddress { Unusable = true };
+        }
+        catch (JsonException)
+        {
+            return new DeviceAddress { Unusable = true };
+        }
+    }
+
+    /// <summary>Takes the place of whatever the entry is, a link included, whose target stays.</summary>
+    public bool SaveAddress(PageAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        return PrivateFolder.Replace(
+            folder, AddressFileName, LinkJson.Write(new AddressContent { Address = address.Text }));
+    }
+
+    public bool RemoveAddress()
+    {
+        return PrivateFolder.Delete(folder, AddressFileName);
+    }
+
+    /// <summary>The address in <paramref name="text"/> when its host is a full Tailscale name
+    /// (<c>&lt;machine&gt;.&lt;tailnet&gt;.ts.net</c>), else <c>null</c>.</summary>
+    public static PageAddress? ReadTailnetAddress(string? text)
+    {
+        return PageAddress.Read(text) is { } address
+            && address.Host.EndsWith(TailnetSuffix, StringComparison.Ordinal)
+            && address.Host[..^TailnetSuffix.Length].Contains('.', StringComparison.Ordinal)
+                ? address
+                : null;
+    }
+
     /// <summary>Why a device with this name and passkey can't join <paramref name="devices"/>, or <c>null</c>.</summary>
     public static string? Refusal(IReadOnlyList<Device> devices, string name, string credentialId)
     {
@@ -186,6 +272,11 @@ internal sealed class DeviceFiles
             && PasskeyRules.IsCredentialId(credentialId)
             && RemoteKeys.IsPublic(publicKey)
             && PageAddress.Read(address)?.Text == address;
+    }
+
+    private sealed record AddressContent
+    {
+        public required string Address { get; init; }
     }
 
     private sealed record Content

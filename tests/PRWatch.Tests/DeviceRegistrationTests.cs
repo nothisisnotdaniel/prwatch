@@ -23,11 +23,15 @@ public sealed class DeviceRegistrationTests : IDisposable
     public DeviceRegistrationTests()
     {
         factory.CreateDataFolder();
-        factory.Settings["TailnetHost"] = PasskeySample.Host;
-        factory.Settings["TailnetPort"] = "8443";
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(0, Command("y", "address", PasskeySample.Address).Exit);
+        }
     }
 
     private string RequestFile => Path.Combine(factory.DataFolder, DeviceFiles.RequestFileName);
+
+    private string AddressFile => Path.Combine(factory.DataFolder, DeviceFiles.AddressFileName);
 
     private string ListFile => Path.Combine(factory.DataFolder, DeviceFiles.ListFileName);
 
@@ -212,14 +216,18 @@ public sealed class DeviceRegistrationTests : IDisposable
     [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task WithoutAnAddress_NothingStarts()
     {
-        factory.Settings.Clear();
+        File.Delete(AddressFile);
+        // The page server's own setup isn't the worker's.
+        factory.Settings["TailnetHost"] = PasskeySample.Host;
+        factory.Settings["TailnetPort"] = "8443";
 
         Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"no_address\"}"),
             await Post(PrWatchApp.StartDeviceRoute, "{\"address\":\"https://evil.example\",\"host\":\"evil.example\"}"));
         Assert.Null((await State())["address"]);
+        Assert.False(File.Exists(AddressFile));
     }
 
-    /// <summary>The set address wins over the start arguments, and an unusable entry leaves none.</summary>
+    /// <summary>The address of a page server elsewhere wins over the stored one, and an unusable entry leaves none.</summary>
     [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task TheSetAddress_Wins_AndAnUnusableOneLeavesNone()
     {
@@ -230,7 +238,7 @@ public sealed class DeviceRegistrationTests : IDisposable
         JsonNode start = await Start();
         Assert.Equal(("https://other.example.ts.net", "other.example.ts.net", "studio"),
             ((string)start["address"]!, (string)start["host"]!, (string)start["machine"]!));
-        // A passkey for the start arguments' address no longer fits.
+        // A passkey for the stored address no longer fits.
         Assert.Equal((HttpStatusCode.BadRequest, Invalid),
             await Register(new PasskeySample((string)start["challenge"]!).Body()));
 
@@ -239,20 +247,61 @@ public sealed class DeviceRegistrationTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, (await Post(PrWatchApp.StartDeviceRoute, "")).Status);
     }
 
-    [Theory]
-    [InlineData(null, null, null)]
-    [InlineData("", "8443", null)]
-    [InlineData("mac.example.ts.net", null, "https://mac.example.ts.net")]
-    [InlineData("mac.example.ts.net", "443", "https://mac.example.ts.net")]
-    [InlineData("mac.example.ts.net", "8443", "https://mac.example.ts.net:8443")]
-    [InlineData("mac.example.ts.net", "x", null)]
-    [InlineData("mac.example.ts.net/a", null, null)]
-    public void TheOwnAddress_ComesFromTheStartArguments(string? host, string? port, string? address)
+    /// <summary>AC-20: the command changes the address of the running worker, whose devices stay.</summary>
+    [NotWindowsFact(SkipReasons.MacPaths)]
+    public async Task ANewAddress_CountsAtTheNextCall_AndTheOldDevicesComeBackWithTheirs()
     {
-        Microsoft.Extensions.Configuration.IConfiguration configuration =
-            new Microsoft.Extensions.Configuration.ConfigurationManager { ["TailnetHost"] = host, ["TailnetPort"] = port };
+        Save(new PasskeySample("AAEC").Device(FakeClock.DefaultNow));
+        byte[] list = File.ReadAllBytes(ListFile);
+        Assert.True((bool)(await State())["devices"]![0]!["current"]!);
 
-        Assert.Equal(address, DeviceRequests.OwnAddress(configuration)?.Text);
+        Assert.Equal(0, Command("y", "address", "https://new.example.ts.net").Exit);
+        JsonNode moved = await State();
+        Assert.Equal(("https://new.example.ts.net", false),
+            ((string)moved["address"]!, (bool)moved["devices"]![0]!["current"]!));
+        Assert.Equal("new.example.ts.net", (string)(await Start())["host"]!);
+
+        Assert.Equal(0, Command("y", "address", "none").Exit);
+        Assert.Null((await State())["address"]);
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"no_address\"}"), await Post(PrWatchApp.StartDeviceRoute, ""));
+
+        Assert.Equal(0, Command("y", "address", PasskeySample.Address).Exit);
+        Assert.True((bool)(await State())["devices"]![0]!["current"]!);
+        Assert.Equal(list, File.ReadAllBytes(ListFile));
+    }
+
+    [NotWindowsFact(SkipReasons.MacPaths)]
+    public async Task AnAddressChangedAfterTheStart_LeavesNoRequest()
+    {
+        PasskeySample passkey = new(await Challenge());
+        Assert.Equal(0, Command("y", "address", "https://new.example.ts.net").Exit);
+
+        Assert.Equal((HttpStatusCode.BadRequest, Invalid), await Register(passkey.Body()));
+
+        Assert.False(File.Exists(RequestFile));
+    }
+
+    /// <summary>The address changes after the passkey's checks began and before the lock is taken.</summary>
+    [NotWindowsTheory(SkipReasons.MacPaths)]
+    [InlineData("https://new.example.ts.net", DeviceErrors.Invalid)]
+    [InlineData("none", DeviceErrors.NoAddress)]
+    public void AnAddressChangedDuringTheChecks_LeavesNoRequest(string address, string error)
+    {
+        HookedClock clock = new();
+        DeviceRequests requests = new(factory.DataFolder, "mac", clock, DeviceRandom.Secure);
+        PasskeySample passkey = new(requests.Answer(new DeviceCommand { Action = DeviceCommand.Start, Body = [] })
+            .Challenge!.Challenge);
+        int changed = -1;
+        clock.OnRead = () => changed = Command("y", "address", address).Exit;
+
+        DeviceAnswer answer = requests.Answer(new DeviceCommand
+        {
+            Action = DeviceCommand.Register,
+            Body = Encoding.UTF8.GetBytes(passkey.Body().ToJsonString()),
+        });
+
+        Assert.Equal((0, error), (changed, answer.Error));
+        Assert.False(File.Exists(RequestFile));
     }
 
     [NotWindowsFact(SkipReasons.MacPaths)]
@@ -372,6 +421,7 @@ public sealed class DeviceRegistrationTests : IDisposable
         string rules = RepoFiles.Read("CLAUDE.md");
 
         Assert.Contains("Register a device only on a page server you trust.", doc, StringComparison.Ordinal);
+        Assert.Contains("scripts/launch-agent.sh devices address <address>", doc, StringComparison.Ordinal);
         Assert.Contains("(docs/face-id-devices.md)", rules, StringComparison.Ordinal);
     }
 
@@ -520,6 +570,20 @@ public sealed class DeviceRegistrationTests : IDisposable
         int exit = new DevicesCommand(input, output, factory.Clock, HostSystem.Mac)
             .Run([DevicesCommand.Name, .. words, "--TokenFile", factory.TokenFile]);
         return (exit, output.ToString());
+    }
+}
+
+/// <summary>A clock that stands still and runs <see cref="OnRead"/> once, at the next read.</summary>
+internal sealed class HookedClock : TimeProvider
+{
+    public Action? OnRead { get; set; }
+
+    public override DateTimeOffset GetUtcNow()
+    {
+        Action? hook = OnRead;
+        OnRead = null;
+        hook?.Invoke();
+        return FakeClock.DefaultNow;
     }
 }
 

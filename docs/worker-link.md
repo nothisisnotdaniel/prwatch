@@ -30,9 +30,9 @@ always have the same version.
 
 - The page server starts the worker beside it once it listens: `PRWatch.Worker`, or `dotnet PRWatch.Worker.dll` when it
   runs under `dotnet` itself. Its arguments are only `--TokenFile`, `--FactoryRoot`, `--PollTimeoutSeconds`,
-  `--RunTimeoutSeconds`, `--Port`, `--ToolPath`, `--TailnetHost` and `--TailnetPort`, each only when the page server
-  has it. Its environment is only `HOME`, `USER`, `TMPDIR` and `PATH` (= `FIXED_PATH`). `--FactoryRoot` stays on the
-  page server's command line, because the install script puts it there; only `WorkerProcess` reads it, to hand it on.
+  `--RunTimeoutSeconds`, `--Port` and `--ToolPath`, each only when the page server has it. Its environment is only
+  `HOME`, `USER`, `TMPDIR` and `PATH` (= `FIXED_PATH`). `--FactoryRoot` stays on the page server's command line, because
+  the install script puts it there; only `WorkerProcess` reads it, to hand it on.
 - The worker first becomes the leader of its own process group, then connects, and only then polls. A worker that the
   page server refuses does nothing.
 - After the worker exits, for whatever reason, the page server kills what is left of its process group (a running
