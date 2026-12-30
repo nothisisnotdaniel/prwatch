@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PRWatch.Link;
 using PRWatch.Page;
 
 namespace PRWatch.Tests;
@@ -83,10 +84,10 @@ public sealed partial class RequestTests
         Assert.Equal(["request.json"], Directory.GetFiles(folder).Select(Path.GetFileName));
     }
 
-    /// <summary>Job 1113: a registered device changes neither a tap nor a settings change; nothing asks for
-    /// it.</summary>
+    /// <summary>Job 1118: a registered device refuses each tap without Face ID, and changes no settings change until
+    /// #135.</summary>
     [NotWindowsFact(SkipReasons.Taps)]
-    public async Task ARegisteredDevice_ChangesNoTapAndNoSetting()
+    public async Task ARegisteredDevice_RefusesPlainTaps_AndChangesNoSetting()
     {
         List<string> without = await TapsAndSettings(registered: false);
         List<string> with = await TapsAndSettings(registered: true);
@@ -94,7 +95,12 @@ public sealed partial class RequestTests
         Assert.Equal(8, without.Count);
         Assert.All(without.Where((_, index) => index % 2 == 0),
             answer => Assert.StartsWith("OK ", answer, StringComparison.Ordinal));
-        Assert.Equal(without, with);
+        foreach (int tap in new[] { 0, 2, 4 })
+        {
+            Assert.Equal(["Conflict {\"error\":\"no_address\"}", "no file"], with[tap..(tap + 2)]);
+        }
+
+        Assert.Equal(without[6..], with[6..]);
     }
 
     /// <summary>The answer to each tap and to a settings change, each followed by the file it wrote.</summary>
@@ -114,7 +120,8 @@ public sealed partial class RequestTests
         {
             using HttpResponseMessage tap = await rig.Post(action, Body(action, "Alpha", 7, Sha, true));
             seen.Add(tap.StatusCode + " " + await tap.Content.ReadAsStringAsync());
-            seen.Add(File.ReadAllText(Path.Combine(rig.Root, "factory", "prs", "Alpha-7", "request.json")));
+            string file = Path.Combine(rig.Root, "factory", "prs", "Alpha-7", "request.json");
+            seen.Add(File.Exists(file) ? File.ReadAllText(file) : "no file");
         }
 
         using HttpResponseMessage change = await rig.Client.PostAsync(PrWatchApp.SettingsRoute,
@@ -171,7 +178,7 @@ public sealed partial class RequestTests
         string consent = action == "review" ? ",\"consent\":true" : "";
         string body = rule switch
         {
-            "big" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + new string(' ', 1100) + "}",
+            "big" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + new string(' ', RequestCommand.MaxBodyBytes) + "}",
             "[]" or "\"text\"" or "{not json" or "" => rule,
             "extra-key" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + ",\"x\":1}",
             "duplicate-key" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",

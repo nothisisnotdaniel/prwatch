@@ -237,6 +237,30 @@ public sealed class FailedRunTests
         Assert.Equal(request is not null, Assert.Single(rig.Status.Current.Prs).RequestUnused);
     }
 
+    /// <summary>Job 1118, AC-14: an automatic review and its one retry never need Face ID, neither with a registered
+    /// device nor with a separate page and none.</summary>
+    [NotWindowsTheory(SkipReasons.Reviews)]
+    [InlineData("nothing")]
+    [InlineData("a device")]
+    [InlineData("a separate page")]
+    public async Task AnAutomaticReview_AndItsRetry_NeedNoFaceId(string setup)
+    {
+        using WatcherRig rig = new();
+        FaceIdSetup.Make(rig, setup);
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        await rig.Poll();
+        rig.Clock.Advance(TimeSpan.FromMinutes(10));
+        await rig.Poll();
+        ReviewPick first = Assert.Single(rig.Runner.Calls);
+        Assert.Null(first.Request);
+
+        Seed(rig, Run());
+        await rig.Poll();
+
+        Assert.Equal(first with { Retry = true }, rig.Runner.Calls.Last());
+        Assert.Equal(2, rig.Runner.Calls.Count);
+    }
+
     [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Failed_ANewerTapCounts_AndItsFailedRunIsNotRetriedAgain()
     {

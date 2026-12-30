@@ -1,6 +1,6 @@
 # 014 Confirm every tap with Face ID, on the Mac setup too
 
-Status: accepted
+Status: done
 From: PRWatch #140, 2026-12-28
 
 ## Context

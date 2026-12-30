@@ -13,6 +13,7 @@ const SettingsRoute = "/api/settings";
 const ReviewRoute = "/api/prs/review";
 const MergeRoute = "/api/prs/merge";
 const CancelRoute = "/api/prs/cancel";
+const ChallengeRoute = "/api/prs/challenge";
 const LimitsRoute = "/api/limits";
 // RoomKit's update routes (GET the settings, POST a change; RoomKit alone writes settings.json) and PRWatch's
 // read-only route for the updater's last result and last check.
@@ -203,7 +204,20 @@ function refusalText(text) {
 const WorkerRequired = "Nothing was sent: several machines are paired, and this page didn't say which one it meant. The list of machines is loaded again.";
 const UnknownWorker = "Nothing was sent: this machine isn't paired any more. The list of machines is loaded again.";
 
-// The fixed texts of the request routes' error codes (POST /api/prs/review, merge, cancel).
+// The commands of docs/face-id-devices.md that the user runs on the worker's machine.
+const AddressCommand = "scripts/launch-agent.sh devices address <address>";
+const ConfirmCommand = "scripts/launch-agent.sh devices confirm";
+
+// The texts of a tap that ended before it was sent.
+const TapTexts = {
+  openAddress: "Nothing was sent. To confirm taps with Face ID, open this page at ",
+  noPasskeys: "Nothing was sent: this browser can't use passkeys. Open the page in Safari to confirm with Face ID or Touch ID.",
+  notConfirmed: "Nothing was sent: the tap wasn't confirmed with Face ID or Touch ID. Tap again.",
+  failed: "Nothing was sent: this device couldn't confirm the tap with Face ID or Touch ID. Tap again.",
+  noAnswer: "Nothing was sent: the review worker didn't answer. Tap again.",
+};
+
+// The fixed texts of the request routes' error codes (POST /api/prs/challenge, review, merge, cancel).
 const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory roots in the settings.",
   root_not_ready: "PRWatch does not start reviews of this root yet. Nothing was sent.",
@@ -211,7 +225,13 @@ const RequestErrors = {
   stale_request: "The pull request got a new push. Check the new head, then tap again.",
   base_refused: "PRWatch does not review pull requests into this branch. Nothing was sent.",
   write_failed: "PRWatch could not save the request. Try again.",
-  remote_tap: "Not sent: the review worker runs on another machine and can't check yet that a Merge or Consent tap comes from you. To tap, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
+  devices_unreadable: "Not sent: the worker's machine can't read its list of devices (devices.json), so it can't check Face ID. Correct or delete that file there, then register your devices again in Settings, under \"Face ID\".",
+  no_address: "Not sent: the worker's machine doesn't know this page's address, so it can't check Face ID. Run `" + AddressCommand + "` in PRWatch's repo folder on that machine, then tap again.",
+  face_id_no_device: "Not sent: no device is registered for this page's address. Open Settings, tap Register under \"Face ID\", then run `" + ConfirmCommand + "` in PRWatch's repo folder on the worker's machine.",
+  machine_id_unusable: "Not sent: the file machine-id in PRWatch's data folder on the worker's machine can't be used. Correct or delete it there, then tap again.",
+  face_id_required: "Not sent: taps on this machine need Face ID or Touch ID. Tap again.",
+  face_id_expired: "Not sent: this confirmation was too old or used already. Tap again.",
+  face_id_refused: "Not sent: the worker's machine didn't accept this confirmation. Tap again. If that doesn't help, register this device again in Settings, under \"Face ID\".",
   key_not_private: "Not sent: the Game Factory's signing key or its folder has the wrong owner or permissions. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
   key_invalid: "Not sent: the Game Factory's signing key couldn't be read or isn't valid. Tap again. If that doesn't help, remove the key file (if it or its folder is a link, remove that link), run `python3 factory/tools/job.py pr key` in the Game Factory, then tap again.",
   not_on_windows: "Reviews and actions don't work on Windows yet.",
@@ -291,6 +311,10 @@ const NoGame = "The Game Factory doesn't work on Windows yet.";
 
 // The fixed texts that differ on Windows, per list of texts.
 const WindowsTexts = [
+  [RequestErrors, {
+    no_address: RequestErrors.not_on_windows,
+    face_id_no_device: RequestErrors.not_on_windows,
+  }],
   [SettingsErrors, {
     paths_only_on_machine: "Not saved: folders and programs can't be changed on this page. Run `" + WindowsPaths + "` in PRWatch's repo folder. If you didn't try that, reload the page.",
   }],
@@ -493,6 +517,8 @@ let armedButton = null;
 let armTimer = null;
 // The armed Remove or "Turn all off" button: { button, label, note, until, timer }.
 let armedControl = null;
+// True from a tap that needs Face ID until its answer: no other tap starts meanwhile.
+let confirming = false;
 // The line "All machines are off." as last written, or null when "Turn all off" was answered otherwise.
 let allOffLine = null;
 // The machines on the page: one without an id while this page server has a worker of its own or none is paired.
@@ -1480,7 +1506,7 @@ function clearSentIfDone(machine, prs) {
   }
 }
 
-async function tap(action, pr) {
+async function tap(action, pr, faceId) {
   const machine = pr.machine;
   showMessage("machines-error", "");
   showPart(machine, "request-error", "");
@@ -1489,6 +1515,9 @@ async function tap(action, pr) {
     body.consent = true;
   } else if (action === "review") {
     body.consent = false;
+  }
+  if (faceId) {
+    body.faceId = faceId;
   }
   let response;
   try {
@@ -1507,6 +1536,96 @@ async function tap(action, pr) {
   }
   machine.again = true;
   await refresh();
+}
+
+// The hash that stands for this tap, from the tapped row's values; PasskeyRules.TapHash has the same.
+async function tapHash(action, pr, machineId, challenge) {
+  const text = ["PRWatch tap 1", action, machineId, pr.root, pr.project, String(pr.number), pr.headSha, challenge];
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text.join("\n"))));
+}
+
+// Has the device sign this tap: { faceId } for its body, or { error } when nothing can be sent. refused marks an answer
+// of the machine, after which the page loads again.
+async function signTap(action, pr) {
+  const machine = pr.machine;
+  let response;
+  let challenge;
+  try {
+    response = await authFetch(ChallengeRoute + workerQuery(machine), { method: "POST", cache: "no-store" });
+    challenge = await readJson(response);
+  } catch {
+    return { error: tokenViewShown() ? "" : NetworkError };
+  }
+  if (!response.ok) {
+    const code = challenge && challenge.error;
+    return { refused: true, error: code === "worker_no_answer" ? TapTexts.noAnswer
+      : refusalText(textFor(RequestErrors, code, ErrorFallback)) };
+  }
+  if (!challenge || typeof challenge.address !== "string" || !PageAddress.test(challenge.address)) {
+    return { error: TapTexts.failed };
+  }
+  // The passkeys belong to the machine's address, so no other page can use them.
+  if (challenge.address !== location.origin) {
+    return { error: TapTexts.openAddress + challenge.address };
+  }
+  if (!canMakePasskeys()) {
+    return { error: TapTexts.noPasskeys };
+  }
+  try {
+    const credential = await navigator.credentials.get({ publicKey: {
+      rpId: location.hostname,
+      challenge: await tapHash(action, pr, challenge.machine, challenge.challenge),
+      allowCredentials: challenge.credentials.map(id => ({ type: "public-key", id: fromBase64Url(id) })),
+      userVerification: "required",
+      timeout: RegisterSeconds * 1000,
+    } });
+    return { faceId: {
+      challenge: challenge.challenge,
+      credentialId: toBase64Url(credential.rawId),
+      authenticatorData: toBase64Url(credential.response.authenticatorData),
+      clientDataJson: toBase64Url(credential.response.clientDataJSON),
+      signature: toBase64Url(credential.response.signature),
+    } };
+  } catch (error) {
+    return { error: error && error.name === "NotAllowedError" ? TapTexts.notConfirmed : TapTexts.failed };
+  }
+}
+
+// Every action button as it may be used now: none while a tap is being confirmed.
+function updateActions() {
+  for (const bar of document.querySelectorAll(".pr-actions")) {
+    for (const button of bar.querySelectorAll("button")) {
+      button.disabled = confirming || button.dataset.off === "yes";
+    }
+  }
+}
+
+// A tap that Face ID confirms: the first tap is enough, and no other starts until it is answered.
+async function confirmTap(action, pr, button) {
+  const focused = document.activeElement === button;
+  disarm();
+  confirming = true;
+  updateActions();
+  showMessage("machines-error", "");
+  showPart(pr.machine, "request-error", "");
+  try {
+    const signed = await signTap(action, pr);
+    if (signed.faceId) {
+      await tap(action, pr, signed.faceId);
+    } else {
+      showPart(pr.machine, "request-error", signed.error);
+      if (signed.refused === true) {
+        pr.machine.again = true;
+        await refresh();
+      }
+    }
+  } finally {
+    confirming = false;
+    updateActions();
+    if (focused && button.isConnected && [null, document.body].includes(document.activeElement)) {
+      button.focus();
+    }
+  }
 }
 
 // A Review button starts over once this head has a run or a round.
@@ -1600,6 +1719,10 @@ function actionButton(action, pr) {
   const label = action === "review" ? reviewLabel(pr) : actionLabel(action, pr.release);
   const button = element("button", "action action-" + action, label + " · " + head);
   button.type = "button";
+  if (pr.faceId === true && armedForPr(action, pr)) {
+    // Face ID stands in for the second tap.
+    disarm();
+  }
   const confirm = action === "consent" ? Texts.confirmConsent : action === "merge" ? confirmMerge(pr.release) : "";
   if (confirm && armedFor(action, pr)) {
     // A refresh inside the armed window draws the button armed again.
@@ -1612,6 +1735,13 @@ function actionButton(action, pr) {
     disarm();
   }
   button.addEventListener("click", () => {
+    if (confirming) {
+      return;
+    }
+    if (pr.faceId === true) {
+      confirmTap(action, pr, button);
+      return;
+    }
     // Review and Cancel send on one tap.
     if (confirm === "") {
       button.disabled = true;
@@ -1813,7 +1943,10 @@ function prRow(pr) {
     for (const action of ["consent", "review", "merge", "cancel"]) {
       if (actions.includes(action)) {
         const button = actionButton(action, pr);
-        button.disabled = button.disabled || pr.noActions === true;
+        if (pr.noActions === true) {
+          button.dataset.off = "yes";
+        }
+        button.disabled = confirming || pr.noActions === true;
         bar.append(button);
       }
     }
@@ -1828,7 +1961,7 @@ function renderPrs(machine, body) {
   const prs = (body && Array.isArray(body.prs) ? body.prs : [])
     .filter(pr => pr && rootLabel(pr.root) !== null && typeof pr.project === "string" && Number.isInteger(pr.number)
       && typeof pr.headSha === "string" && Sha.test(pr.headSha))
-    .map(pr => ({ ...pr, machine: machine }));
+    .map(pr => ({ ...pr, machine: machine, faceId: body.faceId === true }));
   clearSentIfDone(machine, prs);
   const noActions = Boolean(body) && body.reviewsUnavailable === true;
   if (noActions) {
@@ -2502,8 +2635,6 @@ async function setUpdateInterval() {
 
 // --- Face ID devices ---
 
-const AddressCommand = "scripts/launch-agent.sh devices address <address>";
-
 const DeviceTexts = {
   setUp: "Set up:",
   none: "Not set up: no device is registered.",
@@ -2529,8 +2660,6 @@ const DeviceTexts = {
   nameTaken: "A device with this name is registered already. Use another name and tap Continue with Face ID, or "
     + "remove the old one on the machine first.",
 };
-
-const ConfirmCommand = "scripts/launch-agent.sh devices confirm";
 
 // The fixed texts of the device routes' error codes.
 const DeviceErrors = {

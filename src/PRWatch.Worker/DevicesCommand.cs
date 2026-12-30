@@ -363,7 +363,13 @@ internal sealed class DevicesCommand
             Address = request.Address,
             RegisteredAt = now,
         };
-        return files.SaveList([.. devices, device]) ? Say(SavedText, 0) : Say(NotSavedText, 1);
+        if (!files.SaveList([.. devices, device]))
+        {
+            return Say(NotSavedText, 1);
+        }
+
+        files.KeepFaceId();
+        return Say(SavedText, 0);
     }
 
     private int RemoveDevice(DeviceFiles files, string name)

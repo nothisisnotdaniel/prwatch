@@ -39,7 +39,7 @@ public sealed class PrViewTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
-        Assert.Equal("{\"prs\":[]}", await response.Content.ReadAsStringAsync());
+        Assert.Equal("{\"prs\":[],\"faceId\":false}", await response.Content.ReadAsStringAsync());
     }
 
     [NotWindowsFact(SkipReasons.MacPrograms)]

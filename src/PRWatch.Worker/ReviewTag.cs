@@ -9,7 +9,7 @@ namespace PRWatch;
 /// this machine's, which counts sleep. Any call that fails ends the claim.</summary>
 internal sealed class ReviewTag : IReviewTag
 {
-    public const string IdFileName = "machine-id";
+    public const string IdFileName = MachineId.FileName;
 
     private const int MaxIdBytes = 64;
 
@@ -53,7 +53,7 @@ internal sealed class ReviewTag : IReviewTag
         ArgumentNullException.ThrowIfNull(pick);
         ArgumentNullException.ThrowIfNull(root);
         DateTimeOffset from = time.GetUtcNow();
-        if (pick.Url is null || ReadOrMakeId() is not { } id)
+        if (pick.Url is null || MachineId.ReadOrMake(folder) is not { } id)
         {
             return TagAnswer.Failed;
         }
@@ -230,31 +230,6 @@ internal sealed class ReviewTag : IReviewTag
     {
         string paired = new RemoteFiles(folder).ReadTarget().Name;
         return TagLabel.For(paired.Length > 0 ? paired : RemoteForms.DefaultName(machineName), id);
-    }
-
-    /// <summary>This machine's GUID, made once; <c>null</c> when the file can't be used or a new one can't be saved.</summary>
-    private Guid? ReadOrMakeId()
-    {
-        if (!PrivateFolder.MakeOrCheck(folder))
-        {
-            return null;
-        }
-
-        switch (PrivateFolder.Read(folder, IdFileName, MaxIdBytes, out byte[] bytes))
-        {
-            case PrivateEntry.Read:
-                return Guid.TryParseExact(Encoding.ASCII.GetString(bytes).TrimEnd('\n'), "D", out Guid id)
-                    && id != Guid.Empty
-                        ? id
-                        : null;
-            case PrivateEntry.Missing:
-                Guid made = Guid.NewGuid();
-                return PrivateFolder.Create(folder, IdFileName, Encoding.ASCII.GetBytes(made.ToString("D") + "\n"))
-                    ? made
-                    : null;
-            default:
-                return null;
-        }
     }
 
     private sealed record LiveTag(string Label, long EventId);

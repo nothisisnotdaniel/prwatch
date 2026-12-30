@@ -55,47 +55,34 @@ public sealed class SignedTapTests : IDisposable
 
     // --- where a tap came from (AC-6, AC-13) -------------------------------------------------------
 
-    /// <summary>AC-6 and AC-12: a tap that isn't proven local is refused while there is any key, and changes
-    /// nothing.</summary>
+    /// <summary>A tap that isn't proven local is refused without Face ID, whatever keys the root has, and changes
+    /// nothing (<see cref="FaceIdTapTests"/> has the signed ones).</summary>
     [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("good")]
     [InlineData("short")]
     [InlineData("key 0644")]
     [InlineData("linked folder")]
-    public async Task RemoteMergeOrConsent_WhileAKeyExists_IsRefused(string key)
+    [InlineData("no key")]
+    [InlineData("no folder")]
+    public async Task RemoteTap_WithoutFaceId_IsRefused(string key)
     {
         Directory.Delete(TestKey.Folder(rig.GameRoot), recursive: true);
         TestKey.Make(rig.GameRoot, key);
         await PollWith(null);
         string before = JsonSerializer.Serialize(rig.Status.Current, PrWatchJson.FileOptions);
 
-        foreach (RequestCommand command in new[] { Command("merge"), Command("review", consent: true) })
+        foreach (RequestCommand command in new[]
         {
-            Assert.Equal(RequestErrors.RemoteTap, (await Link().SubmitRequestAsync(command, TapOrigin.Remote)).Error);
-            Assert.Equal(RequestErrors.RemoteTap, (await Link().SubmitRequestAsync(command)).Error);
+            Command("merge"), Command("review", consent: true), Command("review"), Command("cancel"),
+        })
+        {
+            Assert.Equal(RequestErrors.NoAddress, (await Link().SubmitRequestAsync(command, TapOrigin.Remote)).Error);
+            Assert.Equal(RequestErrors.NoAddress, (await Link().SubmitRequestAsync(command)).Error);
         }
 
+        Assert.Equal(0, keyReads);
         Assert.False(File.Exists(RequestFile));
         Assert.Equal(before, JsonSerializer.Serialize(rig.Status.Current, PrWatchJson.FileOptions));
-    }
-
-    /// <summary>The remote taps that need no signature go through unsigned.</summary>
-    [NotWindowsTheory(SkipReasons.Taps)]
-    [InlineData("merge", false, "no folder")]
-    [InlineData("review", true, "no key")]
-    [InlineData("review", false, "good")]
-    [InlineData("cancel", false, "good")]
-    [InlineData("cancel", false, "short")]
-    public async Task RemoteTap_ThatNeedsNoSignature_IsWrittenUnsigned(string action, bool consent, string key)
-    {
-        Directory.Delete(TestKey.Folder(rig.GameRoot), recursive: true);
-        TestKey.Make(rig.GameRoot, key);
-        await PollWith(null);
-
-        RequestAnswer answer = await Link().SubmitRequestAsync(Command(action, consent), TapOrigin.Remote);
-
-        Assert.NotNull(answer.Accepted);
-        Assert.Equal(["action", "headSha", "consent"], FileKeys());
     }
 
     /// <summary>AC-13: the connection decides, not the message.</summary>
@@ -103,9 +90,9 @@ public sealed class SignedTapTests : IDisposable
     [InlineData(false, "good", null)]
     [InlineData(false, "short", RequestErrors.KeyInvalid)]
     [InlineData(false, "no folder", null)]
-    [InlineData(true, "good", RequestErrors.RemoteTap)]
-    [InlineData(true, "short", RequestErrors.RemoteTap)]
-    [InlineData(true, "no folder", null)]
+    [InlineData(true, "good", RequestErrors.NoAddress)]
+    [InlineData(true, "short", RequestErrors.NoAddress)]
+    [InlineData(true, "no folder", RequestErrors.NoAddress)]
     public async Task TapOverAConnection_IsRemoteOnlyThroughASetAddress(bool remote, string key, string? error)
     {
         Directory.Delete(TestKey.Folder(rig.GameRoot), recursive: true);
@@ -229,7 +216,7 @@ public sealed class SignedTapTests : IDisposable
         held.Go.SetResult();
 
         RequestAnswer answer = await held.Answered.Task.WaitAsync(WatcherRig.Bound);
-        Assert.Equal(RequestErrors.RemoteTap, answer.Error);
+        Assert.Equal(RequestErrors.NoAddress, answer.Error);
         Assert.False(File.Exists(RequestFile));
         await pages.Stop(stop, serving);
     }
@@ -674,12 +661,6 @@ public sealed class SignedTapTests : IDisposable
             Runs = status.Runs.SetItem(Key,
                 status.Runs[Key] with { EndedAt = rig.Clock.GetUtcNow(), Result = result }),
         });
-    }
-
-    private string[] FileKeys()
-    {
-        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(RequestFile));
-        return [.. document.RootElement.EnumerateObject().Select(property => property.Name)];
     }
 
     /// <summary>The worker's connection with a fake page server at both ends, on a clock of its own.</summary>

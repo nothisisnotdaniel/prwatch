@@ -65,6 +65,7 @@ internal sealed class WorkerLink : ITapLink
             Roots = ReadRoots(current),
             ReviewsUnavailable = !system.HasReviews,
             Devices = system.IsWindows ? null : devices.State(),
+            FaceId = !system.IsWindows && devices.Taps.IsNeeded(),
         });
     }
 
@@ -100,12 +101,13 @@ internal sealed class WorkerLink : ITapLink
 
     /// <summary>Checks the body (<c>invalid_request</c>, also for a missing or unknown <c>root</c>, a root without a
     /// valid path, or a project outside that root's list), refuses a root whose argv is not pinned
-    /// (<c>root_not_ready</c>; both kinds of the table are pinned, so only a future row gets it), finds the PR among
-    /// that root's PRs of the last poll (<c>unknown_pr</c>) with the head the user saw (<c>stale_request</c>) and a
-    /// base PRWatch reviews (<c>base_refused</c>, a cancel needs none), reads the signing key for a tap that needs one
-    /// (<c>remote_tap</c>, <c>key_not_private</c>, <c>key_invalid</c>; <see cref="RequestSigner"/>), writes the request
-    /// file under that root only (<c>write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the
-    /// clock's time) in the status and, while <c>enabled</c> is on, has the watcher poll at once.</summary>
+    /// (<c>root_not_ready</c>; both kinds of the table are pinned, so only a future row gets it), checks the tap's
+    /// signature when it needs or has one (<see cref="TapChecks.Refusal"/>), finds the PR among that root's PRs of the
+    /// last poll (<c>unknown_pr</c>) with the head the user saw (<c>stale_request</c>) and a base PRWatch reviews
+    /// (<c>base_refused</c>, a cancel needs none), reads the signing key for a tap that needs one
+    /// (<c>key_not_private</c>, <c>key_invalid</c>; <see cref="RequestSigner"/>), writes the request file under that
+    /// root only (<c>write_failed</c>), sets the PR's <c>request</c> and its tap (<c>taps</c>, at the clock's time) in
+    /// the status and, while <c>enabled</c> is on, has the watcher poll at once.</summary>
     private RequestAnswer Submit(RequestCommand command, TapOrigin origin)
     {
         if (!system.HasReviews)
@@ -117,7 +119,7 @@ internal sealed class WorkerLink : ITapLink
         PrRequest? request = RequestWriter.Parse(command.Action, command.Body, kind =>
             current.Root(kind).Path is { } path && SettingsRules.IsFactoryRoot(path)
                 ? FactoryInfoReader.Read(path).Projects
-                : null);
+                : null, out TapFaceId? faceId);
         if (request is null || current.Root(request.Root).Path is not { } root)
         {
             return Refused(RequestErrors.Invalid);
@@ -126,6 +128,11 @@ internal sealed class WorkerLink : ITapLink
         if (!RootKinds.IsReady(request.Root))
         {
             return Refused(RequestErrors.RootNotReady);
+        }
+
+        if (devices.Taps.Refusal(request, faceId, origin) is { } unsigned)
+        {
+            return Refused(unsigned);
         }
 
         PrStatus? pr = status.Current.Prs.FirstOrDefault(item => IsFor(item, request));
@@ -155,9 +162,7 @@ internal sealed class WorkerLink : ITapLink
         {
             string? refusal = read switch
             {
-                PrivateKeyRead.Missing => null,
-                _ when origin != TapOrigin.Local => RequestErrors.RemoteTap,
-                PrivateKeyRead.Read => null,
+                PrivateKeyRead.Missing or PrivateKeyRead.Read => null,
                 PrivateKeyRead.NotPrivate => RequestErrors.KeyNotPrivate,
                 _ => RequestErrors.KeyInvalid,
             };

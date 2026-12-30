@@ -461,6 +461,38 @@ public sealed partial class RemoteWorkerTests
         Assert.Null(await Machine(key));
     }
 
+    /// <summary>Job 1118, AC-2 and AC-11: with two real workers behind one page, a tap signed for one machine never counts
+    /// on the other, and none counts without a signature.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public async Task ASignedTap_CountsOnlyOnItsOwnMachine()
+    {
+        SaveBoth();
+        PasskeySample phone = new(CodeSample.Challenge);
+        using WatcherRig studio = await RealWorker(phone);
+        using WatcherRig laptop = await RealWorker(phone);
+        using WebSocket first = await ConnectAsync(key, "studio", Link(studio));
+        using WebSocket second = await ConnectAsync(otherKey, "laptop", Link(laptop));
+
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_required\"}"),
+            await SendAsync(HttpMethod.Post, For(PrWatchApp.MergeRoute, key), MergeOfAlpha(null)));
+        JsonNode forStudio = await ChallengeAsync(key);
+        JsonNode forLaptop = await ChallengeAsync(otherKey);
+        Assert.NotEqual((string)forStudio["machine"]!, (string)forLaptop["machine"]!);
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_expired\"}"), await SendAsync(HttpMethod.Post,
+            For(PrWatchApp.MergeRoute, key), MergeOfAlpha(Sign(phone, forLaptop, forLaptop))));
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_refused\"}"), await SendAsync(HttpMethod.Post,
+            For(PrWatchApp.MergeRoute, key), MergeOfAlpha(Sign(phone, forStudio, forLaptop))));
+        Assert.Empty(studio.Status.Current.Taps);
+        forStudio = await ChallengeAsync(key);
+
+        (HttpStatusCode status, string body) = await SendAsync(HttpMethod.Post, For(PrWatchApp.MergeRoute, key),
+            MergeOfAlpha(Sign(phone, forStudio, forStudio)));
+
+        Assert.True(status == HttpStatusCode.OK, body);
+        Assert.Equal("claude/Alpha-1", Assert.Single(studio.Status.Current.Taps).Key);
+        Assert.Empty(laptop.Status.Current.Taps);
+    }
+
     /// <summary>AC-11: a machine that got its place but wasn't told yet that it is accepted.</summary>
     [NotWindowsFact(SkipReasons.Remote)]
     public async Task Remove_DuringAHandshake_EndsIt()
@@ -717,6 +749,54 @@ public sealed partial class RemoteWorkerTests
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 
+    /// <summary>A machine with pull request Alpha-1 and <paramref name="phone"/> registered.</summary>
+    private static async Task<WatcherRig> RealWorker(PasskeySample phone)
+    {
+        WatcherRig rig = new();
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        await rig.Poll();
+        FaceIdSetup.Make(rig, "a device", phone);
+        return rig;
+    }
+
+    private static WorkerLink Link(WatcherRig rig)
+    {
+        return new WorkerLink(rig.Settings, rig.Status, rig.Ledger, new UpdateLock(rig.DataFolder), rig.Watcher,
+            rig.Clock, new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure));
+    }
+
+    private async Task<JsonNode> ChallengeAsync(ECDsa of)
+    {
+        (HttpStatusCode status, string body) = await SendAsync(HttpMethod.Post, For(PrWatchApp.ChallengeRoute, of));
+        Assert.True(status == HttpStatusCode.OK, body);
+        return JsonNode.Parse(body)!;
+    }
+
+    /// <summary>Signs the merge of Alpha-1 with the challenge of one answer and the machine of another.</summary>
+    private static JsonObject Sign(PasskeySample phone, JsonNode challengeOf, JsonNode machineOf)
+    {
+        string challenge = (string)challengeOf["challenge"]!;
+        PrRequest request = new(RootKinds.Claude, PrActions.Merge, "Alpha", 1, WatcherRig.ShaA, Consent: false);
+        return phone.FaceId(challenge, PasskeyRules.TapHash(request, (Guid)machineOf["machine"]!, challenge));
+    }
+
+    private static string MergeOfAlpha(JsonObject? faceId)
+    {
+        JsonObject body = new()
+        {
+            ["root"] = RootKinds.Claude,
+            ["project"] = "Alpha",
+            ["number"] = 1,
+            ["headSha"] = WatcherRig.ShaA,
+        };
+        if (faceId is not null)
+        {
+            body["faceId"] = faceId;
+        }
+
+        return body.ToJsonString();
+    }
+
     private Task<(HttpStatusCode Status, string Body)> RemoveAsync(ECDsa of)
     {
         return SendAsync(HttpMethod.Post, PrWatchApp.RemoveWorkerRoute, RemoveBody(of));
@@ -737,14 +817,15 @@ public sealed partial class RemoteWorkerTests
 
     /// <summary>A connected machine that answers from <paramref name="worker"/> and whose first state is
     /// known.</summary>
-    private async Task<WebSocket> ConnectAsync(ECDsa with, string name, MachineWorker worker)
+    private async Task<WebSocket> ConnectAsync(ECDsa with, string name, IWorkerLink worker)
     {
         (WebSocket socket, RemoteNews? news) = await ProveAsync(with, name, RemotePurposes.Work);
         Assert.Equal(RemoteStates.Accepted, news!.State);
         _ = RemoteSamples.AnswerAsync(socket, worker);
         await WaitForMachine(with, connected: true);
         await WatcherRig.WaitFor(
-            async () => worker.Asked > 0 && (bool)(await Machine(with))!["hasState"]!, "the first state");
+            async () => worker is not MachineWorker { Asked: 0 } && (bool)(await Machine(with))!["hasState"]!,
+            "the first state");
         return socket;
     }
 

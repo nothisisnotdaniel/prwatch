@@ -30,6 +30,7 @@ internal static class LinkSamples
             Roots = Roots(),
             ReviewsUnavailable = true,
             Devices = Devices(),
+            FaceId = true,
         };
     }
 
@@ -53,6 +54,17 @@ internal static class LinkSamples
             Host = "mac.example.ts.net",
             Machine = "studio",
             Registered = ["AwQF"],
+        };
+    }
+
+    public static TapChallenge TapChallenge()
+    {
+        return new TapChallenge
+        {
+            Challenge = "AAEC",
+            Address = "https://mac.example.ts.net:8443",
+            Machine = new Guid("00112233-4455-6677-8899-aabbccddeeff"),
+            Credentials = ["AwQF"],
         };
     }
 

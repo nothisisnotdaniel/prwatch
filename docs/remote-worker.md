@@ -5,16 +5,17 @@ that its user set, after the two were paired once by a matching code. Without an
 everything works as in [Worker link](worker-link.md). Several machines can be paired with one page:
 [Several machines on one page](several-workers.md).
 
-**Don't set an address for real use before #140.** Until then whoever controls the page server can send the worker taps,
-and the worker carries them out after its usual checks. One kind of tap is refused: while the Game Factory's signing key
-exists, a Merge or Consent for a `game` PR gets `409 remote_tap`, because the worker can't tell yet that it is the user's
-([Signed requests](signed-requests.md)).
+**Every tap through a remote page server needs Face ID.** The worker checks its signature itself against the devices it
+trusts, so whoever controls the page server can't review, consent, merge or cancel anything alone. Until a device is
+registered on the worker's machine, it refuses every tap, and the page says how to register one
+([Face ID](face-id-devices.md#signed-taps)). A signed Merge or Consent for a `game` PR is then signed with the Game
+Factory's key as a local one is ([Signed requests](signed-requests.md)).
 
 Of the settings a remote page server can only switch PRWatch off; every other change gets `409 remote_settings`, until
 #135 adds signed settings changes. To switch it on again or change anything else, run `PRWatch.Worker disconnect` on the
 worker's machine and use its own page. The folder paths and the `claude` program change only with a command on that
 machine ([Folder paths](settings-paths.md)). A device for Face ID, too, is trusted or removed only by a command there
-([Face ID devices](face-id-devices.md)). A connected machine uses the address in `page-address.json` for Face ID too,
+([Face ID](face-id-devices.md)). A connected machine uses the address in `page-address.json` for Face ID too,
 and `devices address <address>` is refused there.
 
 ## Set it up
@@ -110,8 +111,7 @@ paired already may pair again, for a new name, without `confirm`. A name that an
 | `workers`, `otherVersionAt` | every paired worker, and a refused other version ([Several machines](several-workers.md)) |
 
 While a worker is away the page shows its last state with that time, and taps and settings changes get
-`503 worker_not_running`. A Merge or Consent for a `game` PR gets `409 remote_tap` while the worker's machine has the
-Game Factory's signing key; the page shows a fixed text for it.
+`503 worker_not_running`.
 
 ## The tests
 

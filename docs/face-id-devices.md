@@ -1,8 +1,8 @@
-# Devices for Face ID
+# Face ID for taps, and its devices
 
 A device is registered on each machine separately: the page makes a passkey, and a command on the machine trusts it.
-Registering is all there is so far. Nothing asks for Face ID yet: taps, consents and settings work the same with and
-without a registered device.
+From then on each Merge, Consent, Review and Cancel of that machine is confirmed with Face ID or Touch ID, and the
+machine's worker checks it ([Signed taps](#signed-taps)). Settings, and turning a machine off, don't ask for it.
 
 **Register a device only on a page server you trust.** The code protects against a mix-up and against somebody else who
 registers at the same time, not against a tampered page server. Such a server also serves the page itself, so it could
@@ -56,6 +56,68 @@ doesn't know it: update PRWatch first.
 - A declined, expired or removed passkey stays in the iPhone's Passwords app until you delete it there. The machine
   can't delete it.
 - On Windows it doesn't work yet; the command and the page say so and nothing is changed.
+
+## Signed taps
+
+**When a tap needs Face ID**
+
+| The page server | A tap needs Face ID |
+|---|---|
+| on another machine than the worker | always, for every root; until a device is registered no tap is accepted |
+| on the worker's machine | from the first registered device on, and then for good; before it, the page's token is enough |
+
+Automatic reviews, their retry and automatic merges never need it.
+
+- **After the first registration open the Mac's own page at its Tailscale address too.** Passkeys don't work at
+  `127.0.0.1`, so that page can't tap any more; it names the address to open.
+- There is no way back to the token alone. Whoever gives up Tailscale after registering a device can't tap at all.
+- With Face ID the first tap is enough: the prompt stands in for "Tap again". While it is open no other tap starts.
+
+**Known limit:** the prompt doesn't show what is signed. A tampered page could show one pull request and have another
+one signed; it could also use up challenges and so block taps, but not approve any.
+
+### Register again
+
+Both ways are the registration above; there is no other one, and no page and no message shortens it.
+
+- **After the last device was removed:** tap Register on the page, then run
+  `scripts/launch-agent.sh devices confirm` on the machine.
+- **When `devices.json` can't be used:** correct or delete the file by hand on the machine. If you deleted it, tap
+  Register and run `scripts/launch-agent.sh devices confirm`, as above.
+
+Until then every tap is refused. The marker `face-id-required.json` keeps it so after `devices.json` was deleted.
+
+### How a tap is signed
+
+1. The page asks for a challenge with `POST /api/prs/challenge`. The answer has 32 random bytes, the page's address, the
+   GUID in the machine's `machine-id` and the credential IDs registered for the current address. The worker keeps up to
+   64 open challenges in memory, each for 5 minutes; a restart ends them all.
+2. The device signs the SHA-256 of these lines, joined by a line feed: `PRWatch tap 1`, the action (`merge`, `consent`,
+   `review` or `cancel`), the GUID, the root, the project, the number, the full commit and the challenge. The page takes
+   them from the tapped row (`tapHash` in `app.js`), the worker from the request it is about to carry out
+   (`PasskeyRules.TapHash`). A test on each side holds both to the same fixed value.
+3. The tap's body carries `faceId`: `challenge`, `credentialId`, `authenticatorData`, `clientDataJson` and `signature`,
+   all base64url. The worker checks it before it looks at the pull request, reads the signing key or writes anything
+   (`TapChecks`). A `faceId` that is sent is always checked, needed or not.
+
+The check uses the challenge up first, whatever the outcome, so a signature counts once. Then all of this must hold: the
+challenge is less than 5 minutes old; the device is in `devices.json` at this moment, for the address that counts now;
+the type is `webauthn.get`, the origin is exactly the address and there is no `crossOrigin`; the host's hash, user
+present and user verified are in the authenticator's data; and the device's key verifies the signature.
+
+A refused tap changes nothing. The first code that fits is the answer, a 409; the page has a fixed text for each:
+
+| Code | When |
+|---|---|
+| `devices_unreadable` | `devices.json` can't be used |
+| `no_address` | the machine has no address for the page |
+| `face_id_no_device` | no device is registered for the current address |
+| `machine_id_unusable` | `machine-id` can't be used or made |
+| `face_id_required` | the tap has no signature |
+| `face_id_expired` | the challenge is unknown, used or too old |
+| `face_id_refused` | anything else is wrong |
+
+The challenge route gives the first four too. `GET /api/prs` says with `faceId` whether this machine's taps need it.
 
 ## The address
 
@@ -111,20 +173,27 @@ All are in the data folder, `0600`, and are read and written only through `Priva
 | `device-request.json` | the one device that waits for the command; a newer one replaces it | the worker; the command deletes it |
 | `devices.json` | the trusted devices: name, credential ID, public key, address, date | only the command, under the lock `.prwatch-devices.lock` |
 | `face-id-address.json` | the page's address for Face ID | only the command, under the same lock |
+| `face-id-required.json` | nothing: that it is there says that taps need Face ID | the command after it saved a device; the worker at its start and at a tap, when `devices.json` is there without it |
 
 - After the question the command reads both files again under the lock. If the request is gone, expired or another one,
   it saves nothing and says so. On a yes it deletes the request before it saves, so no yes counts twice, even when
   saving fails. On a no it deletes only the request it showed.
 - A `devices.json` that can't be used (a link, a wrong mode, invalid content) stops everything: nothing is registered,
   removed or overwritten until it is corrected or deleted by hand. A missing file is an empty list; removing the last
-  device leaves an empty one.
+  device leaves an empty one. For taps a missing file doesn't mean "no Face ID": see
+  [Register again](#register-again).
+- PRWatch never deletes `face-id-required.json`. When it can't be written, `devices.json` itself still counts and the
+  next tap tries again.
 
 ## The routes
 
-`GET /api/devices`, `POST /api/devices/start` and `POST /api/devices/register` need the token and take `?worker=` as the
-other routes do. No route and no link message trusts or removes a device. A refusal is `{"error": <code>}`:
+`GET /api/devices`, `POST /api/devices/start`, `POST /api/devices/register` and `POST /api/prs/challenge` need the token
+and take `?worker=` as the other routes do. No route and no link message trusts or removes a device. A
+refusal is `{"error": <code>}`:
 `invalid_registration` 400, `save_failed` 500 and the others 409: `not_on_windows`, `no_address`, `challenge_expired`,
-`name_taken`, `already_registered`, `too_many_devices`, `devices_unreadable`. Neither the challenge nor a key is logged.
+`name_taken`, `already_registered`, `too_many_devices`, `devices_unreadable`; a tap's codes are
+[above](#how-a-tap-is-signed). No challenge, signature, credential ID or key is logged.
 
 `DeviceRegistrationTests` runs the routes and the command on one data folder, `DevicesCommandTests` the command alone
-and `DevicesWebAppTests.cs` the page.
+and `DevicesWebAppTests.cs` the page. `FaceIdTapTests` checks signed taps at the worker, `FaceIdRouteTests.cs` through
+the routes, `SeveralWorkersTests` with two machines and `FaceIdTapWebAppTests.cs` on the page.

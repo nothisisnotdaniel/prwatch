@@ -15,10 +15,10 @@ internal sealed record DeviceRandom
     public required Func<byte[]> Challenge { get; init; }
 }
 
-/// <summary>The worker's part of registering a device: it makes the challenge, checks the new passkey and leaves
-/// <c>device-request.json</c> for the command <see cref="DevicesCommand"/>. It never writes <c>devices.json</c>
-/// or the page's address, which it takes from <see cref="DeviceFiles.ReadAddress"/> alone, at each call. It logs
-/// nothing.</summary>
+/// <summary>The worker's part of registering a device, and through <see cref="Taps"/> of signing a tap: it makes the
+/// challenge, checks the new passkey and leaves <c>device-request.json</c> for the command <see cref="DevicesCommand"/>.
+/// It never writes <c>devices.json</c> or the page's address, which it takes from <see cref="DeviceFiles.ReadAddress"/>
+/// alone, at each call. It logs nothing.</summary>
 internal sealed class DeviceRequests
 {
     private readonly object gate = new();
@@ -44,7 +44,11 @@ internal sealed class DeviceRequests
         this.machineName = RemoteForms.DefaultName(machineName);
         this.time = time;
         this.random = random;
+        Taps = new TapChecks(folder, time, random);
     }
+
+    /// <summary>The challenges and checks of signed taps, on the same files.</summary>
+    public TapChecks Taps { get; }
 
     /// <summary>What the page shows of this machine.</summary>
     public DeviceState State()
@@ -78,6 +82,7 @@ internal sealed class DeviceRequests
             {
                 DeviceCommand.Start => Start(),
                 DeviceCommand.Register => Register(command.Body),
+                DeviceCommand.Tap => Taps.Open(),
                 _ => Refused(DeviceErrors.Invalid),
             };
         }
