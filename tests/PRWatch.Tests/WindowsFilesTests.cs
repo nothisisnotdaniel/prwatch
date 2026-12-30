@@ -17,11 +17,16 @@ public sealed class WindowsFilesTests : IDisposable
 
     private readonly string folder = Directory.CreateTempSubdirectory("prwatch-files-").FullName;
 
+    /// <summary>The junctions a test made.</summary>
+    private readonly List<string> junctions = [];
+
     private string Data => Path.Combine(folder, "PRWatch");
 
     public void Dispose()
     {
-        // A junction in the folder is removed as a junction, its target is in the folder too.
+        // Each on its own first: a recursive delete takes a junction below it for a mounted drive and fails. This removes
+        // the junction, not its target.
+        junctions.ForEach(junction => Directory.Delete(junction, recursive: false));
         Directory.Delete(folder, recursive: true);
     }
 
@@ -186,6 +191,60 @@ public sealed class WindowsFilesTests : IDisposable
         Assert.Equal(Old, File.ReadAllText(path));
     }
 
+    // --- AC-6: programs ------------------------------------------------------------------------------
+
+    /// <summary>A link among the folders that lead to a program: the path looks fine, and what is there is elsewhere.</summary>
+    [WindowsLinkTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AProgramBehindALink_IsNone(bool junction)
+    {
+        string target = Path.Combine(folder, "target");
+        string direct = Path.Combine(target, "cmd", "git.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(direct)!);
+        File.WriteAllText(direct, "never run");
+        string way = Path.Combine(folder, "way");
+        Link(way, target, junction);
+        string linked = Path.Combine(way, "cmd", "git.exe");
+
+        // The positive controls: the program itself is one, and Windows follows the link to it.
+        Assert.True(WindowsPrograms.IsProgram(direct, ["git.exe"]));
+        Assert.Equal("never run", File.ReadAllText(linked));
+        Assert.False(WindowsPrograms.IsProgram(linked, ["git.exe"]));
+        Assert.Null(Look(new Settings { GitPath = linked }).Git);
+    }
+
+    /// <summary>A root that is set by a path through a link: its programs are found to be in it all the same.</summary>
+    [WindowsLinkTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AProgramInARootBehindALink_IsInTheRoot(bool junction)
+    {
+        string target = Path.Combine(folder, "target");
+        string program = Path.Combine(target, "root", "tools", "git.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        File.WriteAllText(program, "never run");
+        string way = Path.Combine(folder, "way");
+        Link(way, target, junction);
+        Settings settings = Settings.Defaults(Path.Combine(way, "root")) with { GitPath = program };
+
+        Assert.True(WindowsPrograms.IsInRoot(program, settings));
+        Assert.Null(Look(settings).Git);
+        Assert.Equal(program, Look(new Settings { GitPath = program }).Git);
+    }
+
+    /// <summary>A root needs a drive letter; the same folder without one is refused.</summary>
+    [WindowsFact]
+    public void ARootThatIsNotOnADrive_IsNone()
+    {
+        string root = TestFactoryRoot.Create(folder);
+        string device = @"\\?\" + root;
+
+        Assert.True(SettingsRules.IsFactoryRoot(root));
+        Assert.True(File.Exists(Path.Combine(device, "factory", "modes.json")));
+        Assert.False(SettingsRules.IsFactoryRoot(device));
+    }
+
     // --- AC-12: the lock ------------------------------------------------------------------------------
 
     [WindowsFact]
@@ -240,6 +299,14 @@ public sealed class WindowsFilesTests : IDisposable
         return new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
     }
 
+    /// <summary>What a poll finds with these settings and empty usual folders.</summary>
+    private PollPrograms Look(Settings settings)
+    {
+        string none = Path.Combine(folder, "none");
+        WindowsFolders folders = new() { ProgramFiles = none, LocalAppData = none, System = none };
+        return new WindowsPrograms(folders, () => settings, toolPath: null).Look();
+    }
+
     private string WritePrivate(string name, string text)
     {
         Assert.True(PrivateFolder.MakeOrCheck(Data));
@@ -248,7 +315,7 @@ public sealed class WindowsFilesTests : IDisposable
     }
 
     /// <summary>A symbolic link, or a junction, which .NET can't make.</summary>
-    private static void Link(string link, string target, bool junction)
+    private void Link(string link, string target, bool junction)
     {
         if (!junction)
         {
@@ -257,6 +324,7 @@ public sealed class WindowsFilesTests : IDisposable
         }
 
         Capture(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d", "/c", "mklink", "/J", link, target);
+        junctions.Add(link);
         Assert.NotNull(new DirectoryInfo(link).LinkTarget);
     }
 

@@ -83,6 +83,38 @@ public sealed class WindowsProgramsTests : IDisposable
         Assert.Equal(StatusError.GitMissing, gone.Missing);
     }
 
+    /// <summary>AC-6: a set program in a factory root is missing, also when the root was set after it, for a kind that
+    /// isn't watched on Windows, and in another case; a folder whose name only begins like the root's is outside.</summary>
+    [Theory]
+    [InlineData(RootKinds.Claude, "root/tools", false)]
+    [InlineData(RootKinds.Game, "root/tools", false)]
+    [InlineData(RootKinds.Claude, "ROOT/tools", false)]
+    [InlineData(RootKinds.Claude, "root", false)]
+    [InlineData(RootKinds.Claude, "root-tools", true)]
+    public void ASetProgram_InARoot_IsMissing(string kind, string below, bool expected)
+    {
+        Install();
+        string git = Program(folder, below, "git.exe");
+        Settings settings = new() { GitPath = git };
+        Assert.Equal(git, Look(settings).Git);
+
+        RootSettings root = new() { Path = Path.Combine(folder, "root") };
+        PollPrograms found = Look(settings with { Roots = settings.Roots.With(kind, root) });
+
+        Assert.Equal(expected ? git : null, found.Git);
+        Assert.Equal(expected ? null : StatusError.GitMissing, found.Missing);
+    }
+
+    /// <summary>AC-6: nor is one of the usual folders taken when it lies in a root.</summary>
+    [Fact]
+    public void AUsualFolder_InARoot_IsSkipped()
+    {
+        Install();
+        string user = Program(LocalAppData, "Programs/Git/cmd", "git.exe");
+
+        Assert.Equal(user, Look(Settings.Defaults(ProgramFiles)).Git);
+    }
+
     [Fact]
     public void Missing_NamesTheFirstProgramThatIsNotFound()
     {
@@ -158,6 +190,29 @@ public sealed class WindowsProgramsTests : IDisposable
         Assert.Equal("--git-program must be the full path of git.exe" + PathsCommand.BadWindowsProgramText,
             shown.TrimEnd());
         Assert.False(Directory.Exists(Data));
+    }
+
+    /// <summary>AC-6: a program in the root is refused, whether the root is stored, given with it or given later.</summary>
+    [Theory]
+    [InlineData("--python-program", "python.exe")]
+    [InlineData("--git-program", "git.exe")]
+    [InlineData("--gh-program", "gh.exe")]
+    public void Paths_RefusesAProgramInTheRoot(string option, string name)
+    {
+        string root = TestFactoryRoot.Create(folder);
+        string program = Program(root, "tools", name);
+        string refusal = option + PathsCommand.ProgramInRootText;
+
+        Assert.Equal((1, refusal), Trimmed(Paths(HostSystem.Windows, "--claude-root", root, option, program)));
+        Assert.False(Directory.Exists(Data));
+
+        Assert.Equal(0, Paths(HostSystem.Windows, "--claude-root", root).Code);
+        Assert.Equal((1, refusal), Trimmed(Paths(HostSystem.Windows, option, program)));
+        Assert.Null(WindowsPrograms.SetPath(Stored(), option));
+
+        Assert.Equal(0, Paths(HostSystem.Windows, "--claude-root", "none", option, program).Code);
+        Assert.Equal((1, refusal), Trimmed(Paths(HostSystem.Windows, "--claude-root", root)));
+        Assert.Null(Stored().Roots.Claude.Path);
     }
 
     /// <summary>AC-18: the Mac doesn't know the three options.</summary>
@@ -252,6 +307,11 @@ public sealed class WindowsProgramsTests : IDisposable
         int code = new PathsCommand(input, output, clock, system)
             .Run(["paths", .. options, "--TokenFile", Path.Combine(Data, "access-token")]);
         return (code, output.ToString());
+    }
+
+    private static (int Code, string Shown) Trimmed((int Code, string Shown) result)
+    {
+        return (result.Code, result.Shown.TrimEnd());
     }
 
     private Settings Stored()

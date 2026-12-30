@@ -103,8 +103,10 @@ option. Set another place with:
 | `--git-program <file>` | `git.exe` |
 | `--gh-program <file>` | `gh.exe` |
 
-The value is a full path with its drive to a file of its own, not a link; `none` goes back to the usual folders. A set
-program that is gone counts as missing. [Folder paths](settings-paths.md) has the rest of the command.
+The value is a full path with its drive to a file of its own; neither the file nor a folder on the way to it may be a link
+or junction (for Scoop, name the version's folder, not `current`). A program inside a factory root is refused, since a job
+can replace files there. `none` goes back to the usual folders. Every poll checks this again: a set program that is gone,
+behind a link or in a root counts as missing. [Folder paths](settings-paths.md) has the rest of the command.
 
 ## How it is protected
 
@@ -122,6 +124,10 @@ For whoever changes the code; each rule stands in for one of the Mac's.
   another owner or wider access is refused: not read, not overwritten, not repaired. Files are opened relative to the
   handle of their folder, a symbolic link or junction is opened as itself and refused, and every check asks the opened
   handle (`WindowsFiles`). A check that can't be made counts as refused.
+- **Program files:** `WindowsPrograms` opens a program folder by folder without following a link. It compares the path
+  that Windows gives for the open file with that of each factory root, in `paths` and at every poll.
+- **Roots:** a factory root needs a drive letter; a network path (`\\server\share`) is no root.
+- **Other machines:** the worker never looks for a page address file, so one copied from a Mac has no effect.
 - **Settings lock:** `LockFileEx` in place of `flock`.
 - **Reviews:** the worker itself refuses every tap and starts no check, label claim or `claude`, whatever the page shows.
 
@@ -133,4 +139,5 @@ skipped with a reason from `SkipReasons` through an attribute of `PlatformFacts.
 `WindowsTwoProgramsTests` runs the start command above with a test factory.
 
 In a Windows test, write files into the data folder with `PrivateFolder`, not `File.WriteAllText`: GitHub's machine runs
-as an administrator, so a plain file belongs to the administrators and is refused.
+as an administrator, so a plain file belongs to the administrators and is refused. Delete a junction on its own
+(`Directory.Delete(path, recursive: false)`) before its parent: .NET's recursive delete fails on one.

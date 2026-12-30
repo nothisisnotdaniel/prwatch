@@ -74,7 +74,8 @@ internal sealed class PageConnection : IDisposable
     /// version. Always <see cref="OpenAsync"/> in production.</summary>
     internal Func<Uri, string, string, CancellationToken, Task<WebSocket>> Open { get; init; } = OpenAsync;
 
-    /// <summary>The set address and the key; <c>null</c> only in tests of the connection on one machine.</summary>
+    /// <summary>The set address and the key; <c>null</c> on Windows and in tests of the connection on one
+    /// machine.</summary>
     internal RemoteFiles? Files { get; init; }
 
     /// <summary>Test-only: opens the connection to a set address; always <see cref="RemoteDial.OpenAsync"/> in

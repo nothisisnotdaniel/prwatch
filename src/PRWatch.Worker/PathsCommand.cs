@@ -37,7 +37,12 @@ internal sealed class PathsCommand
 
     /// <summary>Follows the option and the allowed file names.</summary>
     public const string BadWindowsProgramText =
-        ", with its drive, and a file of its own, not a link. Nothing was changed.";
+        ", with its drive, and a file of its own: neither it nor a folder on the way to it may be a link. Nothing was "
+        + "changed.";
+
+    /// <summary>Follows the option.</summary>
+    public const string ProgramInRootText =
+        " must be outside the factory roots, where a job can replace files. Nothing was changed.";
 
     public const string LinkedText = "The settings file is a link, so it is neither read nor written. Nothing was changed.";
 
@@ -386,6 +391,17 @@ internal sealed class PathsCommand
                 old.Add(before);
                 lines.Add(Line(label, Shown(before), path));
                 values = WindowsPrograms.WithPath(values, option, path);
+            }
+        }
+
+        // A program that is set already counts too when a root moves.
+        foreach (string option in new[] { PythonOption, GitOption, GhOption })
+        {
+            if ((given.ContainsKey(option) || given.ContainsKey(ClaudeRootOption))
+                && WindowsPrograms.SetPath(values, option) is { } set
+                && WindowsPrograms.IsInRoot(set, values))
+            {
+                return Plan.Refused(option + ProgramInRootText);
             }
         }
 

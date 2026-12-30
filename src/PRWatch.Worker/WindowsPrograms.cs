@@ -87,13 +87,13 @@ internal sealed partial class WindowsPrograms
         string?[] tools = [toolPath];
         return new PollPrograms
         {
-            Python = Find(now.PythonPath, PythonNames, PythonFolders()),
-            Git = Find(now.GitPath, GitNames,
+            Python = Find(now, now.PythonPath, PythonNames, PythonFolders()),
+            Git = Find(now, now.GitPath, GitNames,
             [
                 .. tools, Path.Combine(folders.ProgramFiles, "Git", "cmd"),
                 Path.Combine(folders.LocalAppData, "Programs", "Git", "cmd"),
             ]),
-            Gh = Find(now.GhPath, GhNames,
+            Gh = Find(now, now.GhPath, GhNames,
             [
                 .. tools, Path.Combine(folders.ProgramFiles, "GitHub CLI"),
                 Path.Combine(folders.LocalAppData, "Programs", "GitHub CLI"),
@@ -140,9 +140,26 @@ internal sealed partial class WindowsPrograms
         };
     }
 
-    /// <summary>True for the full drive path of a regular file with one of these names. A link is refused, and so are
-    /// the Store's stand-ins and a folder name that would split the poll's <c>PATH</c>.</summary>
+    /// <summary>True for the full drive path of a regular file with one of these names. A link is refused, as the file
+    /// and as any folder on the way to it, and so are the Store's stand-ins and a folder name that would split the
+    /// poll's <c>PATH</c>. <see cref="IsInRoot"/> is asked beside it.</summary>
     public static bool IsProgram(string path, string[] names)
+    {
+        return Place(path, names) is not null;
+    }
+
+    /// <summary>True when the program <paramref name="path"/> lies in a factory root of <paramref name="settings"/>,
+    /// watched or not: whatever writes there, such as a branch that is checked out, could put another program in its
+    /// place.</summary>
+    public static bool IsInRoot(string path, Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(settings);
+        return Place(path) is { } place && IsPlaceInRoot(place, settings);
+    }
+
+    /// <summary>Where the program <paramref name="path"/> really is, or <c>null</c> when it is none.</summary>
+    private static string? Place(string path, string[] names)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(names);
@@ -156,19 +173,65 @@ internal sealed partial class WindowsPrograms
             || parts.Contains("WindowsApps", StringComparer.OrdinalIgnoreCase)
             || !names.Contains(parts[^1], StringComparer.OrdinalIgnoreCase))
         {
-            return false;
+            return null;
+        }
+
+        // Once more for the real names: a short one (WINDOW~1) hides them.
+        return Place(path) is { } place
+            && !place.Split(['/', '\\']).Contains("WindowsApps", StringComparer.OrdinalIgnoreCase)
+                ? place
+                : null;
+    }
+
+    /// <summary>The path of the regular file <paramref name="path"/>, on Windows taken from its open handle; <c>null</c>
+    /// for anything else.</summary>
+    private static string? Place(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsFiles.PlaceOfFile(path);
         }
 
         try
         {
             FileAttributes attributes = File.GetAttributes(path);
-            return (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) == 0;
+            return (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) == 0
+                ? path
+                : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or NotSupportedException)
         {
-            return false;
+            return null;
         }
+    }
+
+    private static bool IsPlaceInRoot(string place, Settings settings)
+    {
+        foreach (string kind in RootKinds.Names)
+        {
+            if (settings.Root(kind).Path is not { Length: > 0 } root)
+            {
+                continue;
+            }
+
+            string folder = root;
+            if (OperatingSystem.IsWindows())
+            {
+                // A root that can't be opened now is still compared by its text. Only one on a drive is opened: a
+                // network path could hold the poll up, and it is no valid root.
+                folder = (IsDrivePath(root) ? WindowsFiles.PlaceOfFolder(root) : null)
+                    ?? WindowsFiles.PlacePrefix + root.Replace('/', '\\');
+            }
+
+            folder = folder.TrimEnd('/', '\\') + Path.DirectorySeparatorChar;
+            if (place.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>True for <c>X:\…</c>: no network path, no device path and no path of the drive's current
@@ -182,16 +245,12 @@ internal sealed partial class WindowsPrograms
             && path.IndexOf(':', 2) < 0;
     }
 
-    private static string? Find(string? set, string[] names, IEnumerable<string?> usual)
+    private static string? Find(Settings settings, string? set, string[] names, IEnumerable<string?> usual)
     {
-        if (set is not null)
-        {
-            return IsProgram(set, names) ? set : null;
-        }
-
-        return usual.OfType<string>()
-            .Select(folder => Path.Combine(folder, names[0]))
-            .FirstOrDefault(file => IsProgram(file, names));
+        IEnumerable<string> files = set is not null
+            ? [set]
+            : usual.OfType<string>().Select(folder => Path.Combine(folder, names[0]));
+        return files.FirstOrDefault(file => Place(file, names) is { } place && !IsPlaceInRoot(place, settings));
     }
 
     /// <summary>The folders of python.org's installer and of its install manager, the newest version first.</summary>

@@ -356,7 +356,8 @@ internal static class SettingsRules
     }
 
     /// <summary>True for an absolute path without a <c>..</c> part that is a real folder (not a symlink) holding
-    /// the regular files <c>factory/tools/job.py</c> and <c>factory/modes.json</c>.</summary>
+    /// the regular files <c>factory/tools/job.py</c> and <c>factory/modes.json</c>. On Windows it needs a drive letter:
+    /// what a network path holds is up to another machine.</summary>
     public static bool IsFactoryRoot(string path)
     {
         if (!IsPlainAbsolute(path))
@@ -367,7 +368,8 @@ internal static class SettingsRules
         try
         {
             if (OperatingSystem.IsWindows()
-                && (FolderHandleWriter.ReadNoFollow(path, ["factory", "tools"], "job.py", 0) is null
+                && (!WindowsPrograms.IsDrivePath(path)
+                    || FolderHandleWriter.ReadNoFollow(path, ["factory", "tools"], "job.py", 0) is null
                     || FolderHandleWriter.ReadNoFollow(path, ["factory"], "modes.json", 0) is null))
             {
                 // A symbolic link or junction at a folder in between counts there too.

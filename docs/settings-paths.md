@@ -19,6 +19,7 @@ worker from before this command doesn't know it: update PRWatch first.
 
 On Windows run `PRWatch.Worker.exe paths` ([Windows](windows.md)). There it also takes `--python-program`, `--git-program`
 and `--gh-program` (`<file>` or `none`), with the same question, checks and exit codes; on the Mac these are unknown options.
+A program inside a factory root or behind a link is refused, also when the root is what changes.
 `--game-root` with a folder exits 1 with "The Game Factory doesn't work on Windows yet." and changes nothing.
 
 1. Each new path is checked with the worker's own rules (`SettingsRules.IsFactoryRoot`, `IsExecutable`) and must have no

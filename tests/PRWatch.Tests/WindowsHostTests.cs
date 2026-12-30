@@ -35,6 +35,21 @@ public sealed class WindowsHostTests
         Assert.Empty(rig.Status.Current.Prs);
     }
 
+    /// <summary>AC-6: a git that is set in the factory root counts as missing, and nothing is started.</summary>
+    [NotWindowsFact(SkipReasons.MacPrograms)]
+    public async Task AProgramInTheRoot_StopsThePoll()
+    {
+        using WatcherRig rig = new(windows: rig => Programs(rig, Path.Combine(rig.Root, "tools", "git.exe")));
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        Directory.CreateDirectory(Path.Combine(rig.Root, "tools"));
+        File.WriteAllText(Path.Combine(rig.Root, "tools", "git.exe"), "never run");
+
+        await rig.Poll();
+
+        Assert.Equal(StatusError.GitMissing, rig.Status.Current.LastError?.Code);
+        Assert.Empty(rig.Calls());
+    }
+
     /// <summary>AC-8, AC-9: the poll's variables are the fixed list alone, its <c>PATH</c> is the folders of git and gh and
     /// the system folder, and it works outside the root.</summary>
     [NotWindowsFact(SkipReasons.MacPrograms)]
@@ -242,6 +257,14 @@ public sealed class WindowsHostTests
         }
     }
 
+    /// <summary>AC-16: an address and a key copied from a Mac don't lead the worker to another machine.</summary>
+    [Fact]
+    public void OnWindows_TheWorkerLooksForNoOtherMachine()
+    {
+        Assert.Null(WorkerApp.PageFiles("data", HostSystem.Windows));
+        Assert.NotNull(WorkerApp.PageFiles("data", HostSystem.Mac));
+    }
+
     /// <summary>AC-16: each command for a page server on another machine is refused and writes nothing.</summary>
     [Theory]
     [InlineData("connect", "https://mini.example.ts.net")]
@@ -288,6 +311,12 @@ public sealed class WindowsHostTests
     /// and gh are never run.</summary>
     private static WindowsPrograms Programs(WatcherRig rig)
     {
+        return Programs(rig, git: null);
+    }
+
+    /// <summary>The same with the path <paramref name="git"/> set.</summary>
+    private static WindowsPrograms Programs(WatcherRig rig, string? git)
+    {
         WindowsFolders folders = new()
         {
             ProgramFiles = Path.Combine(rig.Folder, "programs"),
@@ -314,6 +343,6 @@ public sealed class WindowsHostTests
             }
         }
 
-        return new WindowsPrograms(folders, () => rig.Settings.Current, toolPath: null);
+        return new WindowsPrograms(folders, () => rig.Settings.Current with { GitPath = git }, toolPath: null);
     }
 }

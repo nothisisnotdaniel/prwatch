@@ -30,6 +30,9 @@ internal static class WindowsFiles
 
     private const uint GenericWrite = 0x40000000;
 
+    /// <summary>What passing through a folder needs; many folders above a program can't be listed.</summary>
+    private const uint PassAccess = Traverse | ReadAttributes | Synchronize;
+
     private const uint FolderAccess = ReadData | Traverse | ReadAttributes | ReadControl | Synchronize;
 
     private const uint ReadAccess = ReadData | ReadAttributes | ReadControl | Synchronize;
@@ -68,6 +71,62 @@ internal static class WindowsFiles
 
     /// <summary>Replace the target, also while a reader still has the old file open.</summary>
     private const int RenameReplacePosix = 0x1 | 0x2;
+
+    /// <summary>What <see cref="PlaceOfFile"/> and <see cref="PlaceOfFolder"/> begin with.</summary>
+    public const string PlacePrefix = @"\\?\";
+
+    /// <summary>The path Windows itself gives for the open regular file <paramref name="path"/> (<c>X:\…</c>), such as
+    /// <c>\\?\C:\Git\cmd\git.exe</c>. <c>null</c> for anything but a file, for one with a link among its folders, each
+    /// opened from the one above it, and for one that is not on a drive of this machine.</summary>
+    public static string? PlaceOfFile(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        string[] parts = path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2)
+        {
+            return null;
+        }
+
+        SafeFileHandle? folder = OpenFolder(parts[0] + "\\", PassAccess, follow: false);
+        try
+        {
+            foreach (string name in parts[1..^1])
+            {
+                if (folder is null)
+                {
+                    return null;
+                }
+
+                SafeFileHandle? next = Open(folder, name, PassAccess, ShareAll, NtOpen, OptionFolder, null, out _);
+                next = next is null ? null : KeepIf(next, isFolder: true);
+                folder.Dispose();
+                folder = next;
+            }
+
+            if (folder is null)
+            {
+                return null;
+            }
+
+            using SafeFileHandle? file = OpenRegular(folder, parts[^1], ReadAttributes | Synchronize,
+                mustBePrivate: false, out _);
+            string? place = file is null ? null : PlaceOf(file);
+            // \\?\UNC\… is a file on another machine, also behind a drive letter.
+            return place is { Length: > 6 } && place[5] == ':' ? place : null;
+        }
+        finally
+        {
+            folder?.Dispose();
+        }
+    }
+
+    /// <summary>The path Windows itself gives for the folder that <paramref name="path"/> leads to, through links too;
+    /// <c>null</c> when it can't be opened.</summary>
+    public static string? PlaceOfFolder(string path)
+    {
+        using SafeFileHandle? folder = OpenFolder(path, PassAccess, follow: true);
+        return folder is null ? null : PlaceOf(folder);
+    }
 
     /// <summary>Makes a missing <paramref name="path"/> as a private folder, then says whether it is one.</summary>
     public static bool MakeOrCheckFolder(string path)
@@ -115,8 +174,13 @@ internal static class WindowsFiles
     /// <paramref name="follow"/>.</summary>
     public static SafeFileHandle? OpenFolder(string path, bool follow)
     {
+        return OpenFolder(path, FolderAccess, follow);
+    }
+
+    private static SafeFileHandle? OpenFolder(string path, uint access, bool follow)
+    {
         ArgumentNullException.ThrowIfNull(path);
-        SafeFileHandle folder = CreateFileW(path, FolderAccess, ShareAll, 0, OpenExisting,
+        SafeFileHandle folder = CreateFileW(path, access, ShareAll, 0, OpenExisting,
             FlagBackupSemantics | (follow ? 0 : FlagOpenReparsePoint), 0);
         return KeepIf(folder, isFolder: true);
     }
@@ -377,6 +441,14 @@ internal static class WindowsFiles
         return null;
     }
 
+    private static string? PlaceOf(SafeFileHandle entry)
+    {
+        // The longest path Windows has. The result is the length without the closing zero, or 0 for a failure.
+        char[] path = new char[32768];
+        uint length = GetFinalPathNameByHandleW(entry, path, (uint)path.Length, 0);
+        return length > 0 && length < path.Length ? new string(path, 0, (int)length) : null;
+    }
+
     private static bool IsName(string name)
     {
         return name.Length > 0 && name is not ("." or "..") && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
@@ -492,6 +564,10 @@ internal static class WindowsFiles
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, nint security,
         uint disposition, uint flags, nint template);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, [Out] char[] path, uint length,
+        uint flags);
 
     [DllImport("ntdll.dll")]
     private static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attributes,

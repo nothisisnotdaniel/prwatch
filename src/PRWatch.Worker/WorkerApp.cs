@@ -92,7 +92,7 @@ internal static class WorkerApp
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<PageConnection>>())
         {
-            Files = new RemoteFiles(Path.GetDirectoryName(tokenFile)!),
+            Files = PageFiles(Path.GetDirectoryName(tokenFile)!, HostSystem.Current),
         });
         // Started in this order, stopped in the reverse one: the link closes first, then the watcher and the run end.
         services.AddHostedService<StdinWatcher>();
@@ -100,6 +100,14 @@ internal static class WorkerApp
         WorkerServices.Add(services, builder.Configuration, Path.GetDirectoryName(tokenFile)!, dev.ToolPath);
         services.AddHostedService<PageServing>();
         return builder.Build();
+    }
+
+    /// <summary>Where the worker looks for a page server on another machine. On Windows nowhere: files that were copied
+    /// from a Mac must not lead it away from the page on this machine.</summary>
+    internal static RemoteFiles? PageFiles(string folder, HostSystem system)
+    {
+        ArgumentNullException.ThrowIfNull(system);
+        return system.IsWindows ? null : new RemoteFiles(folder);
     }
 
     private static bool Protect()

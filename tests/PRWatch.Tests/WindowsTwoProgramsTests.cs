@@ -277,9 +277,21 @@ public sealed class WindowsTwoProgramsTests : IAsyncLifetime
 
     private async Task WaitForTheToken()
     {
-        await WaitFor(() => Task.FromResult(File.Exists(TokenFile) && new FileInfo(TokenFile).Length > 0),
-            "the token file");
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ReadToken());
+        string token = "";
+        await WaitFor(() =>
+        {
+            try
+            {
+                token = ReadToken();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Not there yet, or the page server still has it open.
+            }
+
+            return Task.FromResult(token.Length > 0);
+        }, "the token file");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
 
     private async Task WaitForThePr()
