@@ -6,8 +6,9 @@ using PRWatch.Page;
 
 namespace PRWatch.Tests;
 
-/// <summary>Taps signed with Face ID (job 1118) through the routes, on a machine that has its own page:
-/// <c>POST /api/prs/challenge</c>, then the tap, with the devices that the real registration left.</summary>
+/// <summary>Taps (job 1118) and settings changes (job 1129) signed with Face ID through the routes, on a machine that
+/// has its own page: <c>POST /api/prs/challenge</c>, then the tap, with the devices that the real registration
+/// left.</summary>
 public sealed partial class RequestTests
 {
     private const string NoDevice = "{\"error\":\"face_id_no_device\"}";
@@ -183,6 +184,94 @@ public sealed partial class RequestTests
         }
     }
 
+    // --- settings changes (job 1129) -----------------------------------------------------------------
+
+    /// <summary>AC-1 and AC-15: saving, on and off through the routes. Nothing of the signature is in a log, the
+    /// settings, the status or an answer.</summary>
+    [NotWindowsTheory(SkipReasons.Taps)]
+    [InlineData("{\"pollMinutes\":9}")]
+    [InlineData("{\"enabled\":true}")]
+    [InlineData("{\"enabled\":false}")]
+    public async Task ASignedSettingsChange_ThroughTheRoutes_IsSaved_AndLeavesNoTraceOfTheSignature(string change)
+    {
+        using Rig rig = await Rig.Start(enabled: true);
+        Assert.False(await SettingsNeedFaceId(rig));
+        Assert.Equal(HttpStatusCode.OK, (await Settings(rig, "{\"pollMinutes\":8}")).Status);
+        PasskeySample phone = await RegisterPhone(rig);
+        Assert.True(await SettingsNeedFaceId(rig));
+        string file = Path.Combine(rig.Factory.DataFolder, SettingsStore.FileName);
+        byte[] before = File.ReadAllBytes(file);
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_required\"}"), await Settings(rig, change));
+
+        JsonObject faceId = await SignSettings(rig, phone, change);
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_refused\"}"),
+            await Settings(rig, Signed("{\"brakeRunsPerHour\":9}", faceId)));
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_expired\"}"),
+            await Settings(rig, Signed(change, faceId)));
+        Assert.Equal(before, File.ReadAllBytes(file));
+        faceId = await SignSettings(rig, phone, change);
+        (HttpStatusCode status, string answer) = await Settings(rig, Signed(change, faceId));
+
+        Assert.True(status == HttpStatusCode.OK, answer);
+        JsonProperty wanted = JsonDocument.Parse(change).RootElement.EnumerateObject().Single();
+        Assert.Equal(wanted.Value.GetRawText(), JsonNode.Parse(answer)![wanted.Name]!.ToJsonString());
+        string left = string.Join('\n', rig.Log.Lines) + answer + File.ReadAllText(file)
+            + await rig.Client.GetStringAsync(PrWatchApp.SettingsRoute)
+            + await rig.Client.GetStringAsync(PrWatchApp.StatusRoute)
+            + await rig.Client.GetStringAsync(PrWatchApp.PrsRoute)
+            + File.ReadAllText(Path.Combine(rig.Factory.DataFolder, StatusStore.FileName));
+        Assert.NotEmpty(rig.Log.Lines);
+        foreach (KeyValuePair<string, JsonNode?> part in faceId)
+        {
+            Assert.DoesNotContain((string)part.Value!, left, StringComparison.Ordinal);
+        }
+
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_expired\"}"),
+            await Settings(rig, Signed(change, faceId)));
+    }
+
+    /// <summary>AC-6: the codes of a body, with and without a signature.</summary>
+    [NotWindowsFact(SkipReasons.Taps)]
+    public async Task ARefusedSettingsChange_GivesItsCode()
+    {
+        using Rig rig = await Rig.Start();
+        PasskeySample phone = await RegisterPhone(rig);
+        const string Path1 = "{\"claudePath\":\"/bin/sh\"}";
+
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"paths_only_on_machine\"}"),
+            await Settings(rig, Signed(Path1, await SignSettings(rig, phone, Path1))));
+        Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"invalid_settings\",\"fields\":[]}"),
+            await Settings(rig, "{\"pollMinutes\":9,\"faceId\":{}}"));
+        Assert.Equal((HttpStatusCode.BadRequest, "{\"error\":\"invalid_settings\",\"fields\":[]}"),
+            await Settings(rig, Signed("{\"enabled\":false}" + new string(' ', SettingsCommand.MaxBodyBytes),
+                await SignSettings(rig, phone, "{}"))));
+        Assert.Equal(0, Devices(rig, "remove", "iPhone"));
+        Assert.Equal((HttpStatusCode.Conflict, NoDevice), await Settings(rig, "{\"enabled\":false}"));
+    }
+
+    /// <summary>AC-10: no request to the settings route sets the marker of "Turn all off".</summary>
+    [NotWindowsTheory(SkipReasons.Taps)]
+    [InlineData("body")]
+    [InlineData("query")]
+    [InlineData("header")]
+    public async Task TheMarkerOfTurnAllOff_CantBeSentByAClient(string where)
+    {
+        using Rig rig = await Rig.Start(enabled: true);
+        await RegisterPhone(rig);
+        using HttpRequestMessage request = new(HttpMethod.Post,
+            PrWatchApp.SettingsRoute + (where == "query" ? "?allOff=true" : ""));
+        request.Content = JsonBody(where == "body" ? "{\"enabled\":false,\"allOff\":true}" : "{\"enabled\":false}");
+        if (where == "header")
+        {
+            request.Headers.Add("allOff", "true");
+        }
+
+        using HttpResponseMessage response = await rig.Client.SendAsync(request);
+
+        Assert.False(response.IsSuccessStatusCode);
+        Assert.True((bool)JsonNode.Parse(await rig.Client.GetStringAsync(PrWatchApp.SettingsRoute))!["enabled"]!);
+    }
+
     // --- helpers -------------------------------------------------------------------------------------
 
     private static string RequestFile(Rig rig)
@@ -198,6 +287,32 @@ public sealed partial class RequestTests
     private static async Task<bool> NeedsFaceId(Rig rig)
     {
         return (bool)JsonNode.Parse(await rig.Client.GetStringAsync(PrWatchApp.PrsRoute))!["faceId"]!;
+    }
+
+    private static async Task<bool> SettingsNeedFaceId(Rig rig)
+    {
+        return (bool)JsonNode.Parse(await rig.Client.GetStringAsync(PrWatchApp.PrsRoute))!["settingsFaceId"]!;
+    }
+
+    private static async Task<(HttpStatusCode Status, string Body)> Settings(Rig rig, string body)
+    {
+        using HttpResponseMessage response = await rig.Client.PostAsync(PrWatchApp.SettingsRoute, JsonBody(body));
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static string Signed(string change, JsonObject faceId)
+    {
+        return new JsonObject { ["change"] = change, ["faceId"] = faceId.DeepClone() }.ToJsonString();
+    }
+
+    private static async Task<JsonObject> SignSettings(Rig rig, PasskeySample phone, string change)
+    {
+        (HttpStatusCode status, string body) = await Challenge(rig);
+        Assert.True(status == HttpStatusCode.OK, body);
+        JsonNode asked = JsonNode.Parse(body)!;
+        string challenge = (string)asked["challenge"]!;
+        return phone.FaceId(challenge, PasskeyRules.SettingsHash(System.Text.Encoding.UTF8.GetBytes(change),
+            (Guid)asked["machine"]!, challenge));
     }
 
     private static async Task<(HttpStatusCode Status, string Body)> Challenge(Rig rig)

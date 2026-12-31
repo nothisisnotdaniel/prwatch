@@ -8,6 +8,11 @@ internal sealed record SettingsCommand
     public const int MaxBodyBytes = 16 * 1024;
 
     public required byte[] Body { get; init; }
+
+    /// <summary>True for the switch-off that "Turn all off" sends to every machine, which needs no Face ID until #157.
+    /// It is only the page server's word, no protection: the worker can't check it, so it takes it from a page server
+    /// elsewhere alone and only with <c>{"enabled":false}</c>.</summary>
+    public bool AllOff { get; init; }
 }
 
 /// <summary>The worker's answer to a <see cref="SettingsCommand"/>: the saved settings with what their roots offer, or
@@ -37,8 +42,27 @@ internal static class SettingsErrors
     /// machine changes them.</summary>
     public const string PathsOnlyOnMachine = "paths_only_on_machine";
 
-    /// <summary>A page server on another machine asked for more than switching PRWatch off.</summary>
+    /// <summary>A page server on another machine asked, without Face ID, for more than switching PRWatch off.</summary>
     public const string RemoteSettings = "remote_settings";
 
-    public static readonly string[] All = [Invalid, SaveFailed, PathsOnlyOnMachine, RemoteSettings];
+    // A change that Face ID must confirm is refused with a tap's codes.
+    public const string DevicesUnreadable = RequestErrors.DevicesUnreadable;
+
+    public const string NoAddress = RequestErrors.NoAddress;
+
+    public const string NoDevice = RequestErrors.NoDevice;
+
+    public const string MachineIdUnusable = RequestErrors.MachineIdUnusable;
+
+    public const string FaceIdRequired = RequestErrors.FaceIdRequired;
+
+    public const string FaceIdExpired = RequestErrors.FaceIdExpired;
+
+    public const string FaceIdRefused = RequestErrors.FaceIdRefused;
+
+    public static readonly string[] All =
+    [
+        Invalid, SaveFailed, PathsOnlyOnMachine, RemoteSettings, DevicesUnreadable, NoAddress, NoDevice,
+        MachineIdUnusable, FaceIdRequired, FaceIdExpired, FaceIdRefused,
+    ];
 }

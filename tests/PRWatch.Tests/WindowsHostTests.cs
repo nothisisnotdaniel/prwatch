@@ -192,6 +192,22 @@ public sealed class WindowsHostTests
         Assert.False(File.Exists(Path.Combine(factory.DataFolder, SettingsStore.FileName)));
     }
 
+    /// <summary>Job 1129, AC-14: a body with a <c>faceId</c> is an unknown field there, as before.</summary>
+    [Fact]
+    public async Task ASignedBody_IsNoSettingsChange_AndAPlainOneIsSaved()
+    {
+        using PrWatchFactory factory = NewHost();
+        using HttpClient client = factory.CreateTokenClient();
+
+        (HttpStatusCode code, string answer) = await Post(client, PrWatchApp.SettingsRoute,
+            "{\"change\":\"{}\",\"faceId\":{}}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, code);
+        Assert.Contains(SettingsRules.UnknownKey, answer, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(factory.DataFolder, SettingsStore.FileName)));
+        Assert.Equal(HttpStatusCode.OK, (await Post(client, PrWatchApp.SettingsRoute, "{\"pollMinutes\":9}")).Item1);
+    }
+
     /// <summary>AC-13, AC-16: the page is told that it runs on Windows, without workers on other machines, and that no
     /// review works; the Mac's answers have neither field.</summary>
     [Theory]
@@ -205,8 +221,9 @@ public sealed class WindowsHostTests
         Assert.Equal(windows ? "{\"remote\":false,\"windows\":true}" : "{\"remote\":false}",
             await client.GetStringAsync("/api/connection"));
         Assert.Equal(windows
-                ? "{\"prs\":[],\"faceId\":false,\"reviewsUnavailable\":true,\"gameUnavailable\":false}"
-                : "{\"prs\":[],\"faceId\":false}",
+                ? "{\"prs\":[],\"faceId\":false,\"settingsFaceId\":false,"
+                    + "\"reviewsUnavailable\":true,\"gameUnavailable\":false}"
+                : "{\"prs\":[],\"faceId\":false,\"settingsFaceId\":false}",
             await client.GetStringAsync(PrWatchApp.PrsRoute));
     }
 

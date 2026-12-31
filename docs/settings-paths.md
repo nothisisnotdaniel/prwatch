@@ -55,6 +55,10 @@ It also refuses:
 `WorkerLink` decides by where the change came from. `PageConnection` takes that from the connection, never from the
 message; a change without an origin counts as remote.
 
+Once a device is registered on the worker's machine, every change needs Face ID, on both kinds of page
+([Signed settings](face-id-devices.md#signed-settings)). The table is for an unsigned change before that; the first row
+counts for a signed change from any page too. A signed change may hold everything else.
+
 | Page server | Body | Answer |
 |---|---|---|
 | on this machine | names `claudePath` or a root's `path` (on Windows also `pythonPath`, `gitPath` or `ghPath`), whatever its value and whatever is beside it | `409 paths_only_on_machine` |
@@ -62,8 +66,8 @@ message; a change without an origin counts as remote.
 | on another machine | exactly `{"enabled":false}` | saved |
 | on another machine | anything else, `{"enabled":true}` and no JSON included | `409 remote_settings` |
 
-So after a remote switch-off PRWatch is switched on again only on the page of the worker's own machine (after
-`PRWatch.Worker disconnect`), until #135 adds signed settings changes.
+So before the first device PRWatch is switched on again after a remote switch-off only on the page of the worker's own
+machine (after `PRWatch.Worker disconnect`), or with Face ID once a device is registered.
 
 ## The settings file
 
@@ -96,5 +100,5 @@ when a process dies), reads the file again and writes atomically. After 5 s with
 ## The tests
 
 `PathsCommandTests` (the command, alone and beside a store), `SettingsTests` (each kind of file), `WorkerLinkTests` and
-`SignedTapTests` (both origins), `ScriptTests` (the script's block, with a stand-in worker and a temporary `HOME`) and
-`TwoProgramsTests` (the real command beside a running worker).
+`SignedTapTests` (both origins), `FaceIdSettingsTests` (signed changes), `ScriptTests` (the script's block, with a
+stand-in worker and a temporary `HOME`) and `TwoProgramsTests` (the real command beside a running worker).

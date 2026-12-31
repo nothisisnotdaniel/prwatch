@@ -166,7 +166,10 @@ internal static class PageStandIn
           addEventListener(type, listener) { this.listeners.push({ type, listener }); }
           fire(type) {
             const event = { type, target: this, preventDefault() {} };
-            this.listeners.filter(one => one.type === type).forEach(one => one.listener(event));
+            // What a user enters in a field reaches the form too, as in a browser.
+            for (let node = this; node; node = ["input", "change"].includes(type) ? node.parent : null) {
+              node.listeners.filter(one => one.type === type).forEach(one => one.listener(event));
+            }
           }
         }
 
@@ -320,6 +323,13 @@ internal static class PageStandIn
               brakes: [], blockers: [] });
             case "GET /api/settings": return reply(200, one.settings);
             case "POST /api/settings":
+              // Signed, or on the machine's own page, it saves the change; it doesn't check the signature.
+              if (body.faceId || mode === "local") {
+                const { roots, ...shared } = body.faceId ? JSON.parse(body.change) : body;
+                Object.assign(one.settings, shared);
+                Object.entries(roots || {}).forEach(([kind, root]) => Object.assign(one.settings.roots[kind], root));
+                return reply(200, one.settings);
+              }
               if (Object.keys(body).length !== 1 || body.enabled !== false) { return refusal(409, "remote_settings"); }
               one.settings.enabled = false;
               return reply(200, one.settings);

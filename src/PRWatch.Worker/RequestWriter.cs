@@ -38,7 +38,8 @@ internal static class RequestWriter
 
     private static readonly string[] ReviewKeys = ["root", "project", "number", "headSha", "consent"];
 
-    private const string FaceIdKey = "faceId";
+    /// <summary>The key of the signature, in a tap and in a settings change (<see cref="SettingsBody"/>).</summary>
+    public const string FaceIdKey = "faceId";
 
     private static readonly string[] FaceIdKeys =
         ["challenge", "credentialId", "authenticatorData", "clientDataJson", "signature"];
@@ -136,7 +137,7 @@ internal static class RequestWriter
     }
 
     /// <summary>An object with exactly the five keys, each once and a base64url text; else <c>null</c>.</summary>
-    private static TapFaceId? ReadFaceId(JsonElement value)
+    public static TapFaceId? ReadFaceId(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {

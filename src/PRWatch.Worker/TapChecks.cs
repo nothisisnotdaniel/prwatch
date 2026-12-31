@@ -2,9 +2,9 @@ using PRWatch.Link;
 
 namespace PRWatch;
 
-/// <summary>The worker's part of a tap signed with Face ID: it gives out the challenges and judges the signatures, with
-/// the devices, the address and the machine's GUID read from its own files at each call. The open challenges are in
-/// memory only, so none outlives the worker. It logs nothing.</summary>
+/// <summary>The worker's part of a tap or a settings change signed with Face ID: it gives out the challenges and judges
+/// the signatures, with the devices, the address and the machine's GUID read from its own files at each call. The open
+/// challenges are in memory only, so none outlives the worker. It logs nothing.</summary>
 internal sealed class TapChecks
 {
     /// <summary>The most open challenges; above it the oldest goes.</summary>
@@ -34,13 +34,14 @@ internal sealed class TapChecks
         files = new DeviceFiles(folder, time);
     }
 
-    /// <summary>True when a tap from this machine's own page needs a signature.</summary>
+    /// <summary>True when a tap from this machine's own page and a settings change from any page need a
+    /// signature.</summary>
     public bool IsNeeded()
     {
         return files.NeedsFaceId();
     }
 
-    /// <summary>A new challenge for one tap, or why no tap can be signed now.</summary>
+    /// <summary>A new challenge for one tap or settings change, or why none can be signed now.</summary>
     public DeviceAnswer Open()
     {
         if (Find(out Setup setup) is { } refusal)
@@ -79,9 +80,28 @@ internal sealed class TapChecks
     public string? Refusal(PrRequest request, TapFaceId? faceId, TapOrigin origin)
     {
         ArgumentNullException.ThrowIfNull(request);
+        return Refusal(faceId, origin == TapOrigin.Local,
+            (machine, challenge) => PasskeyRules.TapHash(request, machine, challenge));
+    }
+
+    /// <summary>The same for a settings change, given as the bytes of its JSON text. A signature is needed from every
+    /// page once a device was registered. Before that, what an unsigned change may hold is <see cref="WorkerLink"/>'s
+    /// question.</summary>
+    public string? SettingsRefusal(byte[] change, TapFaceId? faceId)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        return Refusal(faceId, freeBeforeDevice: true,
+            (machine, challenge) => PasskeyRules.SettingsHash(change, machine, challenge));
+    }
+
+    /// <param name="faceId">The signature, or <c>null</c>.</param>
+    /// <param name="freeBeforeDevice">True when no signature is needed until a device was registered.</param>
+    /// <param name="hashOf">The hash that must be signed, for the machine's GUID and the challenge.</param>
+    private string? Refusal(TapFaceId? faceId, bool freeBeforeDevice, Func<Guid, string, byte[]> hashOf)
+    {
         bool isFresh = faceId is not null && Take(faceId.Challenge);
         files.KeepFaceId();
-        if (faceId is null && origin == TapOrigin.Local && !files.NeedsFaceId())
+        if (faceId is null && freeBeforeDevice && !files.NeedsFaceId())
         {
             return null;
         }
@@ -102,8 +122,8 @@ internal sealed class TapChecks
         }
 
         Device? device = setup.Devices.FirstOrDefault(item => item.CredentialId == faceId.CredentialId);
-        byte[] tapHash = PasskeyRules.TapHash(request, setup.Machine, faceId.Challenge);
-        return device is not null && PasskeyRules.IsSigned(faceId, tapHash, setup.Address, device.PublicKey)
+        byte[] signedHash = hashOf(setup.Machine, faceId.Challenge);
+        return device is not null && PasskeyRules.IsSigned(faceId, signedHash, setup.Address, device.PublicKey)
             ? null
             : RequestErrors.FaceIdRefused;
     }

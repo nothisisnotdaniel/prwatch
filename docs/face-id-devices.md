@@ -1,8 +1,10 @@
-# Face ID for taps, and its devices
+# Face ID for taps and settings, and its devices
 
 A device is registered on each machine separately: the page makes a passkey, and a command on the machine trusts it.
-From then on each Merge, Consent, Review and Cancel of that machine is confirmed with Face ID or Touch ID, and the
-machine's worker checks it ([Signed taps](#signed-taps)). Settings, and turning a machine off, don't ask for it.
+From then on each Merge, Consent, Review and Cancel of that machine is confirmed with Face ID or Touch ID, and so is
+each change of its settings, switching it on or off included. The machine's worker checks both
+([Signed taps](#signed-taps), [Signed settings](#signed-settings)). "Turn all off" doesn't ask for it yet
+([Known limit until #157](#known-limit-until-157)).
 
 **Register a device only on a page server you trust.** The code protects against a mix-up and against somebody else who
 registers at the same time, not against a tampered page server. Such a server also serves the page itself, so it could
@@ -69,9 +71,10 @@ doesn't know it: update PRWatch first.
 Automatic reviews, their retry and automatic merges never need it.
 
 - **After the first registration open the Mac's own page at its Tailscale address too.** Passkeys don't work at
-  `127.0.0.1`, so that page can't tap any more; it names the address to open.
+  `127.0.0.1`, so that page can't tap, change settings or switch off any more; it names the address to open.
 - There is no way back to the token alone. Whoever gives up Tailscale after registering a device can't tap at all.
-- With Face ID the first tap is enough: the prompt stands in for "Tap again". While it is open no other tap starts.
+- With Face ID the first tap is enough: the prompt stands in for "Tap again". While it is open no other tap and no
+  settings change starts.
 
 **Known limit:** the prompt doesn't show what is signed. A tampered page could show one pull request and have another
 one signed; it could also use up challenges and so block taps, but not approve any.
@@ -85,7 +88,8 @@ Both ways are the registration above; there is no other one, and no page and no 
 - **When `devices.json` can't be used:** correct or delete the file by hand on the machine. If you deleted it, tap
   Register and run `scripts/launch-agent.sh devices confirm`, as above.
 
-Until then every tap is refused. The marker `face-id-required.json` keeps it so after `devices.json` was deleted.
+Until then every tap and every settings change is refused. The marker `face-id-required.json` keeps it so after
+`devices.json` was deleted.
 
 ### How a tap is signed
 
@@ -117,7 +121,51 @@ A refused tap changes nothing. The first code that fits is the answer, a 409; th
 | `face_id_expired` | the challenge is unknown, used or too old |
 | `face_id_refused` | anything else is wrong |
 
-The challenge route gives the first four too. `GET /api/prs` says with `faceId` whether this machine's taps need it.
+The challenge route gives the first four too. `GET /api/prs` says with `faceId` whether this machine's taps need it, and
+with `settingsFaceId` whether its settings do.
+
+## Signed settings
+
+**When a settings change needs Face ID:** from the machine's first registered device on, on every page and then for
+good. That covers Save and a machine's own switch, on and off. Before the first device everything works with the page's
+token: the page on the worker's machine may change everything but the paths, a page server elsewhere may only switch
+PRWatch off. On Windows Face ID doesn't work yet, so nothing is signed there and the page shows no list of changes.
+
+There is no command for emergencies. To stop PRWatch without Face ID, stop the program on the machine.
+
+**The list above Save.** The prompt itself can't show what you change, so the page lists it above Save: each changed
+field with its old and its new value, for example "Poll every (minutes): 5 → 10". The list and the change that is sent
+come from the same comparison (`changedFields` in `app.js`). A number field without a number isn't listed; Save marks
+it. If a setting was changed elsewhere meanwhile, the last save wins.
+
+**How a change is signed.** The challenge is the one of a tap (`POST /api/prs/challenge`). The device signs the SHA-256
+of these lines, joined by a line feed: `PRWatch settings 1`, the machine's GUID, the SHA-256 of the change's JSON text
+(64 lowercase hex digits) and the challenge (`settingsHash` in `app.js`, `PasskeyRules.SettingsHash` in the worker; one
+test on each side holds both to the same fixed value). The first line differs from a tap's, so a signature never fits
+the other kind.
+
+`POST /api/settings` then has exactly two keys:
+
+```
+{"change": "{\"pollMinutes\":10}", "faceId": {…}}
+```
+
+`change` is the very text that was signed, as a string. The worker hashes, reads and applies that text and nothing else
+beside it. `faceId` has the five values of a tap and goes through the same checks. A sent signature is always checked,
+needed or not. The folder paths and the `claude` program stay with the command also when the change is signed
+([Folder paths](settings-paths.md)).
+
+A refused change leaves the file, the settings in memory and the login state as they were. The codes are those of a tap
+([above](#how-a-tap-is-signed)), all 409, with the page's own texts. A body with a `faceId` but of another form gets
+`400 invalid_settings`.
+
+### Known limit until #157
+
+**"Turn all off" needs only the page's token.** Whoever has the token, or controls the page server, can switch a machine
+off with it (`POST /api/workers/off`), also one that has a device. The page server marks that switch-off for the worker
+(`SettingsCommand.AllOff`), but the mark is only the page server's word and protects nothing: the worker can't check it.
+It takes the mark only from a page server elsewhere and only for exactly `{"enabled":false}`, so nothing else can be
+changed that way. Switching on and every other change need Face ID, and on the machine's own page switching off too.
 
 ## The address
 
@@ -173,14 +221,14 @@ All are in the data folder, `0600`, and are read and written only through `Priva
 | `device-request.json` | the one device that waits for the command; a newer one replaces it | the worker; the command deletes it |
 | `devices.json` | the trusted devices: name, credential ID, public key, address, date | only the command, under the lock `.prwatch-devices.lock` |
 | `face-id-address.json` | the page's address for Face ID | only the command, under the same lock |
-| `face-id-required.json` | nothing: that it is there says that taps need Face ID | the command after it saved a device; the worker at its start and at a tap, when `devices.json` is there without it |
+| `face-id-required.json` | nothing: that it is there says that taps and settings need Face ID | the command after it saved a device; the worker at its start, at a tap and at a settings change, when `devices.json` is there without it |
 
 - After the question the command reads both files again under the lock. If the request is gone, expired or another one,
   it saves nothing and says so. On a yes it deletes the request before it saves, so no yes counts twice, even when
   saving fails. On a no it deletes only the request it showed.
 - A `devices.json` that can't be used (a link, a wrong mode, invalid content) stops everything: nothing is registered,
   removed or overwritten until it is corrected or deleted by hand. A missing file is an empty list; removing the last
-  device leaves an empty one. For taps a missing file doesn't mean "no Face ID": see
+  device leaves an empty one. For taps and settings a missing file doesn't mean "no Face ID": see
   [Register again](#register-again).
 - PRWatch never deletes `face-id-required.json`. When it can't be written, `devices.json` itself still counts and the
   next tap tries again.
@@ -196,4 +244,5 @@ refusal is `{"error": <code>}`:
 
 `DeviceRegistrationTests` runs the routes and the command on one data folder, `DevicesCommandTests` the command alone
 and `DevicesWebAppTests.cs` the page. `FaceIdTapTests` checks signed taps at the worker, `FaceIdRouteTests.cs` through
-the routes, `SeveralWorkersTests` with two machines and `FaceIdTapWebAppTests.cs` on the page.
+the routes, `SeveralWorkersTests` with two machines and `FaceIdTapWebAppTests.cs` on the page. For settings these are
+`FaceIdSettingsTests`, the same two for the routes, and `FaceIdSettingsWebAppTests.cs`.

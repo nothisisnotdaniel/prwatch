@@ -84,10 +84,10 @@ public sealed partial class RequestTests
         Assert.Equal(["request.json"], Directory.GetFiles(folder).Select(Path.GetFileName));
     }
 
-    /// <summary>Job 1118: a registered device refuses each tap without Face ID, and changes no settings change until
-    /// #135.</summary>
+    /// <summary>Job 1118: a registered device refuses each tap without Face ID; job 1129, AC-8: and each settings
+    /// change, which saves nothing.</summary>
     [NotWindowsFact(SkipReasons.Taps)]
-    public async Task ARegisteredDevice_RefusesPlainTaps_AndChangesNoSetting()
+    public async Task ARegisteredDevice_RefusesPlainTaps_AndPlainSettingsChanges()
     {
         List<string> without = await TapsAndSettings(registered: false);
         List<string> with = await TapsAndSettings(registered: true);
@@ -95,12 +95,11 @@ public sealed partial class RequestTests
         Assert.Equal(8, without.Count);
         Assert.All(without.Where((_, index) => index % 2 == 0),
             answer => Assert.StartsWith("OK ", answer, StringComparison.Ordinal));
-        foreach (int tap in new[] { 0, 2, 4 })
+        Assert.Contains("\"pollMinutes\":7", without[6], StringComparison.Ordinal);
+        foreach (int tap in new[] { 0, 2, 4, 6 })
         {
             Assert.Equal(["Conflict {\"error\":\"no_address\"}", "no file"], with[tap..(tap + 2)]);
         }
-
-        Assert.Equal(without[6..], with[6..]);
     }
 
     /// <summary>The answer to each tap and to a settings change, each followed by the file it wrote.</summary>
@@ -127,7 +126,8 @@ public sealed partial class RequestTests
         using HttpResponseMessage change = await rig.Client.PostAsync(PrWatchApp.SettingsRoute,
             new StringContent("{\"pollMinutes\":7}", Encoding.UTF8, "application/json"));
         seen.Add(change.StatusCode + " " + await change.Content.ReadAsStringAsync());
-        seen.Add(File.ReadAllText(Path.Combine(data, SettingsStore.FileName)));
+        string settings = Path.Combine(data, SettingsStore.FileName);
+        seen.Add(File.Exists(settings) ? File.ReadAllText(settings) : "no file");
         return [.. seen.Select(text => text.Replace(rig.Root, "<root>", StringComparison.Ordinal)
             .Replace(rig.Factory.TempFolder, "<temp>", StringComparison.Ordinal))];
     }
