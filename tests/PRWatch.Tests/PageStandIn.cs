@@ -261,7 +261,8 @@ internal static class PageStandIn
         let holds = () => false;   // which requests wait
         let offline = false;
         let mode = "several";      // "several", "old" (no list of machines) or "local"
-        let otherVersionAt = null;
+        let olderWorkerAt = null;
+        let olderPageAt = null;
         let pairing = null;
         let said;                  // a fixed answer of /api/connection in place of the built one
         let fleet = [];            // the paired machines
@@ -283,12 +284,13 @@ internal static class PageStandIn
 
         function connection() {
           if (said !== undefined) { return said; }
-          if (mode === "local") { return { remote: false }; }
+          if (mode === "local") { return { remote: false, olderWorkerAt, olderPageAt }; }
           const last = fleet[0];
           const answer = { remote: true, connected: Boolean(last) && last.connected, name: last ? last.name : null,
             lastConnectedAt: last ? last.lastConnectedAt : null, hasState: Boolean(last) && last.hasState, pairing };
-          return mode === "old" ? answer : { ...answer, otherVersionAt, workers: fleet.map(one => ({ id: one.id,
-            name: one.name, connected: one.connected, lastConnectedAt: one.lastConnectedAt, hasState: one.hasState })) };
+          return mode === "old" ? answer : { ...answer, olderWorkerAt, olderPageAt, workers: fleet.map(one => ({
+            id: one.id, name: one.name, connected: one.connected, lastConnectedAt: one.lastConnectedAt,
+            hasState: one.hasState })) };
         }
 
         function answer(method, path, body) {

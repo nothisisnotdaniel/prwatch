@@ -225,7 +225,8 @@ public sealed class RemoteWorkerEndTests : IDisposable
         using ECDsa key = files.ReadKey()!;
         Assert.Equal((RemotePurposes.Work, "studio", RemoteKeys.PublicText(key)), (proof.Purpose, proof.Name, proof.Key));
         Assert.True(RemoteKeys.IsSigned(proof.Key, proof.Signature, RemoteKeys.Text(RemotePurposes.Work,
-            "page.tailnet.ts.net:443", Convert.ToBase64String(new byte[32]), proof.Key, "studio", "dev")));
+            "page.tailnet.ts.net:443", Convert.ToBase64String(new byte[32]), proof.Key, "studio",
+            LinkProtocol.Number)));
         Assert.Empty(log.Written);
     }
 
@@ -340,7 +341,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
         using BlockedReader input = new();
         StringWriter output = new();
 
-        int code = await new RemoteCommands(input, output, "dev") { Open = (_, _, _) => Task.FromResult<WebSocket>(socket) }
+        int code = await new RemoteCommands(input, output) { Open = (_, _, _) => Task.FromResult<WebSocket>(socket) }
             .RunAsync(["connect", Address, "--TokenFile", TokenFile], "studio", stop.Token).WaitAsync(WatcherRig.Bound);
 
         Assert.Equal(1, code);
@@ -424,19 +425,111 @@ public sealed class RemoteWorkerEndTests : IDisposable
     }
 
     [NotWindowsTheory(SkipReasons.Remote)]
-    [InlineData(false, RemoteCommands.NoAnswerText)]
-    [InlineData(true, RemoteCommands.OtherVersionText)]
-    public async Task APageServerThatDoesntConnect_IsAFixedText(bool otherVersion, string text)
+    [InlineData("connect", false)]
+    [InlineData("connect", true)]
+    [InlineData("confirm", true)]
+    public async Task APageServerThatDoesntConnect_IsAFixedText(string command, bool saved)
     {
-        StringWriter output = new();
-        RemoteCommands commands = new(new StringReader(""), output, "dev")
+        await AssertCommandFails(command, saved, _ => null, LinkProtocol.Number, RemoteCommands.NoAnswerText);
+    }
+
+    /// <summary>Job 1140, AC-11 and AC-12: another link number names the side to update; the worker's own number and
+    /// one that isn't valid name none. Nothing of an earlier setup changes.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData("connect", false, "1", RemoteCommands.PageOlderText)]
+    [InlineData("connect", true, "1", RemoteCommands.PageOlderText)]
+    [InlineData("connect", true, null, RemoteCommands.PageOlderText)]
+    [InlineData("connect", false, "3", RemoteCommands.WorkerOlderText)]
+    [InlineData("confirm", true, "1", RemoteCommands.PageOlderText)]
+    [InlineData("confirm", true, "3", RemoteCommands.WorkerOlderText)]
+    [InlineData("connect", true, "2", RemoteCommands.NoAnswerText)]
+    [InlineData("confirm", true, "<b>MARK", RemoteCommands.NoAnswerText)]
+    public async Task ACommandAtAPageServerWithAnotherNumber_SaysWhichSideToUpdate(string command, bool saved,
+        string? page, string text)
+    {
+        await AssertCommandFails(command, saved, number => Conflict(page, number), number: 2, text);
+    }
+
+    /// <summary>Job 1140, AC-11 and AC-12: with a set address and on one machine, once for each reason, at the usual
+    /// waits, and connected without a restart once the page server fits.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWorkerWithAnotherNumber_LogsWhichSideToUpdate_AndConnectsOnceThePageFits(bool remote)
+    {
+        if (remote)
         {
-            Open = (_, _, _) => throw (otherVersion ? new OtherVersionException() : new WebSocketException("MARK")),
-        };
+            SetAddress(Address);
+        }
+        else
+        {
+            WriteToken();
+        }
 
-        Assert.Equal(1, await commands.RunAsync(["connect", Address, "--TokenFile=" + TokenFile], "", stop.Token));
+        string? page = "1";
+        using PageConnection connection = Connection(socket =>
+        {
+            if (page != "fits")
+            {
+                throw Conflict(page, 2) ?? (Exception)new WebSocketException("MARK");
+            }
 
-        Assert.Equal(text + Environment.NewLine, output.ToString());
+            if (remote)
+            {
+                Accept(socket);
+            }
+        }, number: 2);
+        Task connecting = connection.ConnectAsync(stop.Token);
+        int wait = 1;
+        foreach (string? answer in new[] { "1", null, "3", "3", "2", "<b>MARK", "fits" })
+        {
+            // The first connect is over once its text is there; each later one is over once the worker waits again.
+            await WaitForTimer(0);
+            page = answer;
+            await AssertNextDialAfter(wait);
+            wait = remote ? Math.Min(wait * 2, 30) : 1;
+        }
+
+        await connecting.WaitAsync(WatcherRig.Bound);
+        string general = remote
+            ? "Can't connect to the page server at the set address. Trying again."
+            : "Can't connect to the page server. Trying again every second.";
+        Assert.Equal(
+            [general + " " + RemoteCommands.PageOlderText, general + " " + RemoteCommands.WorkerOlderText, general],
+            log.Written);
+    }
+
+    /// <summary>Job 1140, AC-7, AC-11 and AC-12: the shared reading of a refusal.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData(HttpStatusCode.Conflict, RemoteCommands.PageOlderText)]
+    [InlineData(HttpStatusCode.Conflict, RemoteCommands.PageOlderText, "1")]
+    [InlineData(HttpStatusCode.Conflict, RemoteCommands.WorkerOlderText, "3")]
+    [InlineData(HttpStatusCode.Conflict, RemoteCommands.WorkerOlderText, "999999999")]
+    [InlineData(HttpStatusCode.Conflict, null, "2")]
+    [InlineData(HttpStatusCode.Conflict, null, "0")]
+    [InlineData(HttpStatusCode.Conflict, null, "01")]
+    [InlineData(HttpStatusCode.Conflict, null, "+1")]
+    [InlineData(HttpStatusCode.Conflict, null, "1.0")]
+    [InlineData(HttpStatusCode.Conflict, null, "1000000000")]
+    [InlineData(HttpStatusCode.Conflict, null, "")]
+    [InlineData(HttpStatusCode.Conflict, null, "1", "1")]
+    [InlineData(HttpStatusCode.BadRequest, null, "1")]
+    [InlineData(HttpStatusCode.InternalServerError, null)]
+    [InlineData(HttpStatusCode.NotFound, RemoteCommands.NoRouteText, "1")]
+    public void ARefusal_IsReadByItsStatusAndNumber(HttpStatusCode status, string? text, params string[] numbers)
+    {
+        Dictionary<string, IEnumerable<string>> headers = numbers.Length == 0
+            ? [] : new() { [LinkProtocol.NumberHeader] = numbers };
+
+        IOException? refusal = RemoteDial.Refusal(status, headers, number: 2);
+
+        Assert.Equal(text, refusal switch
+        {
+            OtherNumberException other => other.Text,
+            PageRefusedException refused => refused.Text,
+            _ => null,
+        });
+        Assert.Equal(status == HttpStatusCode.Conflict && text is not null, refusal is OtherNumberException);
     }
 
     [NotWindowsTheory(SkipReasons.Remote)]
@@ -446,7 +539,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     public async Task ARefusedConnect_SaysWhy_ByItsStatus(HttpStatusCode status, string text)
     {
         StringWriter output = new();
-        RemoteCommands commands = new(new StringReader(""), output, "dev")
+        RemoteCommands commands = new(new StringReader(""), output)
         {
             Open = (_, _, _) => throw new PageRefusedException(RemoteCommands.StatusText(status)!),
         };
@@ -467,10 +560,65 @@ public sealed class RemoteWorkerEndTests : IDisposable
 
     // --- helpers -----------------------------------------------------------------------------------
 
-    private PageConnection Connection(Action<FakeSocket> onDial)
+    /// <summary>What a worker with <paramref name="number"/> makes of a <c>409</c> with <paramref name="page"/> in its
+    /// header, or without the header.</summary>
+    private static IOException? Conflict(string? page, int number)
     {
-        return new PageConnection(() => new MarkedWorker(), TokenFile, DevOptions.DefaultPort, "dev", clock, log)
+        Dictionary<string, IEnumerable<string>> headers = page is null
+            ? [] : new() { [LinkProtocol.NumberHeader] = [page] };
+        return RemoteDial.Refusal(HttpStatusCode.Conflict, headers, number);
+    }
+
+    /// <summary>The command ends with 1 and prints only <paramref name="text"/>. In an empty folder only the key is
+    /// new; with a <paramref name="saved"/> address no file changes.</summary>
+    private async Task AssertCommandFails(string command, bool saved, Func<int, IOException?> refuse, int number,
+        string text)
+    {
+        if (saved)
         {
+            SetAddress("https://earlier.tailnet.ts.net");
+        }
+
+        string before = FilesText();
+        StringWriter output = new();
+        RemoteCommands commands = new(new StringReader(""), output)
+        {
+            Number = number,
+            Open = (_, sent, _) =>
+            {
+                Assert.Equal(number, sent);
+                throw refuse(sent) ?? (Exception)new WebSocketException("MARK");
+            },
+        };
+        string[] args = command == "connect" ? [command, Address] : [command];
+
+        Assert.Equal(1, await commands.RunAsync([.. args, "--TokenFile=" + TokenFile], "studio", stop.Token));
+
+        Assert.Equal(text + Environment.NewLine, output.ToString());
+        if (saved)
+        {
+            Assert.Equal(before, FilesText());
+        }
+        else
+        {
+            Assert.Equal([RemoteFiles.KeyFileName],
+                Directory.GetFileSystemEntries(folder).Select(Path.GetFileName));
+            Assert.Same(PageTarget.Loopback, files.ReadTarget());
+        }
+    }
+
+    /// <summary>Every file of the data folder with its bytes.</summary>
+    private string FilesText()
+    {
+        return string.Join('\n', Directory.GetFiles(folder).Order(StringComparer.Ordinal)
+            .Select(file => file + " " + Convert.ToHexString(File.ReadAllBytes(file))));
+    }
+
+    private PageConnection Connection(Action<FakeSocket> onDial, int number = LinkProtocol.Number)
+    {
+        return new PageConnection(() => new MarkedWorker(), TokenFile, DevOptions.DefaultPort, clock, log)
+        {
+            Number = number,
             Files = files,
             Open = (_, _, _, _) => DialAsync("loopback", onDial),
             OpenRemote = (address, _, _) => DialAsync(address.Text, onDial),
@@ -616,7 +764,7 @@ public sealed class RemoteWorkerEndTests : IDisposable
     /// test.</summary>
     private Task<int> Command(string input, StringWriter output, FakeSocket? socket, params string[] args)
     {
-        RemoteCommands commands = new(new StringReader(input), output, "dev")
+        RemoteCommands commands = new(new StringReader(input), output)
         {
             Open = (_, _, _) => Task.FromResult<WebSocket>(socket ?? throw new InvalidDataException("connected")),
         };

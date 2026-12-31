@@ -45,7 +45,7 @@ internal static class WorkerApp
 
         if (RemoteCommands.IsCommand(args))
         {
-            return await new RemoteCommands(Console.In, Console.Out, Version)
+            return await new RemoteCommands(Console.In, Console.Out)
                 .RunAsync(args, Environment.MachineName, CancellationToken.None);
         }
 
@@ -94,7 +94,6 @@ internal static class WorkerApp
             provider.GetRequiredService<IWorkerLink>,
             tokenFile,
             dev.Port ?? DevOptions.DefaultPort,
-            Version,
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<PageConnection>>())
         {

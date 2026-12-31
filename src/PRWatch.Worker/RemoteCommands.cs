@@ -44,7 +44,11 @@ internal sealed class RemoteCommands
 
     public const string BadMessageText = "The page server sent something unexpected. The command stops here.";
 
-    public const string OtherVersionText = "The page server has another version of PRWatch. Update both first.";
+    public const string PageOlderText =
+        "The page server's PRWatch is too old for this worker. Update PRWatch on the page server's machine.";
+
+    public const string WorkerOlderText =
+        "This worker's PRWatch is too old for the page server. Update PRWatch on this machine.";
 
     public const string NoRouteText =
         "The page server takes no worker from another machine. Check that it was started with --RemoteWorkers true.";
@@ -126,24 +130,24 @@ internal sealed class RemoteCommands
 
     private readonly TextWriter output;
 
-    private readonly string version;
-
     private readonly HostSystem system;
 
-    public RemoteCommands(TextReader input, TextWriter output, string version, HostSystem? system = null)
+    public RemoteCommands(TextReader input, TextWriter output, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
-        ArgumentNullException.ThrowIfNull(version);
         this.input = input;
         this.output = output;
-        this.version = version;
         this.system = system ?? HostSystem.Current;
     }
 
+    /// <summary>Test-only: the link number that the commands send, sign and compare; always
+    /// <see cref="LinkProtocol.Number"/> in production.</summary>
+    internal int Number { get; init; } = LinkProtocol.Number;
+
     /// <summary>Test-only: opens the connection; always <see cref="RemoteDial.OpenAsync"/> in production.</summary>
-    internal Func<PageAddress, string, CancellationToken, Task<WebSocket>> Open { get; init; } =
-        (address, version, cancellationToken) => RemoteDial.OpenAsync(address, version, null, cancellationToken);
+    internal Func<PageAddress, int, CancellationToken, Task<WebSocket>> Open { get; init; } =
+        (address, number, cancellationToken) => RemoteDial.OpenAsync(address, number, null, cancellationToken);
 
     /// <summary>True when <paramref name="args"/> begin with one of the commands.</summary>
     public static bool IsCommand(IReadOnlyList<string> args)
@@ -317,15 +321,15 @@ internal sealed class RemoteCommands
         {
             using CancellationTokenSource late = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             late.CancelAfter(PageConnection.ConnectTimeout);
-            using WebSocket socket = await Open(address, version, late.Token);
+            using WebSocket socket = await Open(address, Number, late.Token);
             opened = true;
-            RemoteNews? first = await RemoteDial.ProveAsync(socket, address, key, name, version, purpose, late.Token);
+            RemoteNews? first = await RemoteDial.ProveAsync(socket, address, key, name, Number, purpose, late.Token);
             late.CancelAfter(Timeout.InfiniteTimeSpan);
             return await talk(socket, first);
         }
-        catch (OtherVersionException)
+        catch (OtherNumberException exception)
         {
-            return Say(OtherVersionText, 1);
+            return Say(exception.Text, 1);
         }
         catch (PageRefusedException exception)
         {

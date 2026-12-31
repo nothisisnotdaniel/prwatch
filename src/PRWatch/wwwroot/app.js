@@ -852,7 +852,8 @@ const ConnectionTexts = {
   notYours: "You didn't start this? Then do nothing. The code ends by itself after 10 minutes.",
   countOf: " of ",
   count: " machines are connected.",
-  otherVersion: "A machine with another version of PRWatch tries to connect. Update PRWatch on both machines.",
+  olderWorker: "A machine that tries to connect has a PRWatch that is too old for this page. Update PRWatch on that machine. Taps that already wait are kept for up to 24 hours.",
+  olderPage: "This page's PRWatch is too old for a machine that tries to connect. Update PRWatch on the machine that serves this page. Taps that already wait are kept for up to 24 hours.",
   unreadableName: "Machine ",
 };
 
@@ -970,15 +971,20 @@ async function loadConnection() {
     text = connectionLine(data);
     machines[0].noData = text === ConnectionTexts.noWorker || (data.connected !== true && data.hasState !== true);
   }
+  // Two machines can be refused for the two reasons at once. A page with its own worker has these lines too.
+  const refused = [
+    typeof data.olderWorkerAt === "string" ? ConnectionTexts.olderWorker : "",
+    typeof data.olderPageAt === "string" ? ConnectionTexts.olderPage : "",
+  ].filter(reason => reason !== "").join(" ");
+  const filled = remote || refused !== "";
   const region = document.getElementById("connection");
-  region.classList.toggle("connection-filled", remote);
+  region.classList.toggle("connection-filled", filled);
   // Named only while it can have a text, so that a screen reader finds no empty region on a page with its own worker.
-  region.ariaLabel = remote ? ConnectionTexts.region : null;
+  region.ariaLabel = filled ? ConnectionTexts.region : null;
   const line = document.getElementById("connection-line");
   setLine(line, text);
   line.classList.toggle("warn", remote && (several() ? connected < workers.length : data.connected !== true));
-  setLine(document.getElementById("other-version"),
-    remote && typeof data.otherVersionAt === "string" ? ConnectionTexts.otherVersion : "");
+  setLine(document.getElementById("other-version"), refused);
   renderPairing(remote ? data.pairing : null);
   // The connection line says that there is no data: no other line says so too, or that it is loading.
   for (const machine of machines) {

@@ -38,9 +38,9 @@ internal sealed class RemoteHost
 /// about them, and the page's <c>POST</c> routes that turn all of them off or remove one. <c>/worker</c> doesn't ask for
 /// the page's access token: the worker proves itself with its own key (<see cref="RemoteKeys"/>). Before the connection
 /// opens it answers <c>403 forbidden</c> to a browser (any <c>Origin</c>) and to every <c>Host</c> but
-/// <see cref="RemoteHost"/>, <c>400 no_websocket</c>, <c>409 other_version</c>, and <c>503 too_many</c> while
-/// <see cref="MaxWaiting"/> connections aren't accepted yet. After that a refusal is a
-/// <see cref="RemoteStates.Refused"/> message.</summary>
+/// <see cref="RemoteHost"/>, <c>400 no_websocket</c>, <c>400 bad_number</c> or <c>409 other_number</c> to another
+/// link number (<see cref="LinkGate"/>), and <c>503 too_many</c> while <see cref="MaxWaiting"/> connections aren't
+/// accepted yet. After that a refusal is a <see cref="RemoteStates.Refused"/> message.</summary>
 internal sealed class RemoteRoute
 {
     public const int MaxWaiting = 8;
@@ -48,14 +48,11 @@ internal sealed class RemoteRoute
     /// <summary>The longest wait for a worker's proof.</summary>
     public static readonly TimeSpan ProofTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>How long the page is told that a worker of another version was refused.</summary>
-    public static readonly TimeSpan OtherVersionShown = TimeSpan.FromMinutes(2);
-
     private const int MaxRemoveBytes = 1024;
 
     private readonly RemoteHost host;
 
-    private readonly string version;
+    private readonly LinkGate gate;
 
     private readonly Pairings pairings;
 
@@ -70,13 +67,10 @@ internal sealed class RemoteRoute
     /// <summary>The connections that aren't accepted yet.</summary>
     private int waiting;
 
-    /// <summary>When a worker of another version was refused last, in UTC ticks; 0 for never.</summary>
-    private long otherVersionTicks;
-
-    private RemoteRoute(RemoteHost host, string version, IServiceProvider services)
+    private RemoteRoute(RemoteHost host, IServiceProvider services)
     {
         this.host = host;
-        this.version = version;
+        gate = services.GetRequiredService<LinkGate>();
         pairings = services.GetRequiredService<Pairings>();
         workers = services.GetRequiredService<RemoteWorkers>();
         random = services.GetRequiredService<RemoteRandom>();
@@ -97,12 +91,11 @@ internal sealed class RemoteRoute
         };
     }
 
-    public static void Map(RoomRoutes routes, RemoteHost host, string version)
+    public static void Map(RoomRoutes routes, RemoteHost host)
     {
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(host);
-        ArgumentNullException.ThrowIfNull(version);
-        RemoteRoute route = new(host, version, routes.App.Services);
+        RemoteRoute route = new(host, routes.App.Services);
         routes.App.UseWebSockets();
         routes.App.MapGet(RemoteProtocol.Route, (HttpContext context) => route.ConnectAsync(context));
         routes.App.MapGet(PrWatchApp.ConnectionRoute, (HttpContext context) => Json(context, route.View()));
@@ -110,15 +103,22 @@ internal sealed class RemoteRoute
         routes.MapPost(PrWatchApp.RemoveWorkerRoute, (HttpContext context) => route.RemoveAsync(context));
     }
 
-    /// <summary>Without the switch for workers on other machines: only says so. On Windows the answer also has
-    /// <c>windows</c>, for the page's texts there.</summary>
+    /// <summary>Without the switch for workers on other machines: says so, and which side was refused as too old. On
+    /// Windows the answer also has <c>windows</c>, for the page's texts there.</summary>
     public static void MapWithout(RoomRoutes routes, HostSystem system)
     {
         ArgumentNullException.ThrowIfNull(routes);
         routes.App.MapGet(PrWatchApp.ConnectionRoute,
-            (HttpContext context) => Json(context, system.IsWindows
+            (HttpContext context, LinkGate gate) => Json(context, WithRefusals(system.IsWindows
                 ? new JsonObject { ["remote"] = false, ["windows"] = true }
-                : new JsonObject { ["remote"] = false }));
+                : new JsonObject { ["remote"] = false }, gate)));
+    }
+
+    private static JsonObject WithRefusals(JsonObject view, LinkGate gate)
+    {
+        view["olderWorkerAt"] = Time(gate.OlderWorkerAt);
+        view["olderPageAt"] = Time(gate.OlderPageAt);
+        return view;
     }
 
     private static IResult Json(HttpContext context, JsonObject body, int status = StatusCodes.Status200OK)
@@ -139,7 +139,7 @@ internal sealed class RemoteRoute
         (KnownWorker? last, RemoteMachine? lastMachine) = machines.Where(one => one.Machine.ConnectNumber > 0)
             .OrderByDescending(one => one.Machine.ConnectNumber).FirstOrDefault();
         RemoteView view = lastMachine?.View ?? RemoteView.None;
-        return new JsonObject
+        return WithRefusals(new JsonObject
         {
             ["remote"] = true,
             ["connected"] = view.Connected,
@@ -153,8 +153,7 @@ internal sealed class RemoteRoute
                 ["needsConfirm"] = pairing.NeedsConfirm,
             },
             ["workers"] = new JsonArray([.. machines.Select(one => MachineView(one.Worker, one.Machine.View))]),
-            ["otherVersionAt"] = Time(OtherVersionAt()),
-        };
+        }, gate);
     }
 
     private static JsonNode MachineView(KnownWorker worker, RemoteView view)
@@ -179,15 +178,6 @@ internal sealed class RemoteRoute
                 .ThenBy(worker => worker.GetId(), StringComparer.Ordinal)
                 .Select(worker => (worker, workers.Of(worker.Key))),
         ];
-    }
-
-    /// <summary>The time of the last refusal of another version while it is newer than
-    /// <see cref="OtherVersionShown"/>.</summary>
-    private DateTimeOffset? OtherVersionAt()
-    {
-        long ticks = Interlocked.Read(ref otherVersionTicks);
-        DateTimeOffset at = new(ticks, TimeSpan.Zero);
-        return ticks != 0 && time.GetUtcNow() - at < OtherVersionShown ? at : null;
     }
 
     /// <summary>Sends <see cref="OffBody"/> to every machine that is connected now, to all at once, and says for each
@@ -260,10 +250,8 @@ internal sealed class RemoteRoute
             return;
         }
 
-        if (context.Request.Headers[LinkProtocol.VersionHeader] != version)
+        if (!await gate.AdmitAsync(context))
         {
-            Interlocked.Exchange(ref otherVersionTicks, time.GetUtcNow().UtcTicks);
-            await WorkerRoute.Refuse(context, StatusCodes.Status409Conflict, WorkerRoute.OtherVersion);
             return;
         }
 
@@ -343,7 +331,7 @@ internal sealed class RemoteRoute
         return RemotePurposes.All.Contains(proof.Purpose)
             && RemoteForms.IsName(proof.Name)
             && RemoteKeys.IsSigned(proof.Key, proof.Signature,
-                RemoteKeys.Text(proof.Purpose, host.Signed, challenge, proof.Key, proof.Name, version));
+                RemoteKeys.Text(proof.Purpose, host.Signed, challenge, proof.Key, proof.Name, gate.Number));
     }
 
     private async Task PairAsync(WebSocket socket, KnownWorker worker)

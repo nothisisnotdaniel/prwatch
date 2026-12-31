@@ -23,8 +23,8 @@ page is about both on one machine; [A worker on another machine](remote-worker.m
   reads and writes files.
 
 `dotnet publish src/PRWatch` puts both programs into one folder through a plain `ProjectReference`, so the install
-script, the updater and the release package carry both. The updater swaps that folder as a whole, so the two programs
-always have the same version.
+script, the updater and the release package carry both. The updater swaps that folder as a whole. On two machines each
+one updates by itself, so the versions can differ: what must fit is [the link number](#the-link-number).
 
 ## Start and stop
 
@@ -50,7 +50,7 @@ On Windows the two programs are `.exe` files, the variables are others and job o
 ## The connection
 
 One WebSocket from the worker to `GET /api/worker` on `127.0.0.1:<port>`. The worker reads the access token from its
-file at each connect and sends it only in the `Authorization` header, with its version in `PRWatch-Version`. It tries
+file at each connect and sends it only in the `Authorization` header, with its link number in `PRWatch-Link`. It tries
 again 1 s after the connection ended or was refused.
 
 | Answer | When |
@@ -59,12 +59,50 @@ again 1 s after the connection ended or was refused.
 | 421 `bad_host` | a `Host` that RoomKit doesn't know |
 | 403 `forbidden` | any `Origin` (a browser), or a `Host` other than `127.0.0.1:<port>`, so also through `tailscale serve` |
 | 400 `no_websocket` | a plain request |
-| 409 `other_version` | a worker of another version |
+| 400 `bad_number` | a `PRWatch-Link` that is no valid number, or that is sent twice |
+| 409 `other_number` | a worker with another link number or with none |
 | 409 `worker_connected` | a second worker |
+
+Every 409 has the page server's own number in `PRWatch-Link`.
 
 Each message is one `LinkJson` text of at most 8 MiB: a `LinkCall` with its number from the page server, a `LinkAnswer`
 with the same number from the worker. A larger or unreadable message, or an answer that doesn't fit its call, closes the
 connection.
+
+## The link number
+
+`LinkProtocol.Number` is the number of the way the two programs talk. They connect only when both have the same one,
+whatever their versions. The worker sends it in the header `PRWatch-Link` on both routes, and the page server compares
+it before the WebSocket opens (`LinkGate`). Only 1 to 9 digits without a leading zero are valid (`LinkNumber`).
+
+- **Different numbers:** no call, tap, setting or state passes. The lower number is the side to update, and both sides
+  say which one that is: the page in a line, the worker in its log, and `connect` and `confirm` in the terminal.
+- **No number:** a worker without the header is older than the number, and so is a page server whose 409 has none. A
+  program from before the number still says "Update both", because it knows no better.
+- **On the page:** `GET /api/connection` has `olderWorkerAt` and `olderPageAt`, each the time of the last such refusal
+  for 2 minutes after it, else `null`. Both can be set. They are in memory only.
+- **During the pause:** a worker that starts then polls and reviews nothing until the page server fits; one that was
+  accepted before goes on. It keeps trying as after any refusal and needs no restart. A Review, Consent or Merge tap
+  waits for up to 24 hours ([Waiting taps](waiting-taps.md)). After a restart of the page server only the taps that were
+  saved before it wait: what a new tap needs is in memory only, so none can be made until the worker has connected
+  once.
+- **It is no secret and proves nothing.** Every other check stays. A worker on another machine also signs its number, so
+  one that was changed on the way fails the proof. The refusal comes before that proof, so any device in the tailnet can
+  make the page show a line, and the page can't name the machine.
+
+The first release with the number pauses the link once, until both sides have it.
+
+**When to raise it:** with every change of what the two programs send each other: a message, a body, a signed text, a
+route, a list of codes or a size. `LinkContractTests` writes all of that as one text and compares it with
+`tests/PRWatch.Tests/Fixtures/link-contract-<number>.txt`. When it fails, raise `LinkProtocol.Number` by 1 and add the
+file of the new number; the failure says where its text is. Never change the file of a number that was released: a
+review rejects that. The test can't see a change of meaning, for example another unit in the same field, so raise the
+number for that too.
+
+The page server's number comes from the `LinkGate` service, and the worker's from a property of `PageConnection` and
+`RemoteCommands`. Only tests set another one, never the command line, the environment, a file or a request.
+
+Decision record 022 (link number) has the reasons.
 
 ## The calls
 
@@ -135,8 +173,10 @@ of every child stay on `FIXED_PATH` in any case.
   only by reflection. A new worker class goes into its `WorkerTypes` list.
 - `PageOnlyTests` hosts the page with a stand-in worker, no factory folder and none of the worker's services.
   `PrWatchFactory` runs the worker's services in the page's host, and never starts a worker.
+- `LinkNumberTests` (both sides with different numbers, on both routes) and `LinkContractTests` (the text of each
+  number). `LinkTries` gives a test the page server's whole refusal.
 - `WorkerConnectionTests` (both ends of the connection, in memory), `WorkerStarterTests` (waits and stop, with a fake
   worker and clock), `WorkerProcessTests` (arguments and environment) and `DevOptionsTests`.
 - `TwoProgramsTests` starts both real programs with stand-in tools. It,
-  `WindowsTwoProgramsTests` (the same on Windows, with real python and `git --version`) and `RemoteWorkerHttpsTests` are
-  the only tests that open a port: a free one on `127.0.0.1`.
+  `WindowsTwoProgramsTests` (the same on Windows, with real python and `git --version`), `RemoteWorkerHttpsTests` and
+  the listener with a fixed answer in `LinkNumberTests` are the only tests that open a port: a free one on `127.0.0.1`.

@@ -100,19 +100,6 @@ public sealed partial class RemoteWorkerTests : IDisposable
         Assert.Equal(allowed, new RemoteHost(Host, port).Allows(given));
     }
 
-    /// <summary>AC-9.</summary>
-    [NotWindowsTheory(SkipReasons.Remote)]
-    [InlineData("0.0.1")]
-    [InlineData("")]
-    [InlineData(null)]
-    public async Task AWorkerOfAnotherVersion_Is409(string? version)
-    {
-        InvalidOperationException refused =
-            await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync(version));
-
-        Assert.Contains("409", refused.Message, StringComparison.Ordinal);
-    }
-
     /// <summary>AC-6: with the switch there is no worker of this machine and no route for one.</summary>
     [NotWindowsFact(SkipReasons.Remote)]
     public async Task WithTheSwitch_NoWorkerIsStarted_AndItsRouteIsGone()
@@ -141,7 +128,8 @@ public sealed partial class RemoteWorkerTests : IDisposable
         using HttpResponseMessage response = await page.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Equal("{\"remote\":false}", await page.GetStringAsync(PrWatchApp.ConnectionRoute));
+        Assert.Equal("{\"remote\":false,\"olderWorkerAt\":null,\"olderPageAt\":null}",
+            await page.GetStringAsync(PrWatchApp.ConnectionRoute));
         Assert.NotNull(plain.Services.GetService<Func<IWorkerRun?>>());
         using HttpClient bare = plain.CreateClient();
         using HttpResponseMessage closed = await bare.GetAsync(PrWatchApp.ConnectionRoute);
@@ -173,7 +161,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     {
         TimeSpan expected = TimeSpan.FromSeconds(15);
         using ClientWebSocket worker = new();
-        RemoteDial.SetOptions(worker.Options, "dev");
+        RemoteDial.SetOptions(worker.Options, LinkProtocol.Number);
 
         Assert.Equal(expected, RemoteRoute.AcceptOptions().KeepAliveInterval);
         Assert.Equal(expected, RemoteRoute.AcceptOptions().KeepAliveTimeout);
@@ -191,7 +179,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     [InlineData("challenge")]
     [InlineData("purpose")]
     [InlineData("name")]
-    [InlineData("version")]
+    [InlineData("number")]
     [InlineData("no signature")]
     [InlineData("no key")]
     [InlineData("unknown purpose")]
@@ -210,7 +198,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
             wrong == "challenge" ? Convert.ToBase64String(new byte[32]) : challenge.Challenge,
             publicKey,
             wrong == "name" ? "other" : name,
-            wrong == "version" ? "0.0.1" : DevOptions.DevVersion);
+            wrong == "number" ? LinkProtocol.Number + 1 : LinkProtocol.Number);
         await LinkSocket.SendAsync(socket, new RemoteProof
         {
             Purpose = purpose,
@@ -310,7 +298,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     {
         Assert.Equal(
             "{\"remote\":true,\"connected\":false,\"name\":null,\"lastConnectedAt\":null,\"hasState\":false,"
-                + "\"pairing\":null,\"workers\":[],\"otherVersionAt\":null}",
+                + "\"pairing\":null,\"workers\":[],\"olderWorkerAt\":null,\"olderPageAt\":null}",
             await client.GetStringAsync(PrWatchApp.ConnectionRoute));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await Code(PrWatchApp.PrsRoute));
 
@@ -607,14 +595,14 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
     // --- helpers ---------------------------------------------------------------------------------
 
-    private async Task<WebSocket> OpenAsync(string? version = DevOptions.DevVersion)
+    private async Task<WebSocket> OpenAsync(int? number = LinkProtocol.Number)
     {
         WebSocketClient sockets = factory.Server.CreateWebSocketClient();
         sockets.ConfigureRequest = request =>
         {
-            if (version is not null)
+            if (number is { } given)
             {
-                request.Headers[LinkProtocol.VersionHeader] = version;
+                request.Headers[LinkProtocol.NumberHeader] = LinkNumber.Text(given);
             }
         };
         return await sockets.ConnectAsync(new Uri("ws://" + Host + RemoteProtocol.Route), CancellationToken.None);
@@ -624,7 +612,7 @@ public sealed partial class RemoteWorkerTests : IDisposable
     {
         WebSocket socket = await OpenAsync();
         RemoteNews? news = await RemoteDial.ProveAsync(
-                socket, address, with, name, DevOptions.DevVersion, purpose, CancellationToken.None)
+                socket, address, with, name, LinkProtocol.Number, purpose, CancellationToken.None)
             .WaitAsync(WatcherRig.Bound);
         return (socket, news);
     }

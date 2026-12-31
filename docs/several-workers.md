@@ -27,15 +27,14 @@ machine, and removing a machine deletes its waiting taps.
 
 ## The connection
 
-`GET /api/connection` keeps its fields, which now describe the paired machine that connected last, and has two more:
+`GET /api/connection` keeps its fields, which now describe the paired machine that connected last, and has one more:
 
 | Field | Value |
 |---|---|
 | `workers` | every paired machine as `{"id","name","connected","lastConnectedAt","hasState"}`, by name (ignoring case), then id |
-| `otherVersionAt` | when a worker of another version was refused last, for 2 minutes after it; else `null` |
 
-A worker of another version is refused before it can prove who it is, so the page can't name it. The time is in memory
-only.
+A machine with another [link number](worker-link.md#the-link-number) is refused before it can prove who it is, so the
+page can't name it. It says only which side is too old (`olderWorkerAt`, `olderPageAt`).
 
 ## Turn all off, and remove
 

@@ -128,12 +128,13 @@ internal static class RemoteKeys
         return Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
     }
 
-    /// <summary>What a worker signs. No part can hold a line break, so no two proofs share a text.</summary>
+    /// <summary>What a worker signs, with its link number (<see cref="LinkProtocol.Number"/>). No part can hold a line
+    /// break, so no two proofs share a text.</summary>
     public static byte[] Text(string purpose, string signedAddress, string challenge, string key, string name,
-        string version)
+        int number)
     {
         return Encoding.UTF8.GetBytes(
-            string.Join('\n', Context, purpose, signedAddress, challenge, key, name, version));
+            string.Join('\n', Context, purpose, signedAddress, challenge, key, name, LinkNumber.Text(number)));
     }
 
     public static string Sign(ECDsa key, byte[] text)

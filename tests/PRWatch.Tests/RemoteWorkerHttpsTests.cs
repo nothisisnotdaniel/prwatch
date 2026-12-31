@@ -73,10 +73,10 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
         // Pair: the terminal and the page show the same name and code, then the user answers.
         TypedReader input = new();
         StringWriter terminal = new();
-        RemoteCommands commands = new(input, terminal, DevOptions.DevVersion)
+        RemoteCommands commands = new(input, terminal)
         {
-            Open = (page, version, cancellationToken) =>
-                RemoteDial.OpenAsync(page, version, front.Client(), cancellationToken),
+            Open = (page, number, cancellationToken) =>
+                RemoteDial.OpenAsync(page, number, front.Client(), cancellationToken),
         };
         Task<int> pairing = commands.RunAsync(
             ["connect", address.Text, "--name", WorkerName, "--TokenFile", WorkerTokenFile], "", stop.Token);
@@ -92,12 +92,12 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
         // Work.
         MarkedWorker worker = new();
         using PageConnection connection = new(() => worker, WorkerTokenFile, DevOptions.DefaultPort,
-            DevOptions.DevVersion, TimeProvider.System, NullLogger.Instance)
+            TimeProvider.System, NullLogger.Instance)
         {
             Files = new RemoteFiles(workerFolder),
             Open = (_, _, _, _) => throw new InvalidDataException("dialled this machine"),
-            OpenRemote = (page, version, cancellationToken) =>
-                RemoteDial.OpenAsync(page, version, front.Client(), cancellationToken),
+            OpenRemote = (page, number, cancellationToken) =>
+                RemoteDial.OpenAsync(page, number, front.Client(), cancellationToken),
         };
         await connection.ConnectAsync(stop.Token).WaitAsync(Bound);
         Task serving = connection.ServeAsync(stop.Token);
@@ -140,14 +140,25 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
         using TlsFront front = new(await StartPageAsync());
         using ECDsa key = RemoteKeys.Create();
         using WebSocket socket = await RemoteDial.OpenAsync(
-            address, DevOptions.DevVersion, front.Client(), stop.Token).WaitAsync(Bound);
+            address, LinkProtocol.Number, front.Client(), stop.Token).WaitAsync(Bound);
 
-        RemoteNews? news = await RemoteDial.ProveAsync(socket, address, key, WorkerName, DevOptions.DevVersion,
+        RemoteNews? news = await RemoteDial.ProveAsync(socket, address, key, WorkerName, LinkProtocol.Number,
             RemotePurposes.Work, stop.Token).WaitAsync(Bound);
 
         Assert.Equal((RemoteStates.Refused, RemoteErrors.UnknownKey), (news?.State, news?.Error));
-        await Assert.ThrowsAsync<OtherVersionException>(() =>
-            RemoteDial.OpenAsync(address, "0.0.1", front.Client(), stop.Token).WaitAsync(Bound));
+    }
+
+    /// <summary>Job 1140, AC-11: the page server's number comes from a real 409 over HTTPS.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public async Task APageServerWithALowerNumber_IsNamedAsTooOld()
+    {
+        using TlsFront front = new(await StartPageAsync());
+
+        OtherNumberException refused = await Assert.ThrowsAsync<OtherNumberException>(() =>
+            RemoteDial.OpenAsync(address, LinkProtocol.Number + 1, front.Client(), stop.Token).WaitAsync(Bound));
+
+        Assert.Equal(RemoteCommands.PageOlderText, refused.Text);
+        Assert.NotNull((await View())["olderPageAt"]);
     }
 
     /// <summary>AC-2, AC-7: the worker ends the connection before it has sent a byte of a request.</summary>
@@ -160,7 +171,7 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
         using TlsFront front = new(target: null, wrong == "other name" ? "other.tailnet.ts.net" : TlsFront.Host,
             wrong == "expired");
 
-        await Assert.ThrowsAsync<WebSocketException>(() => RemoteDial.OpenAsync(address, DevOptions.DevVersion,
+        await Assert.ThrowsAsync<WebSocketException>(() => RemoteDial.OpenAsync(address, LinkProtocol.Number,
             front.Client(trusted: wrong != "unknown authority"), stop.Token).WaitAsync(Bound));
 
         await WaitFor(() => Task.FromResult(front.Ended == 1), "the end of the connection");
@@ -173,7 +184,7 @@ public sealed class RemoteWorkerHttpsTests : IDisposable
     public async Task ARightCertificate_LetsTheRequestThrough()
     {
         using TlsFront front = new(target: null);
-        Task<WebSocket> opening = RemoteDial.OpenAsync(address, DevOptions.DevVersion, front.Client(), stop.Token);
+        Task<WebSocket> opening = RemoteDial.OpenAsync(address, LinkProtocol.Number, front.Client(), stop.Token);
 
         await WaitFor(() => Task.FromResult(front.Received > 0), "the request");
 

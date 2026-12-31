@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
 using PRWatch.Link;
 using PRWatch.Page;
 
@@ -202,7 +203,7 @@ public sealed partial class RemoteWorkerTests
         Assert.Single(studio.Changes);
         JsonNode view = await View();
         Assert.Equal(["remote", "connected", "name", "lastConnectedAt", "hasState", "pairing", "workers",
-            "otherVersionAt"], view.AsObject().Select(field => field.Key));
+            "olderWorkerAt", "olderPageAt"], view.AsObject().Select(field => field.Key));
         Assert.Equal(("studio", true), ((string)view["name"]!, (bool)view["connected"]!));
         Assert.Equal(Id(key), (string)Assert.Single(view["workers"]!.AsArray())!["id"]!);
     }
@@ -768,27 +769,92 @@ public sealed partial class RemoteWorkerTests
         Assert.NotNull(pairings.Start(many[7] with { Name = "renamed" }, out _));
     }
 
-    /// <summary>AC-14: the time of the refusal is told for 2 minutes and connected machines stay.</summary>
+    /// <summary>Job 1140, AC-9: the last refusal for each side is told for 2 minutes, both can be told at once, and
+    /// connected machines stay.</summary>
     [NotWindowsFact(SkipReasons.Remote)]
-    public async Task AnotherVersion_IsToldFor2Minutes()
+    public async Task AnotherNumber_IsToldFor2Minutes_ForEachSide()
     {
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
         using WebSocket socket = await ConnectAsync(key, "studio", new MachineWorker("S"));
-        Assert.Null((await View())["otherVersionAt"]);
+        Assert.Equal((null, null), await OlderAsync());
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync("0.0.1"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync(null));
+        DateTimeOffset first = factory.Clock.GetUtcNow();
+        Assert.Equal((first, null), await OlderAsync());
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync(LinkProtocol.Number + 1));
+        DateTimeOffset second = factory.Clock.GetUtcNow();
+        Assert.Equal((first, second), await OlderAsync());
 
-        DateTimeOffset at = factory.Clock.GetUtcNow();
-        Assert.Equal(at, DateTimeOffset.Parse((string)(await View())["otherVersionAt"]!,
-            System.Globalization.CultureInfo.InvariantCulture));
-        factory.Clock.Advance(RemoteRoute.OtherVersionShown - TimeSpan.FromTicks(1));
-        Assert.NotNull((await View())["otherVersionAt"]);
+        factory.Clock.Advance(TimeSpan.FromMinutes(1) - TimeSpan.FromTicks(1));
+        Assert.Equal((first, second), await OlderAsync());
         factory.Clock.Advance(TimeSpan.FromTicks(1));
-        Assert.Null((await View())["otherVersionAt"]);
+        Assert.Equal((null, second), await OlderAsync());
+        factory.Clock.Advance(TimeSpan.FromMinutes(1) - TimeSpan.FromTicks(1));
+        Assert.Equal((null, second), await OlderAsync());
+        factory.Clock.Advance(TimeSpan.FromTicks(1));
+        Assert.Equal((null, null), await OlderAsync());
         Assert.True((bool)(await Machine(key))!["connected"]!);
     }
 
+    /// <summary>Job 1140, AC-1: a worker of an older or newer version with the page's number connects, and a signed tap
+    /// and a signed settings change are carried out.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData("0.0.1")]
+    [InlineData("99.0.0")]
+    public async Task AWorkerOfAnotherVersion_WithTheSameNumber_Works(string version)
+    {
+        PasskeySample phone = new(CodeSample.Challenge);
+        using WatcherRig rig = await RealWorker(phone);
+        string folder = RemoteSamples.NewFolder();
+        try
+        {
+            RemoteFiles files = new(folder);
+            using ECDsa its = files.ReadOrMakeKey()!;
+            Assert.True(files.SaveTarget(address, "studio"));
+            RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(its, "studio"));
+            WorkerLink link = Link(rig);
+            using CancellationTokenSource stop = new();
+            using PageConnection connection = new(() => link, Path.Combine(folder, "none"), DevOptions.DefaultPort,
+                new FakeClock(FakeClock.DefaultNow), NullLogger.Instance)
+            {
+                Files = files,
+                OpenRemote = (to, number, _) => LinkTries.OpenAsync(factory.Server, to.Host, RemoteProtocol.Route,
+                    number, headers => headers["PRWatch-Version"] = version),
+            };
+            await connection.ConnectAsync(stop.Token).WaitAsync(WatcherRig.Bound);
+            Task serving = connection.ServeAsync(stop.Token);
+            await WaitForMachine(its, connected: true);
+
+            JsonNode open = await ChallengeAsync(its);
+            (HttpStatusCode status, string body) = await SendAsync(HttpMethod.Post, For(PrWatchApp.MergeRoute, its),
+                MergeOfAlpha(Sign(phone, open, open)));
+            Assert.True(status == HttpStatusCode.OK, body);
+            open = await ChallengeAsync(its);
+            (status, body) = await SendAsync(HttpMethod.Post, For(PrWatchApp.SettingsRoute, its),
+                SignedChange(phone, "{\"pollMinutes\":9}", open, open));
+            Assert.True(status == HttpStatusCode.OK, body);
+
+            Assert.Equal("claude/Alpha-1", Assert.Single(rig.Status.Current.Taps).Key);
+            Assert.Equal(9, rig.Settings.Current.PollMinutes);
+            Assert.Equal((null, null), await OlderAsync());
+            await stop.CancelAsync();
+            await serving.WaitAsync(WatcherRig.Bound);
+        }
+        finally
+        {
+            RemoteSamples.Delete(folder);
+        }
+    }
+
     // --- helpers for several machines ----------------------------------------------------------------
+
+    /// <summary>When a worker that is too old, and one that the page is too old for, was refused last.</summary>
+    private async Task<(DateTimeOffset? Worker, DateTimeOffset? Page)> OlderAsync()
+    {
+        JsonNode view = await View();
+        return ((DateTimeOffset?)view["olderWorkerAt"], (DateTimeOffset?)view["olderPageAt"]);
+    }
 
     private static string Id(ECDsa of)
     {
