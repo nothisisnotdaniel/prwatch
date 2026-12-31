@@ -382,7 +382,7 @@ public sealed class WaitingTapsRouteTests : IDisposable
         Assert.Equal(2, FileTaps().Count(tap => tap!["error"] is null));
 
         worker.Answer = null;
-        using WebSocket socket = await ConnectAsync();
+        using WebSocket socket = await OpenWhenFreeAsync();
         await WaitForNone();
         Assert.Equal(["review " + older, "review " + older, "review " + newer], worker.Taps);
     }
@@ -589,6 +589,27 @@ public sealed class WaitingTapsRouteTests : IDisposable
         return socket;
     }
 
+    /// <summary>Connects <see cref="worker"/> again. The page server shows the end of a connection just before its place
+    /// is free, and answers 409 until then.</summary>
+    private async Task<WebSocket> OpenWhenFreeAsync()
+    {
+        WebSocket? socket = null;
+        await WatcherRig.WaitFor(async () =>
+        {
+            try
+            {
+                socket = await OpenAsync();
+                return true;
+            }
+            catch (InvalidOperationException error) when (error.Message.Contains("409", StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }, "the free place");
+        return socket!;
+    }
+
+    /// <summary>Its place may still be taken: a test that connects again uses <see cref="OpenWhenFreeAsync"/>.</summary>
     private Task WaitForNoWorker()
     {
         return WatcherRig.WaitFor(async () => (await Send(HttpMethod.Get, PrWatchApp.StatusRoute)).Status
