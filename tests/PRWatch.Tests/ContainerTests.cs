@@ -195,7 +195,8 @@ public sealed class ContainerTests : IDisposable
         foreach (string part in new[]
         {
             "prwatch-<version>-linux-arm64.tar.gz", "localhost/prwatch:<version>", "without the worker", "--TailnetHost <host>",
-            "--source-ref refs/heads/main", "--source-ref refs/heads/develop", "read-only", "`linux-verify`", "`compare-release.py`", "/health", "Dependabot", "once a month", "develop",
+            "--source-ref refs/heads/main", "--source-ref refs/heads/develop", "read-only", "`linux-verify`",
+            "`compare-release.py`", "/health", "Dependabot", "once a month", "develop",
             "no Mac release either", "1 MiB",
         })
         {
