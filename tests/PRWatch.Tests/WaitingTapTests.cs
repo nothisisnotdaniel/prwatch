@@ -434,6 +434,50 @@ public sealed class WaitingTapTests : IDisposable
         Assert.Equal(PrActions.Merge, (string?)JsonNode.Parse(File.ReadAllBytes(RequestFile(Review)))!["action"]);
     }
 
+    /// <summary>AC-5, step 6: with a device whose clock runs ahead, the worker's own order decides, before the fresh
+    /// poll, after it, and between the check and the file.</summary>
+    [NotWindowsTheory(SkipReasons.Taps)]
+    [InlineData("before the poll")]
+    [InlineData("after the poll")]
+    [InlineData("before the file")]
+    public async Task ACancelAfterTheReceipt_Wins_AlsoWhenTheTapsTimeIsAhead(string when)
+    {
+        await Arrange();
+        TapBody tap = Tap(Review, rig.Clock.GetUtcNow() + TimeSpan.FromMinutes(4));
+        await AssertRefused(RequestErrors.NotYet, tap);
+        if (when == "before the poll")
+        {
+            Cancel();
+        }
+
+        await Poll();
+        if (when == "after the poll")
+        {
+            Cancel();
+        }
+        else if (when == "before the file")
+        {
+            link.BeforeStore = () =>
+            {
+                link.BeforeStore = null;
+                Cancel();
+            };
+        }
+
+        Assert.Equal(RequestErrors.TapReplaced, (await Send(tap)).Error);
+
+        TapStatus last = Assert.Single(rig.Status.Current.Taps).Value;
+        Assert.Equal(PrActions.Cancel, last.Action);
+        Assert.True(last.At < tap.Waiting!.TappedAt);
+        Assert.Equal(PrActions.Cancel, (string?)JsonNode.Parse(File.ReadAllBytes(RequestFile(Review)))!["action"]);
+        await AssertRefused(RequestErrors.TapUsed, tap);
+
+        void Cancel()
+        {
+            Assert.Null(SendLive(Request(RootKinds.Claude, PrActions.Cancel)).GetAwaiter().GetResult().Error);
+        }
+    }
+
     /// <summary>AC-5, step 6: an earlier tap doesn't replace a later one.</summary>
     [NotWindowsFact(SkipReasons.Taps)]
     public async Task AnEarlierTap_DoesNotReplaceAWaitingOne()

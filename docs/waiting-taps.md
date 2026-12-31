@@ -37,7 +37,7 @@ In this order; the first code that fits is the answer, and all but `not_yet` are
 | `tappedAt` is 24 hours old or older | `tap_expired` |
 | `tappedAt` is more than 5 minutes ahead of the worker's clock | `tap_clock` |
 | no good poll of the root began after the worker first got this tap | `not_yet` |
-| the pull request was tapped after `tappedAt`, a Cancel included | `tap_replaced` |
+| the pull request was tapped after `tappedAt`, or after this worker first received the tap, a Cancel included | `tap_replaced` |
 | the checks of every tap | `unknown_pr`, `stale_request`, `base_refused`, the codes of the [signing key](signed-requests.md) |
 
 Then the tap is carried out like a live one, with the worker's time. For `not_yet` the worker polls soon, so that it
@@ -104,3 +104,8 @@ waiting_unreadable`.
 The tap's time is the one that the device signed, because an absent worker can't give out anything fresh. A tampered
 page could have a time in the future signed and hold the tap back until then. The tap still counts only once, and only
 for the commit that the user confirmed.
+
+A later tap, such as a Cancel, replaces a waiting one by the worker's own order once the worker received the waiting
+tap. Before that only the clocks decide: when the device's clock is ahead (at most 5 minutes count), a Cancel within
+that gap that the worker recorded before it first received the waiting tap doesn't stop it. The order is only in
+memory, so after a restart of the worker this also goes for a Cancel that came before the restart.

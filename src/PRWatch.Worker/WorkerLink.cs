@@ -34,6 +34,10 @@ internal sealed class WorkerLink : ITapLink
     /// order of <see cref="Watcher.NextInOrder"/>. Only in memory.</summary>
     private readonly OrderedDictionary<string, long> received = new(StringComparer.Ordinal);
 
+    /// <summary>When each pull request's last tap was recorded, by its run key, in the same order; guarded by
+    /// <see cref="Watcher.RequestGate"/>. Only in memory.</summary>
+    private readonly Dictionary<string, long> recorded = new(StringComparer.Ordinal);
+
     /// <summary>Test-only: called right before a tap asks for <see cref="Watcher.RequestGate"/>. Null in
     /// production.</summary>
     internal Action? BeforeStore { get; set; }
@@ -146,9 +150,10 @@ internal sealed class WorkerLink : ITapLink
             return Refused(RequestErrors.RootNotReady);
         }
 
+        long receivedAt = 0;
         string? early = tap.Waiting is { } waiting
             ? devices.Taps.WaitingRefusal(request, tap.FaceId, waiting, origin)
-                ?? WaitingRefusal(root, request, waiting)
+                ?? WaitingRefusal(root, request, waiting, out receivedAt)
             : devices.Taps.Refusal(request, tap.FaceId, origin);
         if (early is not null)
         {
@@ -191,7 +196,8 @@ internal sealed class WorkerLink : ITapLink
                 return Refused(refusal);
             }
 
-            if (Store(root, request, tap.Waiting, read == PrivateKeyRead.Read ? key : null) is { } notStored)
+            if (Store(root, request, tap.Waiting, receivedAt, read == PrivateKeyRead.Read ? key : null)
+                is { } notStored)
             {
                 return Refused(notStored);
             }
@@ -213,9 +219,11 @@ internal sealed class WorkerLink : ITapLink
     /// can't be told (<see cref="UsedTaps"/>), it is too old or its time is ahead of this clock, no good poll of its
     /// root began after it was first received, or a later tap replaced it. All but <see cref="RequestErrors.NotYet"/>
     /// is final, as is everything that is checked after this, so the tap is saved as used here: whatever happens next,
-    /// it never counts again.</summary>
-    private string? WaitingRefusal(string root, PrRequest request, WaitingMark waiting)
+    /// it never counts again. <paramref name="receivedAt"/> is when it was first received, for
+    /// <see cref="IsReplaced"/>.</summary>
+    private string? WaitingRefusal(string root, PrRequest request, WaitingMark waiting, out long receivedAt)
     {
+        receivedAt = 0;
         if (used.Refusal(waiting.Id) is { } refusal)
         {
             return refusal;
@@ -225,7 +233,7 @@ internal sealed class WorkerLink : ITapLink
         string? badTime = waiting.IsExpired(now) ? RequestErrors.TapExpired
             : waiting.IsAhead(now) ? RequestErrors.TapClock
             : null;
-        if (badTime is null && !HasFreshPoll(root, request, waiting.Id))
+        if (badTime is null && !HasFreshPoll(root, request, waiting.Id, out receivedAt))
         {
             return RequestErrors.NotYet;
         }
@@ -235,14 +243,14 @@ internal sealed class WorkerLink : ITapLink
             received.Remove(waiting.Id);
         }
 
-        return used.Take(waiting) ?? badTime ?? (IsReplaced(request, waiting) ? RequestErrors.TapReplaced : null);
+        return used.Take(waiting) ?? badTime
+            ?? (IsReplaced(request, waiting, receivedAt) ? RequestErrors.TapReplaced : null);
     }
 
-    /// <summary>True when a good poll of the tap's root began after the tap was first received. The first time it asks
-    /// for such a poll; after a failed one the watcher's next turn makes it.</summary>
-    private bool HasFreshPoll(string root, PrRequest request, string id)
+    /// <summary>True when a good poll of the tap's root began after <paramref name="moment"/>, when the tap was first
+    /// received. The first time it asks for such a poll; after a failed one the watcher's next turn makes it.</summary>
+    private bool HasFreshPoll(string root, PrRequest request, string id, out long moment)
     {
-        long moment;
         bool isNew;
         lock (received)
         {
@@ -267,24 +275,29 @@ internal sealed class WorkerLink : ITapLink
         return watcher.HasPolledSince(request.Root, root, moment);
     }
 
-    /// <summary>True when the pull request was tapped after the waiting tap, a cancel included.</summary>
-    private bool IsReplaced(PrRequest request, WaitingMark waiting)
+    /// <summary>True when the pull request was tapped after the waiting tap, a cancel included: after its time, or
+    /// after this worker first received it (<paramref name="receivedAt"/>). The second needs no clock, because the time
+    /// is that of the tapping device, which may run ahead.</summary>
+    private bool IsReplaced(PrRequest request, WaitingMark waiting, long receivedAt)
     {
-        return status.Current.Taps.TryGetValue(
-                PrRules.RunKey(request.Root, request.Project, request.Number), out TapStatus? last)
-            && last.At > waiting.TappedAt;
+        string key = PrRules.RunKey(request.Root, request.Project, request.Number);
+        lock (watcher.RequestGate)
+        {
+            return (status.Current.Taps.TryGetValue(key, out TapStatus? last) && last.At > waiting.TappedAt)
+                || (recorded.TryGetValue(key, out long moment) && moment > receivedAt);
+        }
     }
 
     /// <summary>Writes the request file, signed when there is a <paramref name="key"/>, and records the tap; the code
-    /// when the file can't be written or a later tap came before this <paramref name="waiting"/> one. The file and the
-    /// stored tap share one clock read, and the watcher removes no request file meanwhile
-    /// (<see cref="Watcher.RequestGate"/>).</summary>
-    private string? Store(string root, PrRequest request, WaitingMark? waiting, byte[]? key)
+    /// when the file can't be written or a later tap came before this <paramref name="waiting"/> one, first received at
+    /// <paramref name="receivedAt"/>. The file and the stored tap share one clock read, and the watcher removes no
+    /// request file meanwhile (<see cref="Watcher.RequestGate"/>).</summary>
+    private string? Store(string root, PrRequest request, WaitingMark? waiting, long receivedAt, byte[]? key)
     {
         BeforeStore?.Invoke();
         lock (watcher.RequestGate)
         {
-            if (waiting is not null && IsReplaced(request, waiting))
+            if (waiting is not null && IsReplaced(request, waiting, receivedAt))
             {
                 return RequestErrors.TapReplaced;
             }
@@ -299,6 +312,7 @@ internal sealed class WorkerLink : ITapLink
             }
 
             watcher.NoteRequest(request);
+            recorded[PrRules.RunKey(request.Root, request.Project, request.Number)] = watcher.NextInOrder();
             RecordTap(request, tappedAt, key is null ? null : tappedAt + RequestWriter.SignedLifetime);
             return null;
         }
