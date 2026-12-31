@@ -333,6 +333,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   them in the same commit.
 - When your change makes a list or count in CLAUDE.md untrue (files PRWatch writes, tests that open a real port), update
   it in the same commit.
+- Make sure a new test can fail: check that it goes red without the code it covers.
 
 ## Docs
 - [Limits panel](docs/limits.md): the panel on the main page, its headline order and the `/api/limits` shape.
