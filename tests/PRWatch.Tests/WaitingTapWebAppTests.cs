@@ -154,7 +154,13 @@ public sealed partial class UpdatesWebAppTests
 
             const texts = () => place === null ? errors() : [shown($(place))].filter(text => text !== "");
             await until("a text", () => texts().length > 0);
-            return { texts: texts(), asked: asked.length + "", sent: sent().map(one => one.body) };
+            const seen = { texts: texts(), asked: asked.length + "", sent: sent().map(one => one.body) };
+            // Back again, the settings load after a load that failed, and the text goes.
+            fleet[0].connected = true;
+            machines[0].settingsFailure = "failed";
+            await pass(120);
+            await until("no text", () => !texts().some(text => text.startsWith("Nothing was saved: ")));
+            return seen;
             """);
 
         Assert.Contains(Lines(seen, "texts"),
@@ -201,9 +207,11 @@ public sealed partial class UpdatesWebAppTests
             + "fleet[0].prs = [pull(\"Anvil\", { actions: [\"review\", \"merge\", \"cancel\"] })];"
             + "fleet[0].connected = " + (connected ? "true" : "false") + ";", """
             await loaded();
-            return { labels: labels() };
+            return { labels: labels(), rows: rows() };
             """);
 
+        Assert.Equal(connected, Assert.Single(Lines(seen, "rows")).EndsWith(
+            ". It counts after the next successful check of GitHub, while PRWatch is on.", StringComparison.Ordinal));
         string[] shown = Lines(seen, "labels");
         string[] expected = labels.Split(',');
         Assert.Equal(expected.Length, shown.Length);
@@ -227,7 +235,11 @@ public sealed partial class UpdatesWebAppTests
         string[] rows = Lines(seen, "rows");
         Assert.Equal(codes.Length, rows.Length);
         Assert.Equal(rows.Length, rows.Distinct().Count());
-        Assert.All(rows, text => Assert.StartsWith(
+        // A used tap may have started, with only its answer lost: its text never says that nothing did.
+        int used = Array.IndexOf(codes, RequestErrors.TapUsed);
+        Assert.Equal("Your Review tap for commit 0123456 reached the review worker before, and a tap never counts twice. "
+            + "It may have started: check the pull request before you tap again.", rows[used]);
+        Assert.All(rows.Where((_, index) => index != used), text => Assert.StartsWith(
             "Your Review tap for commit 0123456 didn't start anything: ", text, StringComparison.Ordinal));
         Assert.EndsWith(": the worker's machine refused it. Tap again if you still want it.", rows[^1],
             StringComparison.Ordinal);
@@ -262,10 +274,10 @@ public sealed partial class UpdatesWebAppTests
         JsonElement seen = await OnThePage(
             Away + "fleet[0].refuse[\"GET /api/waiting-taps\"] = [500, \"waiting_unreadable\"];", """
             await loaded();
-            return { rows: rows() };
+            return { errors: errors() };
             """);
 
-        Assert.StartsWith("PRWatch can't use its list of waiting taps", Assert.Single(Lines(seen, "rows")),
+        Assert.StartsWith("PRWatch can't use its list of waiting taps", Assert.Single(Lines(seen, "errors")),
             StringComparison.Ordinal);
     }
 

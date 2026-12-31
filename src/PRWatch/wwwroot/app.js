@@ -263,7 +263,7 @@ const RequestErrors = {
   worker_required: WorkerRequired,
   unknown_worker: UnknownWorker,
   worker_no_answer: "The review worker didn't answer. Check the pull request before you tap again.",
-  tap_used: "Not sent: this tap already counted once. Check the pull request, then tap again if you still want it.",
+  tap_used: "This tap reached the review worker before, and a tap never counts twice. It may have started: check the pull request before you tap again.",
   tap_expired: "Not sent: this tap was more than 24 hours old. Tap again if you still want it.",
   tap_clock: "Not kept: the clocks of this device and of PRWatch's machine differ by more than 5 minutes. Correct them, then tap again.",
   not_yet: "Not sent: the review worker hasn't checked GitHub since this tap. Tap again.",
@@ -281,7 +281,8 @@ const WaitingNames = {
   merge: "Merge",
 };
 
-// Why a waiting tap ended without starting anything, by the worker's code (GET /api/waiting-taps error).
+// Why a waiting tap ended without starting anything, by the worker's code (GET /api/waiting-taps error). tap_used isn't
+// here: that tap may have started, and only its answer was lost (UsedTap).
 const EndedTaps = {
   invalid_request: "the worker's machine couldn't take it. Check the factory roots in the settings.",
   root_not_ready: "PRWatch does not start reviews of this root yet.",
@@ -299,11 +300,11 @@ const EndedTaps = {
   key_not_private: "the Game Factory's signing key or its folder has the wrong owner or permissions. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
   key_invalid: "the Game Factory's signing key couldn't be read or isn't valid. Tap again. If that doesn't help, create the key again.",
   not_on_windows: "reviews and actions don't work on Windows yet.",
-  tap_used: "it already counted once, and a tap never counts twice. Check the pull request.",
   tap_clock: "its time was more than 5 minutes ahead of the clock of the worker's machine. Correct the clocks, then tap again.",
   tap_replaced: "you tapped this pull request again after it.",
   used_taps_unusable: "the worker's machine can't use its list of used taps (used-taps.json in PRWatch's data folder). Correct or delete that file there, then tap again.",
 };
+const UsedTap = "reached the review worker before, and a tap never counts twice. It may have started: check the pull request before you tap again.";
 const EndedFallback = "the worker's machine refused it. Tap again if you still want it.";
 
 // Shown instead of the waiting taps when the page server can't use their file.
@@ -2029,15 +2030,22 @@ function waitingTapOf(pr) {
     && one.number === pr.number);
 }
 
-// What became of a kept tap: it waits, it expired, or why the worker refused it.
-function waitingTapText(one) {
+// What became of a tap kept for machine: it waits (for the worker, or for its next good poll), it expired, or why the
+// worker refused it.
+function waitingTapText(machine, one) {
   const name = `Your ${WaitingNames[one.action]} tap for commit ${shortSha(one.commit)}`;
   if (one.state === "waiting") {
     const until = formatUntil(one.expiresAt);
-    return `${name} is waiting for the review worker${until ? " until " + until : ""}.`;
+    const end = until ? " until " + until : "";
+    return isAway(machine)
+      ? `${name} is waiting for the review worker${end}.`
+      : `${name} is waiting${end}. It counts after the next successful check of GitHub, while PRWatch is on.`;
   }
   if (one.state === "expired") {
     return `${name} expired after 24 hours. Tap again if you still want it.`;
+  }
+  if (one.error === "tap_used") {
+    return `${name} ${UsedTap}`;
   }
   return `${name} didn't start anything: ${textFor(EndedTaps, one.error, EndedFallback)}`;
 }
@@ -2057,7 +2065,7 @@ function tapsWithoutRow(machine, prs) {
   for (const one of lost) {
     const row = element("li", "pr");
     row.append(element("p", "pr-head", `${rootLabel(one.root)} · ${capped(one.project, 64)} · #${one.number}`));
-    row.append(element("p", "pr-tap", waitingTapText(one)));
+    row.append(element("p", "pr-tap", waitingTapText(machine, one)));
     list.append(row);
   }
   section.append(heading, list);
@@ -2142,7 +2150,7 @@ function prRow(pr) {
   }
   const kept = waitingTapOf(pr);
   if (kept) {
-    row.append(element("p", "pr-tap", waitingTapText(kept)));
+    row.append(element("p", "pr-tap", waitingTapText(pr.machine, kept)));
   }
 
   // The page server keeps one tap for each pull request while the worker is away, and a Cancel never.
@@ -2174,7 +2182,7 @@ function renderPrs(machine, body) {
     .map(pr => ({ ...pr, machine: machine, faceId: body.faceId === true }));
   clearSentIfDone(machine, prs);
   if (machine.waitingError !== "") {
-    list.append(element("p", "pr-tap", machine.waitingError));
+    list.append(element("p", "error", machine.waitingError));
   }
   const lost = tapsWithoutRow(machine, prs);
   if (lost !== null) {
@@ -2686,7 +2694,7 @@ async function loadSettings(machine) {
   if (response.ok && view) {
     showSettings(machine, view);
     // A Save or switch tap refused for the missing worker no longer applies.
-    const missing = [WorkerNotRunning, WorkerAway];
+    const missing = [WorkerNotRunning, WorkerAway, SettingsTapTexts.away];
     if (machine === chosen && missing.includes(document.getElementById("settings-error").textContent)) {
       showMessage("settings-error", "");
     }

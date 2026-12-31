@@ -15,8 +15,6 @@ namespace PRWatch;
 /// against that root's discovered list shape the path.</summary>
 internal static class RequestWriter
 {
-    public const int MaxBodyBytes = RequestCommand.MaxBodyBytes;
-
     public const int MaxFileBytes = 4096;
 
     public const string FileName = "request.json";

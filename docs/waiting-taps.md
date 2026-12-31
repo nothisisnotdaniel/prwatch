@@ -92,7 +92,10 @@ waiting_unreadable`.
 - With Face ID the page asks once and sends the tap as a waiting one. Without it, Consent and Merge keep their second
   tap, and the page sends the tap again with `waiting` only after `worker_not_running`.
 - The pull request's row says which tap waits, for which commit and until when, that it expired, or why it ended (a
-  fixed text for each code). A tap without a row, as after a restart of the page server, shows in its machine's block.
+  fixed text for each code). While the worker is connected, a waiting tap's text says that it needs a successful check
+  of GitHub with PRWatch on. For `tap_used` the text says that the tap may have started, because the answer to the
+  first try can be lost after the worker carried it out. A tap without a row, as after a restart of the page server,
+  shows in its machine's block.
 - While the worker is away, a pull request with a waiting tap offers no Review, Consent or Merge.
 - A Cancel and a settings change ask for no Face ID and say that nothing was sent or saved.
 
