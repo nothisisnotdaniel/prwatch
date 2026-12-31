@@ -36,8 +36,6 @@ internal sealed class PageConnection : IDisposable
 
     private readonly Uri address;
 
-    private readonly string version;
-
     private readonly TimeProvider time;
 
     private readonly ILogger log;
@@ -49,30 +47,32 @@ internal sealed class PageConnection : IDisposable
 
     private TimeSpan delay = RetryDelay;
 
-    /// <summary>The fixed text for why the last try at a set address was refused, when that is known.</summary>
+    /// <summary>The fixed text for why the last try was refused, when that is known. On one machine only another link
+    /// number has one.</summary>
     private string? refusal;
 
     /// <summary><paramref name="worker"/> is asked for at the first call, after the worker's services have
     /// started.</summary>
-    public PageConnection(Func<IWorkerLink> worker, string tokenFile, int port, string version, TimeProvider time,
-        ILogger log)
+    public PageConnection(Func<IWorkerLink> worker, string tokenFile, int port, TimeProvider time, ILogger log)
     {
         ArgumentNullException.ThrowIfNull(worker);
         ArgumentNullException.ThrowIfNull(tokenFile);
-        ArgumentNullException.ThrowIfNull(version);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(log);
         this.worker = worker;
         this.tokenFile = tokenFile;
         address = new Uri("ws://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + LinkProtocol.Route);
-        this.version = version;
         this.time = time;
         this.log = log;
     }
 
-    /// <summary>Test-only: opens the connection to the page server at the address, with the token and this worker's
-    /// version. Always <see cref="OpenAsync"/> in production.</summary>
-    internal Func<Uri, string, string, CancellationToken, Task<WebSocket>> Open { get; init; } = OpenAsync;
+    /// <summary>Test-only: the link number that this worker sends, signs and compares; always
+    /// <see cref="LinkProtocol.Number"/> in production.</summary>
+    internal int Number { get; init; } = LinkProtocol.Number;
+
+    /// <summary>Test-only: opens the connection to the page server at the address, with the token and
+    /// <see cref="Number"/>. Always <see cref="OpenAsync"/> in production.</summary>
+    internal Func<Uri, string, int, CancellationToken, Task<WebSocket>> Open { get; init; } = OpenAsync;
 
     /// <summary>The set address and the key; <c>null</c> on Windows and in tests of the connection on one
     /// machine.</summary>
@@ -80,8 +80,8 @@ internal sealed class PageConnection : IDisposable
 
     /// <summary>Test-only: opens the connection to a set address; always <see cref="RemoteDial.OpenAsync"/> in
     /// production.</summary>
-    internal Func<PageAddress, string, CancellationToken, Task<WebSocket>> OpenRemote { get; init; } =
-        (address, version, cancellationToken) => RemoteDial.OpenAsync(address, version, null, cancellationToken);
+    internal Func<PageAddress, int, CancellationToken, Task<WebSocket>> OpenRemote { get; init; } =
+        (address, number, cancellationToken) => RemoteDial.OpenAsync(address, number, null, cancellationToken);
 
     /// <summary>Returns once the page server has accepted this worker.</summary>
     public async Task ConnectAsync(CancellationToken cancellationToken)
@@ -156,11 +156,16 @@ internal sealed class PageConnection : IDisposable
 
     private string FailureText()
     {
-        return !target.IsSet ? "Can't connect to the page server. Trying again every second."
-            : target.Address is null ? "The set page address can't be used, so the worker connects to nothing. "
-                + "Run the command 'disconnect', then 'connect' again."
-            : "Can't connect to the page server at the set address. Trying again."
-                + (refusal is null ? "" : " " + refusal);
+        if (target.IsSet && target.Address is null)
+        {
+            return "The set page address can't be used, so the worker connects to nothing. "
+                + "Run the command 'disconnect', then 'connect' again.";
+        }
+
+        string text = target.IsSet
+            ? "Can't connect to the page server at the set address. Trying again."
+            : "Can't connect to the page server. Trying again every second.";
+        return refusal is null ? text : text + " " + refusal;
     }
 
     /// <summary>Waits before the next try: always <see cref="RetryDelay"/> without a set address. With one, each wait
@@ -239,7 +244,7 @@ internal sealed class PageConnection : IDisposable
         {
             WebSocket? opened = null;
             await WithTargetAsync(async () => opened = token is not null
-                ? await Open(address, token, version, either.Token)
+                ? await Open(address, token, Number, either.Token)
                 : await ConnectRemoteAsync(target, either.Token), either.Cancel, cancellationToken);
             return opened;
         }
@@ -248,8 +253,8 @@ internal sealed class PageConnection : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             refusal = exception switch
             {
-                OtherVersionException => RemoteCommands.OtherVersionText,
-                PageRefusedException refused => refused.Text,
+                OtherNumberException other => other.Text,
+                PageRefusedException refused when target.IsSet => refused.Text,
                 _ => null,
             };
             return null;
@@ -266,12 +271,12 @@ internal sealed class PageConnection : IDisposable
             return null;
         }
 
-        WebSocket next = await OpenRemote(page, version, cancellationToken);
+        WebSocket next = await OpenRemote(page, Number, cancellationToken);
         bool accepted = false;
         try
         {
             RemoteNews? news = await RemoteDial.ProveAsync(
-                next, page, key, remote.Name, version, RemotePurposes.Work, cancellationToken);
+                next, page, key, remote.Name, Number, RemotePurposes.Work, cancellationToken);
             accepted = news is { State: RemoteStates.Accepted };
             refusal = news is { State: RemoteStates.Refused } ? RemoteCommands.RefusalText(news.Error) : null;
             return accepted ? next : null;
@@ -285,7 +290,8 @@ internal sealed class PageConnection : IDisposable
         }
     }
 
-    private static async Task<WebSocket> OpenAsync(Uri address, string token, string version,
+    /// <summary>The WebSocket to the page server on this machine.</summary>
+    internal static async Task<WebSocket> OpenAsync(Uri address, string token, int number,
         CancellationToken cancellationToken)
     {
         ClientWebSocket next = new();
@@ -294,13 +300,20 @@ internal sealed class PageConnection : IDisposable
             // Straight to the page server: a proxy would see the token.
             next.Options.Proxy = null;
             next.Options.SetRequestHeader("Authorization", "Bearer " + token);
-            next.Options.SetRequestHeader(LinkProtocol.VersionHeader, version);
+            next.Options.SetRequestHeader(LinkProtocol.NumberHeader, LinkNumber.Text(number));
+            next.Options.CollectHttpResponseDetails = true;
             await next.ConnectAsync(address, cancellationToken);
             return next;
         }
-        catch
+        catch (Exception exception)
         {
+            IOException? refused = RemoteDial.Refusal(next, exception, number);
             next.Dispose();
+            if (refused is not null)
+            {
+                throw refused;
+            }
+
             throw;
         }
     }

@@ -343,7 +343,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - [Brake hint](docs/brake-hint.md): the PR row line while the token brake holds a Review, Merge or Cancel tap,
   the `brakeWait` field of `/api/prs` and its texts.
 - [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and
-  restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
+  restarts, the link number and when to raise it, the codes without a worker, the development values, the JSON form and
+  the tests of all this.
 - [A worker on another machine](docs/remote-worker.md): the switch and the commands, pairing, the key and address
   files, the `/worker` route, `/api/connection`, what stays in memory and what such a page may do.
 - [Several machines on one page](docs/several-workers.md): which machine a request means (`?worker=`), turning all off,

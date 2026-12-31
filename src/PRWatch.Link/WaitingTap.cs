@@ -72,10 +72,20 @@ internal sealed record TapBody
 
     private const string TappedAtKey = "tappedAt";
 
+    /// <summary>The keys of the signature, all of them needed.</summary>
+    internal static readonly string[] FaceIdKeys =
+        ["challenge", "credentialId", "authenticatorData", "clientDataJson", "signature"];
+
+    /// <summary>The keys of a <see cref="WaitingMark"/>, all of them needed.</summary>
+    internal static readonly string[] WaitingKeys = [IdKey, TappedAtKey];
+
     private static readonly string[] BaseKeys = ["root", "project", "number", "headSha"];
 
-    private static readonly string[] FaceIdKeys =
-        ["challenge", "credentialId", "authenticatorData", "clientDataJson", "signature"];
+    private static readonly string[] MergeKeys = [.. BaseKeys, FaceIdKey, WaitingKey];
+
+    private static readonly string[] ReviewKeys = [.. MergeKeys, ConsentKey];
+
+    private static readonly string[] CancelKeys = [.. BaseKeys, FaceIdKey];
 
     public required PrRequest Request { get; init; }
 
@@ -84,6 +94,18 @@ internal sealed record TapBody
 
     /// <summary>Not <c>null</c> for a waiting tap.</summary>
     public WaitingMark? Waiting { get; init; }
+
+    /// <summary>The keys that the body of <paramref name="action"/>, one of <see cref="PrRules.Requests"/>, may
+    /// have.</summary>
+    internal static string[] KeysOf(string action)
+    {
+        return action switch
+        {
+            PrActions.Review => ReviewKeys,
+            PrActions.Cancel => CancelKeys,
+            _ => MergeKeys,
+        };
+    }
 
     /// <summary>The tap in <paramref name="body"/> when it keeps every rule for <paramref name="action"/>, else
     /// <c>null</c>: a JSON object of at most <see cref="RequestCommand.MaxBodyBytes"/> with only the allowed keys (each
@@ -193,15 +215,11 @@ internal sealed record TapBody
             return null;
         }
 
-        bool isReview = action == PrActions.Review;
+        string[] allowed = KeysOf(action);
         HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (JsonProperty property in top.EnumerateObject())
         {
-            bool isAllowed = BaseKeys.Contains(property.Name, StringComparer.Ordinal)
-                || property.Name == FaceIdKey
-                || (property.Name == ConsentKey && isReview)
-                || (property.Name == WaitingKey && action != PrActions.Cancel);
-            if (!isAllowed || !seen.Add(property.Name))
+            if (!allowed.Contains(property.Name, StringComparer.Ordinal) || !seen.Add(property.Name))
             {
                 return null;
             }
@@ -228,7 +246,7 @@ internal sealed record TapBody
         }
 
         bool consent = false;
-        if (isReview)
+        if (action == PrActions.Review)
         {
             if (!top.TryGetProperty(ConsentKey, out JsonElement consentValue)
                 || consentValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
@@ -257,7 +275,7 @@ internal sealed record TapBody
 
     private static WaitingMark? ReadWaiting(JsonElement value)
     {
-        return ReadTexts(value, [IdKey, TappedAtKey]) is { } texts
+        return ReadTexts(value, WaitingKeys) is { } texts
             && WaitingMark.IsId(texts[IdKey])
             && WaitingMark.Time(texts[TappedAtKey]) is { } tappedAt
             ? new WaitingMark { Id = texts[IdKey], TappedAt = tappedAt }

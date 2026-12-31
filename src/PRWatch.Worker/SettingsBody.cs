@@ -13,6 +13,9 @@ internal sealed record SettingsBody(byte[] Change, TapFaceId? FaceId, bool IsSwi
 {
     private const string ChangeKey = "change";
 
+    /// <summary>The keys of a signed change, all of them needed.</summary>
+    internal static readonly string[] SignedKeys = [ChangeKey, TapBody.FaceIdKey];
+
     /// <summary>Reads <paramref name="body"/>; <c>null</c> when it has a <c>faceId</c> but not the form of a signed
     /// change: exactly the two keys, each once. Throws a <see cref="JsonException"/> for a body that is no
     /// JSON.</summary>
@@ -29,7 +32,7 @@ internal sealed record SettingsBody(byte[] Change, TapFaceId? FaceId, bool IsSwi
 
         try
         {
-            return top.EnumerateObject().Count() == 2
+            return top.EnumerateObject().Count() == SignedKeys.Length
                 && top.TryGetProperty(ChangeKey, out JsonElement change)
                 && change.ValueKind == JsonValueKind.String
                 && TapBody.ReadFaceId(signed) is { } faceId

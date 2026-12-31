@@ -67,12 +67,13 @@ machine must not have it. The route exists only with the switch; `/api/worker` i
 | 421 `bad_host` | a `Host` that RoomKit doesn't know |
 | 403 `forbidden` | any `Origin` (a browser), or a `Host` other than the tailnet name with its port |
 | 400 `no_websocket` | a plain request |
-| 409 `other_version` | a worker of another version |
+| 400 `bad_number` | a link number that isn't valid |
+| 409 `other_number` | a worker with another [link number](worker-link.md#the-link-number) or with none |
 | 503 `too_many` | 8 connections wait for their proof or their pairing already |
 
 1. The page server sends 32 random bytes (`RemoteChallenge`).
 2. The worker answers within 10 s with a purpose, its public key, its name and a signature (`RemoteProof`). It signs a
-   fixed context, the purpose, the address's host and port, those bytes, its public key, its name and its version
+   fixed context, the purpose, the address's host and port, those bytes, its public key, its name and its link number
    (`RemoteKeys.Text`), so a signature counts for nothing else.
 3. The page server says what follows (`RemoteNews`), by the purpose:
    - `work`: a known key is accepted, and the calls of [Worker link](worker-link.md) follow. Every
@@ -84,8 +85,8 @@ Messages up to there have at most 4 KiB. Both ends ping every 15 s and give up 1
 code only in its exact form; anything else ends the command.
 
 A connect that is refused by its status gets a fixed text too: 404 (no `--RemoteWorkers true`), 403 and 421 (not the
-tailnet name), 409 (another version) and 503 (busy). A running worker logs that text, or the refusal's, once for each
-reason.
+tailnet name), 409 with another link number (which side to update) and 503 (busy). A running worker logs that text, or
+the refusal's, once for each reason.
 
 One pairing runs at a time (`pairing_busy`). Its code works once and ends after 10 minutes, with an `n`, or with its
 connection. An answer names the code it was given for, so a late one can't count for the next pairing. A machine that is
@@ -104,7 +105,8 @@ paired already may pair again, for a new name, without `confirm`. A name that an
 
 ## The page
 
-`GET /api/connection` (with the page's token) is `{"remote":false}` without the switch, else:
+`GET /api/connection` (with the page's token) is `{"remote":false,"olderWorkerAt":null,"olderPageAt":null}` without the
+switch, with the last two as below, else:
 
 | Field | Value |
 |---|---|
@@ -112,7 +114,8 @@ paired already may pair again, for a new name, without `confirm`. A name that an
 | `lastConnectedAt` | the end of its last connection; `null` while connected |
 | `hasState` | whether there is a state of it to show |
 | `pairing` | `{"name","code","needsConfirm"}` while a pairing runs, else `null` |
-| `workers`, `otherVersionAt` | every paired worker, and a refused other version ([Several machines](several-workers.md)) |
+| `workers` | every paired worker ([Several machines](several-workers.md)) |
+| `olderWorkerAt`, `olderPageAt` | a refused [other link number](worker-link.md#the-link-number), by the side that is too old |
 
 While a worker is away the page shows its last state with that time. A Review, Consent or Merge tap then waits for the
 worker ([Waiting taps](waiting-taps.md)); a Cancel tap and a settings change get `503 worker_not_running`.

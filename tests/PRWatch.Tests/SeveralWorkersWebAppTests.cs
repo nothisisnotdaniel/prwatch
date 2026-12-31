@@ -14,6 +14,12 @@ public sealed partial class UpdatesWebAppTests
 
     /// <summary>Runs <paramref name="steps"/> on the loaded page and gives what they return. <paramref name="server"/>
     /// sets the server up before the page loads.</summary>
+    private const string OlderWorker = "A machine that tries to connect has a PRWatch that is too old for this page. "
+        + "Update PRWatch on that machine. Taps that already wait are kept for up to 24 hours.";
+
+    private const string OlderPage = "This page's PRWatch is too old for a machine that tries to connect. "
+        + "Update PRWatch on the machine that serves this page. Taps that already wait are kept for up to 24 hours.";
+
     private static async Task<JsonElement> OnThePage(string server, string steps)
     {
         using PrWatchFactory factory = new();
@@ -312,12 +318,12 @@ public sealed partial class UpdatesWebAppTests
             seen.same = written();
             pairing = null;
             fleet = [machine(Laptop, "Laptop", "Anvil")];
-            otherVersionAt = "2026-12-28T12:00:00Z";
+            olderWorkerAt = "2026-12-28T12:00:00Z";
             await pass(30);
             seen.connected = written();
             await pass(30);
             fleet.push(machine(Studio, "Studio", "Context"));
-            otherVersionAt = null;
+            olderWorkerAt = null;
             await pass(30);
             seen.two = written();
             await pass(30);
@@ -334,14 +340,49 @@ public sealed partial class UpdatesWebAppTests
         Assert.Equal(
             [
                 "connection-line: Laptop is connected.",
-                "other-version: A machine with another version of PRWatch tries to connect. "
-                    + "Update PRWatch on both machines.",
+                "other-version: " + OlderWorker,
                 "pairing: ",
             ],
             Lines(seen, "connected"));
         Assert.Equal(["connection-line: 2 of 2 machines are connected.", "other-version: "], Lines(seen, "two"));
         Assert.Empty(Lines(seen, "sameTwo"));
         Assert.Equal("true,true,true", Text(seen, "end"));
+    }
+
+    /// <summary>Job 1140, AC-10: a text for each side that is too old, also on a page with its own worker, whose region
+    /// has its name and card only while there is one.</summary>
+    [Theory]
+    [InlineData("several")]
+    [InlineData("local")]
+    public async Task AMachineThatDoesNotFit_IsNamedByTheSideThatIsTooOld(string mode)
+    {
+        JsonElement seen = await OnThePage(One + "mode = \"" + mode + "\";", """
+            const seen = {}, at = "2026-12-28T12:00:00Z";
+            const now = () => [$("other-version").textContent, $("connection").ariaLabel || "",
+              String($("connection").classList.contains("connection-filled"))];
+            await loaded();
+            seen.none = now();
+            olderWorkerAt = at;
+            await pass(30);
+            seen.worker = now();
+            olderPageAt = at;
+            await pass(30);
+            seen.both = now();
+            olderWorkerAt = null;
+            await pass(30);
+            seen.page = now();
+            olderPageAt = null;
+            await pass(30);
+            seen.again = now();
+            return seen;
+            """);
+
+        string[] without = mode == "local" ? ["", "", "false"] : ["", "Review worker", "true"];
+        Assert.Equal(without, Lines(seen, "none"));
+        Assert.Equal([OlderWorker, "Review worker", "true"], Lines(seen, "worker"));
+        Assert.Equal([OlderWorker + " " + OlderPage, "Review worker", "true"], Lines(seen, "both"));
+        Assert.Equal([OlderPage, "Review worker", "true"], Lines(seen, "page"));
+        Assert.Equal(without, Lines(seen, "again"));
     }
 
     /// <summary>AC-7, AC-15: one machine uses the page's own elements, and its id goes along when the server gives

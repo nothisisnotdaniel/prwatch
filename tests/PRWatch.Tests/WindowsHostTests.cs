@@ -218,7 +218,8 @@ public sealed class WindowsHostTests
         using PrWatchFactory factory = NewHost(windows ? HostSystem.Windows : HostSystem.Mac);
         using HttpClient client = factory.CreateTokenClient();
 
-        Assert.Equal(windows ? "{\"remote\":false,\"windows\":true}" : "{\"remote\":false}",
+        Assert.Equal("{\"remote\":false," + (windows ? "\"windows\":true," : "")
+                + "\"olderWorkerAt\":null,\"olderPageAt\":null}",
             await client.GetStringAsync("/api/connection"));
         Assert.Equal(windows
                 ? "{\"prs\":[],\"faceId\":false,\"settingsFaceId\":false,"
@@ -297,7 +298,7 @@ public sealed class WindowsHostTests
             using StringWriter output = new();
             string[] args = address is null ? [command] : [command, address];
 
-            int code = await new RemoteCommands(input, output, "dev", HostSystem.Windows).RunAsync(
+            int code = await new RemoteCommands(input, output, HostSystem.Windows).RunAsync(
                 [.. args, "--TokenFile", Path.Combine(folder, "PRWatch", "access-token")], "PC", CancellationToken.None);
 
             Assert.Equal((1, RemoteCommands.NotOnWindowsText), (code, output.ToString().TrimEnd()));

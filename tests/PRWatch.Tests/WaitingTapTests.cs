@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using PRWatch.Link;
 using PRWatch.Page;
 
@@ -11,7 +13,7 @@ namespace PRWatch.Tests;
 
 /// <summary>Taps made while the worker was away (<c>docs/waiting-taps.md</c>) at the real <see cref="WorkerLink"/> and
 /// <see cref="Watcher"/>, on a <see cref="WatcherRig"/> with both roots, its clock and a passkey with a real key.
-/// Only the first two tests have the page server's end.</summary>
+/// Only the first three tests have the page server's end.</summary>
 [Collection("RequestWriter")]
 [UnsupportedOSPlatform("windows")]
 public sealed class WaitingTapTests : IDisposable
@@ -150,6 +152,78 @@ public sealed class WaitingTapTests : IDisposable
         Assert.Single(rig.Runner.Calls);
         await gone.CancelAsync();
         await sending.WaitAsync(WatcherRig.Bound);
+    }
+
+    /// <summary>Job 1140, AC-3: a tap made while the link numbers differ waits, reaches nobody, and runs once when both
+    /// fit again.</summary>
+    [NotWindowsFact(SkipReasons.Taps)]
+    public async Task ATapMadeWhileTheLinkNumbersDiffer_RunsOnce_WhenBothFitAgain()
+    {
+        await Arrange();
+        using PrWatchFactory page = new()
+        {
+            WithoutWorker = true,
+            TestServices = services => services.AddSingleton<TimeProvider>(rig.Clock),
+        };
+        using HttpClient client = page.CreateTokenClient();
+        PageEnd worker = new(link) { BeforeAnswer = () => rig.Clock.Advance(TimeSpan.FromMilliseconds(1)) };
+        await using (WorkerSession first = await WorkerSession.StartAsync(page, worker, rig.Clock, LinkProtocol.Number))
+        {
+            await WaitForStatus(client, HttpStatusCode.OK);
+        }
+
+        await WaitForStatus(client, HttpStatusCode.ServiceUnavailable);
+        await using (WorkerSession other =
+            await WorkerSession.StartAsync(page, worker, rig.Clock, LinkProtocol.Number + 1, connects: false))
+        {
+            await WatcherRig.WaitFor(() => Task.FromResult(other.Log.Lines.Any(
+                line => line.Contains(RemoteCommands.PageOlderText, StringComparison.Ordinal))), "the refusal");
+            using StringContent body = new(Encoding.UTF8.GetString(Tap(Review).Write()), Encoding.UTF8,
+                "application/json");
+            using HttpResponseMessage kept = await client.PostAsync(PrWatchApp.ReviewRoute, body);
+            Assert.True(kept.StatusCode == HttpStatusCode.Accepted, await kept.Content.ReadAsStringAsync());
+
+            await WatcherRig.WaitFor(
+                () => Task.FromResult(rig.Clock.HasTimerIn(PageConnection.RetryDelay)), "the wait before the next try");
+            rig.Clock.Advance(TimeSpan.FromHours(1));
+            DateTimeOffset now = rig.Clock.GetUtcNow();
+            await WatcherRig.WaitFor(async () => (DateTimeOffset?)JsonNode.Parse(
+                await client.GetStringAsync(PrWatchApp.ConnectionRoute))!["olderPageAt"] == now, "the next refusal");
+
+            Assert.Empty(worker.Answers);
+            Assert.Empty(rig.Status.Current.Taps);
+            Assert.False(File.Exists(RequestFile(Review)));
+            Assert.Equal("waiting", (string?)Assert.Single(JsonNode.Parse(
+                await client.GetStringAsync(PrWatchApp.WaitingTapsRoute))!["taps"]!.AsArray())!["state"]);
+        }
+
+        await using (WorkerSession again =
+            await WorkerSession.StartAsync(page, worker, rig.Clock, LinkProtocol.Number))
+        {
+            // The answer to the tap has as much time as there is between two tries. Only the next try is due that long
+            // after the answer.
+            await WatcherRig.WaitFor(() => Task.FromResult(
+                !worker.Answers.IsEmpty && rig.Clock.HasTimerIn(WaitingTaps.SendEvery)), "the next try");
+            Assert.Equal([RequestErrors.NotYet], worker.Answers);
+            await PollFiles();
+            rig.Clock.Advance(WaitingTaps.SendEvery);
+            await WatcherRig.WaitFor(async () =>
+                await client.GetStringAsync(PrWatchApp.WaitingTapsRoute) == "{\"taps\":[]}", "the end of the tap");
+            Assert.Equal([RequestErrors.NotYet, null], worker.Answers);
+            Assert.True(File.Exists(RequestFile(Review)));
+            Assert.Single(rig.Status.Current.Taps);
+        }
+
+        await WaitForStatus(client, HttpStatusCode.ServiceUnavailable);
+        await using (WorkerSession last = await WorkerSession.StartAsync(page, worker, rig.Clock, LinkProtocol.Number))
+        {
+            await WaitForStatus(client, HttpStatusCode.OK);
+            Assert.Equal(2, worker.Answers.Count);
+            await PollFiles();
+            EndRun(Assert.Single(rig.Runner.Calls));
+            await PollFiles();
+            Assert.Single(rig.Runner.Calls);
+        }
     }
 
     // --- one tap at the worker (AC-5) ----------------------------------------------------------------
@@ -965,6 +1039,82 @@ public sealed class WaitingTapTests : IDisposable
             request.Project + "-" + request.Number, RequestWriter.FileName);
     }
 
+    /// <summary>Waits until the page server has a worker, or has none.</summary>
+    private static Task WaitForStatus(HttpClient client, HttpStatusCode status)
+    {
+        return WatcherRig.WaitFor(async () =>
+        {
+            using HttpResponseMessage response = await client.GetAsync(PrWatchApp.StatusRoute);
+            return response.StatusCode == status;
+        }, "the status " + status);
+    }
+
+    /// <summary>The worker program's own end of the connection to a page server in memory, from its start to its
+    /// end.</summary>
+    private sealed class WorkerSession : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource stop = new();
+
+        private readonly PageConnection connection;
+
+        private Task running = Task.CompletedTask;
+
+        private WorkerSession(PrWatchFactory page, IWorkerLink worker, FakeClock clock, int number)
+        {
+            connection = new PageConnection(() => worker, page.TokenFile, DevOptions.DefaultPort, clock,
+                Log.CreateLogger(""))
+            {
+                Number = number,
+                Open = (_, token, sent, _) => LinkTries.OpenAsync(page.Server, LinkTries.Loopback, LinkProtocol.Route,
+                    sent, headers => headers.Authorization = "Bearer " + token),
+            };
+        }
+
+        public RequestTests.CapturingLog Log { get; } = new();
+
+        /// <summary>Starts a worker. When it <paramref name="connects"/>, the place of the one before may still be
+        /// taken: its tries go on until it has it.</summary>
+        public static async Task<WorkerSession> StartAsync(PrWatchFactory page, IWorkerLink worker, FakeClock clock,
+            int number, bool connects = true)
+        {
+            WorkerSession session = new(page, worker, clock, number);
+            Task connecting = session.connection.ConnectAsync(session.stop.Token);
+            session.running = connecting;
+            if (connects)
+            {
+                await WatcherRig.WaitFor(() =>
+                {
+                    if (!connecting.IsCompleted && clock.HasTimerIn(PageConnection.RetryDelay))
+                    {
+                        clock.Advance(PageConnection.RetryDelay);
+                    }
+
+                    return Task.FromResult(connecting.IsCompleted);
+                }, "the connection");
+                await connecting;
+                session.running = session.connection.ServeAsync(session.stop.Token);
+            }
+
+            return session;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await stop.CancelAsync();
+            try
+            {
+                await running.WaitAsync(WatcherRig.Bound);
+            }
+            catch (OperationCanceledException)
+            {
+                // It never connected.
+            }
+
+            connection.Dispose();
+            stop.Dispose();
+        }
+    }
+
     /// <summary>The page server's connection to the worker, whose answers can get lost.</summary>
     private sealed class PageEnd : IWorkerLink
     {
@@ -980,6 +1130,9 @@ public sealed class WaitingTapTests : IDisposable
 
         public bool LosesAnswers { get; set; }
 
+        /// <summary>Called when a tap has come, before it is answered.</summary>
+        public Action? BeforeAnswer { get; init; }
+
         public Task<WorkerState> GetStateAsync()
         {
             return worker.GetStateAsync();
@@ -987,6 +1140,7 @@ public sealed class WaitingTapTests : IDisposable
 
         public async Task<RequestAnswer> SubmitRequestAsync(RequestCommand command)
         {
+            BeforeAnswer?.Invoke();
             RequestAnswer answer = await worker.SubmitRequestAsync(command, TapOrigin.Local);
             Answers.Enqueue(answer.Error);
             return LosesAnswers ? throw new WorkerLinkException(LinkErrors.NoAnswer) : answer;

@@ -581,7 +581,7 @@ public sealed class WaitingTapsRouteTests : IDisposable
         sockets.ConfigureRequest = request =>
         {
             request.Headers.Authorization = "Bearer " + factory.ReadToken();
-            request.Headers[LinkProtocol.VersionHeader] = DevOptions.DevVersion;
+            request.Headers[LinkProtocol.NumberHeader] = LinkNumber.Text(LinkProtocol.Number);
         };
         WebSocket socket = await sockets.ConnectAsync(new Uri("ws://127.0.0.1:8101" + LinkProtocol.Route),
             CancellationToken.None);

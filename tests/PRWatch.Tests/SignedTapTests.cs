@@ -685,7 +685,7 @@ public sealed class SignedTapTests : IDisposable
             files = new RemoteFiles(folder);
             addressFile = Path.Combine(folder, "page-address.json");
             Connection = new PageConnection(
-                worker, token, DevOptions.DefaultPort, "dev", Clock, NullLogger<PageConnection>.Instance)
+                worker, token, DevOptions.DefaultPort, Clock, NullLogger<PageConnection>.Instance)
             {
                 Files = files,
                 Open = (_, _, _, _) => Task.FromResult(Dial("loopback")),

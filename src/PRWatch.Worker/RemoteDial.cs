@@ -5,9 +5,17 @@ using PRWatch.Link;
 
 namespace PRWatch;
 
-/// <summary>The page server has another version of PRWatch, so the connection wasn't opened.</summary>
-internal sealed class OtherVersionException : IOException
+/// <summary>The page server has another link number (<see cref="LinkProtocol.Number"/>), so the connection wasn't
+/// opened.</summary>
+internal sealed class OtherNumberException : IOException
 {
+    public OtherNumberException(string text)
+    {
+        Text = text;
+    }
+
+    /// <summary>The fixed text for the side that is too old; nothing the page server sent.</summary>
+    public string Text { get; }
 }
 
 /// <summary>The page server answered the request with a status that says why, so the connection wasn't
@@ -30,7 +38,7 @@ internal static class RemoteDial
 {
     /// <summary>The WebSocket to <paramref name="address"/>. <paramref name="testOnly"/> is for the tests, which add
     /// their own certificate authority and dial a local port; always <c>null</c> in production.</summary>
-    public static async Task<WebSocket> OpenAsync(PageAddress address, string version,
+    public static async Task<WebSocket> OpenAsync(PageAddress address, int number,
         Action<SocketsHttpHandler>? testOnly, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(address);
@@ -46,46 +54,68 @@ internal static class RemoteDial
         try
         {
             using HttpMessageInvoker invoker = new(handler);
-            SetOptions(next.Options, version);
+            SetOptions(next.Options, number);
             await next.ConnectAsync(address.Socket, invoker, cancellationToken);
             return next;
         }
         catch (Exception exception)
         {
-            HttpStatusCode status = next.HttpStatusCode;
+            IOException? refusal = Refusal(next, exception, number);
             next.Dispose();
-            if (exception is WebSocketException)
+            if (refusal is not null)
             {
-                if (status == HttpStatusCode.Conflict)
-                {
-                    throw new OtherVersionException();
-                }
-
-                if (RemoteCommands.StatusText(status) is { } text)
-                {
-                    throw new PageRefusedException(text);
-                }
+                throw refusal;
             }
 
             throw;
         }
     }
 
-    /// <summary>This worker's version, how this end notices a dead connection, and that a refusal's status is
-    /// kept.</summary>
-    public static void SetOptions(ClientWebSocketOptions options, string version)
+    /// <summary>What a failed connect of <paramref name="socket"/>, not disposed yet, means by the page server's
+    /// answer; <c>null</c> when it says nothing more than <paramref name="exception"/>.</summary>
+    public static IOException? Refusal(ClientWebSocket socket, Exception exception, int number)
+    {
+        ArgumentNullException.ThrowIfNull(socket);
+        return exception is WebSocketException
+            ? Refusal(socket.HttpStatusCode, socket.HttpResponseHeaders, number)
+            : null;
+    }
+
+    /// <summary>The same by the answer's status and headers, for a worker with the link number
+    /// <paramref name="number"/>.</summary>
+    public static IOException? Refusal(HttpStatusCode status,
+        IReadOnlyDictionary<string, IEnumerable<string>>? headers, int number)
+    {
+        if (status != HttpStatusCode.Conflict)
+        {
+            return RemoteCommands.StatusText(status) is { } text ? new PageRefusedException(text) : null;
+        }
+
+        string[] values = headers is not null
+            && headers.TryGetValue(LinkProtocol.NumberHeader, out IEnumerable<string>? given) ? [.. given] : [];
+        return LinkNumber.OfPage(values, number) switch
+        {
+            LinkFit.PageOlder => new OtherNumberException(RemoteCommands.PageOlderText),
+            LinkFit.WorkerOlder => new OtherNumberException(RemoteCommands.WorkerOlderText),
+            _ => null,
+        };
+    }
+
+    /// <summary>This worker's link number, how this end notices a dead connection, and that the answer to a
+    /// refused request is kept.</summary>
+    public static void SetOptions(ClientWebSocketOptions options, int number)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.KeepAliveInterval = RemoteProtocol.PingInterval;
         options.KeepAliveTimeout = RemoteProtocol.PingTimeout;
         options.CollectHttpResponseDetails = true;
-        options.SetRequestHeader(LinkProtocol.VersionHeader, version);
+        options.SetRequestHeader(LinkProtocol.NumberHeader, LinkNumber.Text(number));
     }
 
     /// <summary>Answers the page server's challenge on <paramref name="socket"/> for one purpose
     /// (<see cref="RemotePurposes"/>) and gives what it says then, or <c>null</c> when the connection ended.</summary>
     public static async Task<RemoteNews?> ProveAsync(WebSocket socket, PageAddress address, ECDsa key, string name,
-        string version, string purpose, CancellationToken cancellationToken)
+        int number, string purpose, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(address);
         if (await ReadAsync<RemoteChallenge>(socket, cancellationToken) is not { } challenge
@@ -95,7 +125,7 @@ internal static class RemoteDial
         }
 
         string publicKey = RemoteKeys.PublicText(key);
-        byte[] text = RemoteKeys.Text(purpose, address.Signed, challenge.Challenge, publicKey, name, version);
+        byte[] text = RemoteKeys.Text(purpose, address.Signed, challenge.Challenge, publicKey, name, number);
         await LinkSocket.SendAsync(socket, new RemoteProof
         {
             Purpose = purpose,

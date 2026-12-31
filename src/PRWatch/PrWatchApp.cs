@@ -123,6 +123,8 @@ internal static class PrWatchApp
         }
 
         services.Services.TryAddSingleton(HostSystem.Current);
+        services.Services.AddSingleton(provider =>
+            new LinkGate(LinkProtocol.Number, provider.GetRequiredService<TimeProvider>()));
         services.Services.AddSingleton<IWaitingTaps>(new WaitingTapsFile(DataFolder(configuration)));
         services.Services.AddSingleton<WaitingTaps>();
         if (remote && OperatingSystem.IsWindows())
@@ -152,12 +154,12 @@ internal static class PrWatchApp
         PageRoutes.Map(routes, DataFolder(routes.App.Configuration));
         if (routes.App.Services.GetService<RemoteHost>() is { } host)
         {
-            RemoteRoute.Map(routes, host, Version ?? "");
+            RemoteRoute.Map(routes, host);
             return;
         }
 
         RemoteRoute.MapWithout(routes, routes.App.Services.GetRequiredService<HostSystem>());
-        WorkerRoute.Map(routes, Options.DefaultPort, Version ?? "");
+        WorkerRoute.Map(routes, Options.DefaultPort);
     }
 
     private static void AddRemoteWorkers(IServiceCollection services, IConfiguration configuration)

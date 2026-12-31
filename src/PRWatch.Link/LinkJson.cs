@@ -10,7 +10,9 @@ namespace PRWatch.Link;
 /// required one and a null where none belongs throw a <see cref="JsonException"/>.</summary>
 internal static class LinkJson
 {
-    private static readonly JsonSerializerOptions Options = Create();
+    /// <summary>For <see cref="Write"/> and <see cref="Read"/>; the contract test reads the form of each type from
+    /// it.</summary>
+    internal static readonly JsonSerializerOptions Options = Create();
 
     public static byte[] Write<T>(T value)
         where T : class

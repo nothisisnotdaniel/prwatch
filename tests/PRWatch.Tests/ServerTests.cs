@@ -85,7 +85,8 @@ public sealed class ServerTests
         Assert.False(nothing.IsSuccessStatusCode);
         Assert.Equal((nothing.StatusCode, await nothing.Content.ReadAsStringAsync()),
             (response.StatusCode, await response.Content.ReadAsStringAsync()));
-        Assert.Equal("{\"remote\":false}", await client.GetStringAsync(PrWatchApp.ConnectionRoute));
+        Assert.Equal("{\"remote\":false,\"olderWorkerAt\":null,\"olderPageAt\":null}",
+            await client.GetStringAsync(PrWatchApp.ConnectionRoute));
     }
 
     [NotWindowsTheory(SkipReasons.MacPrograms)]

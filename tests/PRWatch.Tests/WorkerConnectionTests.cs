@@ -95,21 +95,63 @@ public sealed class WorkerConnectionTests : IDisposable
         Assert.Equal("{\"error\":\"no_websocket\"}", body);
     }
 
+    /// <summary>Job 1140, AC-1: a worker of an older or newer version with the page's number connects, and a tap and a
+    /// settings change are carried out.</summary>
     [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData("0.0.1")]
-    [InlineData("")]
-    [InlineData(null)]
-    public async Task AWorkerOfAnotherVersion_Is409(string? version)
+    [InlineData("99.0.0")]
+    public async Task AWorkerOfAnotherVersion_WithTheSameNumber_Works(string version)
     {
-        await AssertRefused409(() => ConnectAsync(version: version));
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, await Code(PrWatchApp.StatusRoute));
+        using WatcherRig rig = new();
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        await rig.Poll();
+        WorkerLink link = new(rig.Settings, rig.Status, rig.Ledger, new UpdateLock(rig.DataFolder), rig.Watcher,
+            rig.Clock, new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure),
+            new UsedTaps(rig.DataFolder, rig.Clock));
+        using CancellationTokenSource stop = new();
+        using PageConnection connection = new(() => link, factory.TokenFile, DevOptions.DefaultPort,
+            new FakeClock(FakeClock.DefaultNow), NullLogger.Instance)
+        {
+            Open = (_, token, number, _) => LinkTries.OpenAsync(factory.Server, LinkTries.Loopback, LinkProtocol.Route,
+                number, headers =>
+                {
+                    headers.Authorization = "Bearer " + token;
+                    headers["PRWatch-Version"] = version;
+                }),
+        };
+        await connection.ConnectAsync(stop.Token).WaitAsync(WatcherRig.Bound);
+        Task serving = connection.ServeAsync(stop.Token);
+        await WatcherRig.WaitFor(async () => await Code(PrWatchApp.StatusRoute) == HttpStatusCode.OK, "the worker");
+
+        const string Merge = "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":\"" + WatcherRig.ShaA
+            + "\"}";
+        using HttpResponseMessage tap = await PostAsync(PrWatchApp.MergeRoute, Merge);
+        using HttpResponseMessage change = await PostAsync(PrWatchApp.SettingsRoute, "{\"pollMinutes\":9}");
+
+        Assert.True(tap.StatusCode == HttpStatusCode.OK, await tap.Content.ReadAsStringAsync());
+        Assert.True(change.StatusCode == HttpStatusCode.OK, await change.Content.ReadAsStringAsync());
+        Assert.Equal("claude/Alpha-1", Assert.Single(rig.Status.Current.Taps).Key);
+        Assert.Equal(9, rig.Settings.Current.PollMinutes);
+        stop.Cancel();
+        await serving.WaitAsync(WatcherRig.Bound);
     }
 
+    /// <summary>Its 409 has the page's number, so the second worker doesn't take the page for one from before
+    /// it.</summary>
     [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task ASecondWorker_Is409_UntilTheFirstHasGone()
     {
         using WebSocket first = await ConnectAsync();
         await AssertRefused409(() => ConnectAsync());
+        LinkRefusal refused = await LinkTries.RefusedAsync(factory.Server, LinkTries.Loopback, LinkProtocol.Route,
+            headers =>
+            {
+                headers.Authorization = "Bearer " + factory.ReadToken();
+                headers[LinkProtocol.NumberHeader] = LinkNumber.Text(LinkProtocol.Number);
+            });
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"worker_connected\"}"), (refused.Status, refused.Body));
+        Assert.Equal([LinkNumber.Text(LinkProtocol.Number)], refused.Numbers);
+        Assert.Null(RemoteDial.Refusal(refused.Status, refused.Headers, LinkProtocol.Number));
 
         await first.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
         using WebSocket next = await ConnectWhenFreeAsync();
@@ -268,13 +310,13 @@ public sealed class WorkerConnectionTests : IDisposable
         using CancellationTokenSource stop = new();
         FakeClock clock = new(FakeClock.DefaultNow);
         using PageConnection connection = new(() => worker, factory.TokenFile, DevOptions.DefaultPort,
-            DevOptions.DevVersion, clock, NullLogger.Instance)
+            clock, NullLogger.Instance)
         {
-            Open = async (address, token, version, cancellationToken) =>
+            Open = async (address, token, number, cancellationToken) =>
             {
                 Assert.Equal("ws://127.0.0.1:8101/api/worker", address.AbsoluteUri);
                 tokens.Add(token);
-                WebSocket socket = await ConnectAsync(token, version);
+                WebSocket socket = await ConnectAsync(token, number);
                 sockets.Add(socket);
                 return socket;
             },
@@ -319,7 +361,7 @@ public sealed class WorkerConnectionTests : IDisposable
         List<FakeSocket> sockets = [];
         using CancellationTokenSource stop = new();
         FakeClock clock = new(FakeClock.DefaultNow);
-        using PageConnection connection = new(() => new FakeWorker(), factory.TokenFile, DevOptions.DefaultPort, "dev",
+        using PageConnection connection = new(() => new FakeWorker(), factory.TokenFile, DevOptions.DefaultPort,
             clock, NullLogger.Instance)
         {
             Open = (_, _, _, _) =>
@@ -358,7 +400,7 @@ public sealed class WorkerConnectionTests : IDisposable
         string missing = Path.Combine(factory.TempFolder, "missing-token");
         FakeClock clock = new(FakeClock.DefaultNow);
         using CancellationTokenSource stop = new();
-        using PageConnection connection = new(() => new FakeWorker(), missing, DevOptions.DefaultPort, "dev", clock,
+        using PageConnection connection = new(() => new FakeWorker(), missing, DevOptions.DefaultPort, clock,
             NullLogger.Instance)
         {
             Open = (_, _, _, _) =>
@@ -394,16 +436,13 @@ public sealed class WorkerConnectionTests : IDisposable
 
     /// <summary>Connects as the worker does and returns once the page server holds the connection: the handshake ends
     /// for this side before the page server has registered it, and until then every call answers 503.</summary>
-    private async Task<WebSocket> ConnectAsync(string? token = null, string? version = DevOptions.DevVersion)
+    private async Task<WebSocket> ConnectAsync(string? token = null, int number = LinkProtocol.Number)
     {
         WebSocketClient sockets = factory.Server.CreateWebSocketClient();
         sockets.ConfigureRequest = request =>
         {
             request.Headers.Authorization = "Bearer " + (token ?? factory.ReadToken());
-            if (version is not null)
-            {
-                request.Headers[LinkProtocol.VersionHeader] = version;
-            }
+            request.Headers[LinkProtocol.NumberHeader] = LinkNumber.Text(number);
         };
         WorkerConnection page = factory.Services.GetRequiredService<WorkerConnection>();
         DateTimeOffset before = factory.Clock.GetUtcNow();
