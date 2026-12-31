@@ -24,3 +24,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [018](018-windows-taps-need-windows-hello.md) | Every tap on Windows needs Windows Hello | accepted | #150 |
 | [019](019-windows-releases-checksum-only.md) | Windows releases are checked by checksum, not signed | accepted | #151 |
 | [020](020-settings-changes-need-face-id.md) | Settings changes need Face ID, switching off included | accepted | #135 |
+| [021](021-one-face-id-turns-all-machines-off.md) | One Face ID prompt turns all machines off | accepted | #157 |
