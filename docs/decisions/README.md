@@ -26,3 +26,6 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [020](020-settings-changes-need-face-id.md) | Settings changes need Face ID, switching off included | accepted | #135 |
 | [021](021-one-face-id-turns-all-machines-off.md) | One Face ID prompt turns all machines off | accepted | #157 |
 | [022](022-connect-by-shared-number.md) | Page and worker connect by a shared number, not by version | accepted | #115 |
+| [023](023-linux-container-with-every-release.md) | Release the Linux container with every release | accepted | #160 |
+| [024](024-container-files-built-twice.md) | Build the container's files twice | accepted | #160 |
+| [025](025-pinned-container-base.md) | Pin the container's Linux base | accepted | #160 |
