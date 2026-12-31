@@ -46,6 +46,22 @@ public sealed partial class ReleaseWorkflowTests
         Assert.Equal("v" + NewVersion + "\n", File.ReadAllText(Path.Combine(Support, "installed-release")));
     }
 
+    [MacTheory(SkipReasons.MacScripts)]
+    [InlineData("before")]
+    [InlineData("after")]
+    public void Updater_WithTheContainerInTheRelease_InstallsTheMacFile_AndNeverLoadsTheContainer(string container)
+    {
+        ArrangeUpdate(healthy: true, container: container);
+
+        string log = RunUpdater();
+
+        Assert.EndsWith(" updated v" + OldVersion + " v" + NewVersion + "\n", log, StringComparison.Ordinal);
+        Assert.Equal(["PRWatch", "PRWatch.Worker", "wwwroot/index.html"], FilesIn(Path.Combine(Support, "server")));
+        string calls = File.ReadAllText(Path.Combine(folder, "curl-calls"));
+        Assert.Contains("/prwatch-" + NewVersion + "-osx-arm64.tar.gz\n", calls, StringComparison.Ordinal);
+        Assert.DoesNotContain("linux", calls, StringComparison.Ordinal);
+    }
+
     [MacFact(SkipReasons.MacScripts)]
     public void Updater_AfterAFailedHealthCheck_PutsTheOldFolderBackWhole()
     {
@@ -264,7 +280,10 @@ public sealed partial class ReleaseWorkflowTests
 
     /// <summary>An install of the old version with <c>PRWatch</c> alone, the new release with both programs and the
     /// stand-ins. With <paramref name="healthy"/> <c>false</c> the new version never answers <c>/health</c>.</summary>
-    private void ArrangeUpdate(bool healthy, string worker = "good")
+    /// <param name="healthy">Whether the new version answers.</param>
+    /// <param name="worker">The kind of the release's worker program.</param>
+    /// <param name="container">Where the line of the Linux container stands in <c>SHA256SUMS</c>.</param>
+    private void ArrangeUpdate(bool healthy, string worker = "good", string container = "after")
     {
         Directory.CreateDirectory(Path.Combine(folder, "root", "factory", "jobs"));
         Directory.CreateDirectory(Path.GetDirectoryName(ServerPlist)!);
@@ -282,7 +301,14 @@ public sealed partial class ReleaseWorkflowTests
         (int code, _, string error) = Run(["/usr/bin/tar", "-czf", tarball, name], "", [], release);
         Assert.True(code == 0, error);
         string hash = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(release, tarball))));
-        File.WriteAllText(Path.Combine(release, "SHA256SUMS"), hash + "  " + tarball + "\n");
+        // Every release also holds the Linux container (docs/container.md), which the Mac must leave alone.
+        string image = "prwatch-" + NewVersion + "-linux-arm64.tar.gz";
+        byte[] imageBytes = System.Text.Encoding.UTF8.GetBytes("the container of the page");
+        File.WriteAllBytes(Path.Combine(release, image), imageBytes);
+        string macLine = hash + "  " + tarball + "\n";
+        string imageLine = Convert.ToHexStringLower(SHA256.HashData(imageBytes)) + "  " + image + "\n";
+        File.WriteAllText(
+            Path.Combine(release, "SHA256SUMS"), container == "before" ? imageLine + macLine : macLine + imageLine);
 
         WriteStandIns(release, healthy);
     }

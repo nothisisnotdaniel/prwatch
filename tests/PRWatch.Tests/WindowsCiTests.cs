@@ -14,7 +14,7 @@ public sealed class WindowsCiTests
     {
         string ci = RepoFiles.Read(".github/workflows/ci.yml");
 
-        Assert.Equal(["changes", "test", "test-windows"], ReleaseWorkflowTests.JobNames(ci));
+        Assert.Equal(["changes", "test", "test-windows", "container"], ReleaseWorkflowTests.JobNames(ci));
         Assert.DoesNotContain("continue-on-error", ci, StringComparison.Ordinal);
         Assert.StartsWith(
             "  test-windows:\n    name: Build and test on Windows\n    needs: changes\n" +
