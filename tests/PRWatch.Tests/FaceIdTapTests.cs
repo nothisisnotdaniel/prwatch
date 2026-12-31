@@ -541,7 +541,8 @@ public sealed class FaceIdTapTests : IDisposable
     private WorkerLink NewLink()
     {
         return new WorkerLink(rig.Settings, rig.Status, rig.Ledger, updateLock, rig.Watcher, rig.Clock,
-            new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure));
+            new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure),
+            new UsedTaps(rig.DataFolder, rig.Clock));
     }
 
     private void Restart()

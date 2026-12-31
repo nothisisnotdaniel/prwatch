@@ -292,6 +292,7 @@ public sealed partial class WebAppTests
             ["MergeRoute"] = PrWatchApp.MergeRoute,
             ["CancelRoute"] = PrWatchApp.CancelRoute,
             ["ChallengeRoute"] = PrWatchApp.ChallengeRoute,
+            ["WaitingTapsRoute"] = PrWatchApp.WaitingTapsRoute,
             ["LimitsRoute"] = PrWatchApp.LimitsRoute,
             ["UpdateRoute"] = "/api/update",
             ["UpdateSettingsRoute"] = "/api/update/" + "settings",
@@ -431,7 +432,7 @@ public sealed partial class WebAppTests
             app, StringComparison.Ordinal);
         Assert.Contains("if (!armedFor(action, pr)) {", app, StringComparison.Ordinal);
         Assert.Contains("button.textContent = confirm + head;", app, StringComparison.Ordinal);
-        Match tap = new Regex(@"async function tap\(action, pr, faceId\) \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(app);
+        Match tap = new Regex(@"async function tap\(action, pr, faceId, waiting\) \{(?<body>.*?)\n\}", RegexOptions.Singleline).Match(app);
         Assert.True(tap.Success);
         Assert.EndsWith("await refresh();", tap.Groups["body"].Value.TrimEnd(), StringComparison.Ordinal);
     }
@@ -502,7 +503,7 @@ public sealed partial class WebAppTests
         AssertMapHas(app, "SettingsFieldErrors", [.. SettingsRules.FieldNames, SettingsRules.UnknownKey]);
         Assert.Matches(new Regex(@"const NetworkError = ""[^""]+"";"), app);
         Assert.Matches(new Regex(@"const ErrorFallback = ""[^""]+"";"), app);
-        Assert.Contains("textFor(RequestErrors, error && error.error, ErrorFallback)", app, StringComparison.Ordinal);
+        Assert.Contains("textFor(RequestErrors, answer && answer.error, ErrorFallback)", app, StringComparison.Ordinal);
         Assert.Contains("textFor(SettingsErrors, code, ErrorFallback)", app, StringComparison.Ordinal);
         // No response text is ever shown: no .text() read, and every error is looked up in a map.
         Assert.DoesNotContain(".text()", app, StringComparison.Ordinal);

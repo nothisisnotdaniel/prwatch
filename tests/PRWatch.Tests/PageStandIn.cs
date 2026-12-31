@@ -314,6 +314,20 @@ internal static class PageStandIn
           if (!one) { return query === undefined ? refusal(503, "worker_not_running") : refusal(404, "unknown_worker"); }
           const refused = one.refuse[method + " " + route];
           if (refused) { return refusal(...refused); }
+          if (route === "/api/waiting-taps") { return reply(200, { taps: one.waitingTaps || [] }); }
+          if (!one.connected && body && body.waiting) {
+            const action = route.endsWith("/merge") ? "merge" : body.consent ? "consent" : "review";
+            one.waitingTaps = [...(one.waitingTaps || []), { root: body.root, project: body.project,
+              number: body.number, action, commit: body.headSha, tappedAt: body.waiting.tappedAt,
+              expiresAt: new Date(Date.parse(body.waiting.tappedAt) + 86_400_000).toISOString(),
+              state: "waiting", error: null }];
+            return reply(202, { waiting: true });
+          }
+          // What the worker last said, for a machine with signsWaiting.
+          if (!one.connected && one.signsWaiting && route === "/api/prs/challenge") {
+            return reply(200, { waiting: true, address: one.devices.address,
+              machine: "00112233-4455-6677-8899-aabbccddeeff", credentials: ["AwQF"] });
+          }
           if (method === "GET" ? !one.hasState : !one.connected) { return refusal(503, "worker_not_running"); }
           switch (method + " " + route) {
             case "GET /api/prs": return reply(200, { prs: one.prs, ...one.answer });

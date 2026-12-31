@@ -22,14 +22,24 @@ internal sealed class WorkerLink : ITapLink
 
     private readonly DeviceRequests devices;
 
+    private readonly UsedTaps used;
+
     private readonly HostSystem system;
+
+    /// <summary>More waiting taps than this are not remembered as received; the first one then goes and waits for one
+    /// more poll.</summary>
+    private const int MaxReceived = 1000;
+
+    /// <summary>When each waiting tap that no good poll has followed yet was first received, by its <c>id</c>, in the
+    /// order of <see cref="Watcher.NextInOrder"/>. Only in memory.</summary>
+    private readonly OrderedDictionary<string, long> received = new(StringComparer.Ordinal);
 
     /// <summary>Test-only: called right before a tap asks for <see cref="Watcher.RequestGate"/>. Null in
     /// production.</summary>
     internal Action? BeforeStore { get; set; }
 
     public WorkerLink(SettingsStore settings, StatusStore status, UsageLedger ledger, UpdateLock updateLock,
-        Watcher watcher, TimeProvider time, DeviceRequests devices, HostSystem? system = null)
+        Watcher watcher, TimeProvider time, DeviceRequests devices, UsedTaps used, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
@@ -38,6 +48,7 @@ internal sealed class WorkerLink : ITapLink
         ArgumentNullException.ThrowIfNull(watcher);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(devices);
+        ArgumentNullException.ThrowIfNull(used);
         this.settings = settings;
         this.status = status;
         this.ledger = ledger;
@@ -45,6 +56,7 @@ internal sealed class WorkerLink : ITapLink
         this.watcher = watcher;
         this.time = time;
         this.devices = devices;
+        this.used = used;
         this.system = system ?? HostSystem.Current;
     }
 
@@ -66,6 +78,7 @@ internal sealed class WorkerLink : ITapLink
             ReviewsUnavailable = !system.HasReviews,
             Devices = system.IsWindows ? null : devices.State(),
             FaceId = !system.IsWindows && devices.Taps.IsNeeded(),
+            WaitingSetup = system.HasReviews ? devices.Taps.WaitingSetup() : null,
         });
     }
 
@@ -102,7 +115,8 @@ internal sealed class WorkerLink : ITapLink
     /// <summary>Checks the body (<c>invalid_request</c>, also for a missing or unknown <c>root</c>, a root without a
     /// valid path, or a project outside that root's list), refuses a root whose argv is not pinned
     /// (<c>root_not_ready</c>; both kinds of the table are pinned, so only a future row gets it), checks the tap's
-    /// signature when it needs or has one (<see cref="TapChecks.Refusal"/>), finds the PR among that root's PRs of the
+    /// signature when it needs or has one (<see cref="TapChecks.Refusal"/>), for a waiting tap whether it may count now
+    /// (<see cref="WaitingRefusal"/>), finds the PR among that root's PRs of the
     /// last poll (<c>unknown_pr</c>) with the head the user saw (<c>stale_request</c>) and a base PRWatch reviews
     /// (<c>base_refused</c>, a cancel needs none), reads the signing key for a tap that needs one
     /// (<c>key_not_private</c>, <c>key_invalid</c>; <see cref="RequestSigner"/>), writes the request file under that
@@ -116,23 +130,29 @@ internal sealed class WorkerLink : ITapLink
         }
 
         Settings current = settings.Current;
-        PrRequest? request = RequestWriter.Parse(command.Action, command.Body, kind =>
+        TapBody? tap = RequestWriter.Parse(command.Action, command.Body, kind =>
             current.Root(kind).Path is { } path && SettingsRules.IsFactoryRoot(path)
                 ? FactoryInfoReader.Read(path).Projects
-                : null, out TapFaceId? faceId);
-        if (request is null || current.Root(request.Root).Path is not { } root)
+                : null);
+        if (tap is null || current.Root(tap.Request.Root).Path is not { } root)
         {
             return Refused(RequestErrors.Invalid);
         }
+
+        PrRequest request = tap.Request;
 
         if (!RootKinds.IsReady(request.Root))
         {
             return Refused(RequestErrors.RootNotReady);
         }
 
-        if (devices.Taps.Refusal(request, faceId, origin) is { } unsigned)
+        string? early = tap.Waiting is { } waiting
+            ? devices.Taps.WaitingRefusal(request, tap.FaceId, waiting, origin)
+                ?? WaitingRefusal(root, request, waiting)
+            : devices.Taps.Refusal(request, tap.FaceId, origin);
+        if (early is not null)
         {
-            return Refused(unsigned);
+            return Refused(early);
         }
 
         PrStatus? pr = status.Current.Prs.FirstOrDefault(item => IsFor(item, request));
@@ -171,9 +191,9 @@ internal sealed class WorkerLink : ITapLink
                 return Refused(refusal);
             }
 
-            if (!Store(root, request, read == PrivateKeyRead.Read ? key : null))
+            if (Store(root, request, tap.Waiting, read == PrivateKeyRead.Read ? key : null) is { } notStored)
             {
-                return Refused(RequestErrors.WriteFailed);
+                return Refused(notStored);
             }
         }
         finally
@@ -189,26 +209,98 @@ internal sealed class WorkerLink : ITapLink
         return new RequestAnswer { Accepted = request };
     }
 
-    /// <summary>Writes the request file, signed when there is a <paramref name="key"/>, and records the tap; false when
-    /// the file can't be written. The file and the stored tap share one clock read, and the watcher removes no request
-    /// file meanwhile (<see cref="Watcher.RequestGate"/>).</summary>
-    private bool Store(string root, PrRequest request, byte[]? key)
+    /// <summary>Why a waiting tap with a good signature may not count now, or <c>null</c>: it counted already or that
+    /// can't be told (<see cref="UsedTaps"/>), it is too old or its time is ahead of this clock, no good poll of its
+    /// root began after it was first received, or a later tap replaced it. All but <see cref="RequestErrors.NotYet"/>
+    /// is final, as is everything that is checked after this, so the tap is saved as used here: whatever happens next,
+    /// it never counts again.</summary>
+    private string? WaitingRefusal(string root, PrRequest request, WaitingMark waiting)
+    {
+        if (used.Refusal(waiting.Id) is { } refusal)
+        {
+            return refusal;
+        }
+
+        DateTimeOffset now = time.GetUtcNow();
+        string? badTime = waiting.IsExpired(now) ? RequestErrors.TapExpired
+            : waiting.IsAhead(now) ? RequestErrors.TapClock
+            : null;
+        if (badTime is null && !HasFreshPoll(root, request, waiting.Id))
+        {
+            return RequestErrors.NotYet;
+        }
+
+        lock (received)
+        {
+            received.Remove(waiting.Id);
+        }
+
+        return used.Take(waiting) ?? badTime ?? (IsReplaced(request, waiting) ? RequestErrors.TapReplaced : null);
+    }
+
+    /// <summary>True when a good poll of the tap's root began after the tap was first received. The first time it asks
+    /// for such a poll; after a failed one the watcher's next turn makes it.</summary>
+    private bool HasFreshPoll(string root, PrRequest request, string id)
+    {
+        long moment;
+        bool isNew;
+        lock (received)
+        {
+            isNew = !received.TryGetValue(id, out moment);
+            if (isNew)
+            {
+                if (received.Count >= MaxReceived)
+                {
+                    received.RemoveAt(0);
+                }
+
+                moment = watcher.NextInOrder();
+                received.Add(id, moment);
+            }
+        }
+
+        if (isNew && settings.Current.Enabled)
+        {
+            watcher.PollSoon();
+        }
+
+        return watcher.HasPolledSince(request.Root, root, moment);
+    }
+
+    /// <summary>True when the pull request was tapped after the waiting tap, a cancel included.</summary>
+    private bool IsReplaced(PrRequest request, WaitingMark waiting)
+    {
+        return status.Current.Taps.TryGetValue(
+                PrRules.RunKey(request.Root, request.Project, request.Number), out TapStatus? last)
+            && last.At > waiting.TappedAt;
+    }
+
+    /// <summary>Writes the request file, signed when there is a <paramref name="key"/>, and records the tap; the code
+    /// when the file can't be written or a later tap came before this <paramref name="waiting"/> one. The file and the
+    /// stored tap share one clock read, and the watcher removes no request file meanwhile
+    /// (<see cref="Watcher.RequestGate"/>).</summary>
+    private string? Store(string root, PrRequest request, WaitingMark? waiting, byte[]? key)
     {
         BeforeStore?.Invoke();
         lock (watcher.RequestGate)
         {
+            if (waiting is not null && IsReplaced(request, waiting))
+            {
+                return RequestErrors.TapReplaced;
+            }
+
             DateTimeOffset tappedAt = time.GetUtcNow();
             byte[] bytes = key is null
                 ? RequestWriter.FileBytes(request)
                 : RequestSigner.SignedFile(key, request, tappedAt);
             if (!RequestWriter.Write(root, request, bytes))
             {
-                return false;
+                return RequestErrors.WriteFailed;
             }
 
             watcher.NoteRequest(request);
             RecordTap(request, tappedAt, key is null ? null : tappedAt + RequestWriter.SignedLifetime);
-            return true;
+            return null;
         }
     }
 

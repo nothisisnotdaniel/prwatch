@@ -109,7 +109,11 @@ challenge is less than 5 minutes old; the device is in `devices.json` at this mo
 the type is `webauthn.get`, the origin is exactly the address and there is no `crossOrigin`; the host's hash, user
 present and user verified are in the authenticator's data; and the device's key verifies the signature.
 
-A refused tap changes nothing. The first code that fits is the answer, a 409; the page has a fixed text for each:
+A tap that is made while the worker is away has no challenge and signs other lines ([Waiting taps](waiting-taps.md)).
+
+A refused tap starts nothing and writes no request file. Only a waiting tap that is refused after this check leaves
+something: its `id` in `used-taps.json`. The first code that fits is the answer, a 409; the page has a fixed text for
+each:
 
 | Code | When |
 |---|---|

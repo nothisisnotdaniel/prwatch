@@ -31,6 +31,7 @@ internal static class LinkSamples
             ReviewsUnavailable = true,
             Devices = Devices(),
             FaceId = true,
+            WaitingSetup = WaitingSetup(),
         };
     }
 
@@ -62,6 +63,16 @@ internal static class LinkSamples
         return new TapChallenge
         {
             Challenge = "AAEC",
+            Address = "https://mac.example.ts.net:8443",
+            Machine = new Guid("00112233-4455-6677-8899-aabbccddeeff"),
+            Credentials = ["AwQF"],
+        };
+    }
+
+    public static WaitingSetup WaitingSetup()
+    {
+        return new WaitingSetup
+        {
             Address = "https://mac.example.ts.net:8443",
             Machine = new Guid("00112233-4455-6677-8899-aabbccddeeff"),
             Credentials = ["AwQF"],

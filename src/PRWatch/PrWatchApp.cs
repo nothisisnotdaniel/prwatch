@@ -31,6 +31,9 @@ internal static class PrWatchApp
     /// <summary>Gives the challenge that one tap signs with Face ID.</summary>
     public const string ChallengeRoute = "/api/prs/challenge";
 
+    /// <summary>The taps that wait for a worker that is away (<see cref="WaitingTaps"/>), read-only.</summary>
+    public const string WaitingTapsRoute = "/api/waiting-taps";
+
     public const string DevicesRoute = "/api/devices";
 
     public const string StartDeviceRoute = "/api/devices/start";
@@ -120,6 +123,8 @@ internal static class PrWatchApp
         }
 
         services.Services.TryAddSingleton(HostSystem.Current);
+        services.Services.AddSingleton<IWaitingTaps>(new WaitingTapsFile(DataFolder(configuration)));
+        services.Services.AddSingleton<WaitingTaps>();
         if (remote && OperatingSystem.IsWindows())
         {
             Refuse(NoRemoteWorkersOnWindowsText);

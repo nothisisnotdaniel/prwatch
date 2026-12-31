@@ -612,7 +612,8 @@ public sealed class SignedTapTests : IDisposable
     private WorkerLink Link()
     {
         return new WorkerLink(rig.Settings, rig.Status, rig.Ledger, updateLock, rig.Watcher, rig.Clock,
-            new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure));
+            new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure),
+            new UsedTaps(rig.DataFolder, rig.Clock));
     }
 
     private static RequestCommand Command(string action, bool consent = false)

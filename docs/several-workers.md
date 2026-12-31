@@ -21,8 +21,9 @@ exists. A request with either error reaches no worker, and its body isn't read.
 
 Each machine has its own `RemoteMachine` in `RemoteWorkers`: a connection, the last state and its time. A machine that
 breaks off, is slow or connects anew changes nothing for the others; the same key takes only its own old place. While a
-machine is away its last state stays, and its taps and settings changes get `503 worker_not_running`. They are not kept
-and never go to another machine.
+machine is away its last state stays, and its Cancel taps and settings changes get `503 worker_not_running` and are not
+kept. Its Review, Consent and Merge taps wait for it ([Waiting taps](waiting-taps.md)). None ever goes to another
+machine, and removing a machine deletes its waiting taps.
 
 ## The connection
 

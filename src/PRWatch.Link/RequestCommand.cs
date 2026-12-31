@@ -68,9 +68,43 @@ internal static class RequestErrors
     /// <summary>The worker runs on Windows, where reviews and actions aren't built yet.</summary>
     public const string NotOnWindows = "not_on_windows";
 
+    /// <summary>This waiting tap has counted already, whatever came of it.</summary>
+    public const string TapUsed = "tap_used";
+
+    /// <summary>The waiting tap is 24 hours old or older.</summary>
+    public const string TapExpired = "tap_expired";
+
+    /// <summary>The waiting tap's time doesn't fit the clock of who judges it.</summary>
+    public const string TapClock = "tap_clock";
+
+    /// <summary>No good poll began after the worker got the waiting tap: the only code that isn't final.</summary>
+    public const string NotYet = "not_yet";
+
+    /// <summary>The user tapped the same pull request again after the waiting tap.</summary>
+    public const string TapReplaced = "tap_replaced";
+
+    /// <summary>The worker's list of used waiting taps can't be read or saved, or is full.</summary>
+    public const string UsedTapsUnusable = "used_taps_unusable";
+
     public static readonly string[] All =
     [
         Invalid, RootNotReady, UnknownPr, Stale, BaseRefused, WriteFailed, DevicesUnreadable, NoAddress, NoDevice,
         MachineIdUnusable, FaceIdRequired, FaceIdExpired, FaceIdRefused, KeyNotPrivate, KeyInvalid, NotOnWindows,
+        TapUsed, TapExpired, TapClock, NotYet, TapReplaced, UsedTapsUnusable,
     ];
+}
+
+/// <summary>The fixed codes with which the page server refuses a waiting tap or the list of them, beside
+/// <see cref="RequestErrors.Invalid"/>, <see cref="RequestErrors.TapClock"/> and
+/// <see cref="RequestErrors.FaceIdRequired"/>. No worker answers one.</summary>
+internal static class WaitingErrors
+{
+    /// <summary>A tap for this pull request waits already.</summary>
+    public const string TapWaiting = "tap_waiting";
+
+    public const string TooMany = "too_many_waiting";
+
+    public const string NotSaved = "not_saved";
+
+    public const string Unreadable = "waiting_unreadable";
 }

@@ -3,13 +3,20 @@ using PRWatch.Link;
 
 namespace PRWatch.Page;
 
+/// <summary>A link that remembers, in memory only, what a tap is signed with, for the time without a worker.</summary>
+internal interface IWaitingSetup
+{
+    /// <summary>What the worker's last state said; <c>null</c> without one, or when no tap can be signed.</summary>
+    public WaitingSetup? LastSetup { get; }
+}
+
 /// <summary>The page server's end of the connection to the worker: an <see cref="IWorkerLink"/> over the one WebSocket
 /// that the worker opened (<see cref="WorkerRoute"/>). Without a connected worker every call throws
-/// <see cref="LinkErrors.NotRunning"/> and nothing is kept for later. A tap, settings change or registration whose
-/// answer doesn't come within <see cref="AnswerTimeout"/>, or before the connection ends, throws
-/// <see cref="LinkErrors.NoAnswer"/> and is never sent again; a question for the state then throws
-/// <see cref="LinkErrors.NotRunning"/>.</summary>
-internal sealed class WorkerConnection : IWorkerLink
+/// <see cref="LinkErrors.NotRunning"/>; only <see cref="WaitingTaps"/> keeps anything for later. A tap, settings change
+/// or registration whose answer doesn't come within <see cref="AnswerTimeout"/>, or before the connection ends, throws
+/// <see cref="LinkErrors.NoAnswer"/> and is never sent again; a question for the state then throws <see
+/// cref="LinkErrors.NotRunning"/>.</summary>
+internal sealed class WorkerConnection : IWorkerLink, IWaitingSetup
 {
     public static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(10);
 
@@ -25,16 +32,35 @@ internal sealed class WorkerConnection : IWorkerLink
 
     private DateTimeOffset endedAt;
 
+    private WaitingSetup? lastSetup;
+
     public WorkerConnection(TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(time);
         this.time = time;
     }
 
+    public WaitingSetup? LastSetup
+    {
+        get
+        {
+            lock (gate)
+            {
+                return lastSetup;
+            }
+        }
+    }
+
     public async Task<WorkerState> GetStateAsync()
     {
         LinkAnswer answer = await AskAsync(new LinkCall { Id = 0 }, LinkErrors.NotRunning);
-        return answer.State!;
+        WorkerState state = answer.State!;
+        lock (gate)
+        {
+            lastSetup = state.WaitingSetup;
+        }
+
+        return state;
     }
 
     public async Task<RequestAnswer> SubmitRequestAsync(RequestCommand command)

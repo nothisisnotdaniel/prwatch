@@ -4,6 +4,12 @@ using PRWatch.Link;
 
 namespace PRWatch.Page;
 
+/// <summary>The worker that a request means.</summary>
+/// <param name="Link">The way to it.</param>
+/// <param name="Id">The machine's <see cref="KnownWorker.GetId"/>; <c>null</c> for the only worker of one
+/// machine.</param>
+internal sealed record ChosenWorker(IWorkerLink Link, string? Id);
+
 /// <summary>Which worker a request of the page means (<c>docs/several-workers.md</c>). On one machine it is the only
 /// one. With <c>--RemoteWorkers true</c> the query <see cref="Query"/> names a paired machine by its
 /// <see cref="KnownWorker.GetId"/>; without it the request means the only paired one. A request that names none of
@@ -20,7 +26,7 @@ internal static class WorkerChoice
 
     /// <summary>The worker that <paramref name="context"/>'s request means, or <c>null</c> with <see cref="Required"/>
     /// or <see cref="Unknown"/>. Throws <see cref="LinkErrors.NotRunning"/> while no machine is paired.</summary>
-    public static IWorkerLink? Find(HttpContext context, out string error)
+    public static ChosenWorker? Find(HttpContext context, out string error)
     {
         ArgumentNullException.ThrowIfNull(context);
         IServiceProvider services = context.RequestServices;
@@ -28,7 +34,7 @@ internal static class WorkerChoice
         error = Unknown;
         if (services.GetService<Pairings>() is not { } pairings)
         {
-            return named ? null : services.GetRequiredService<IWorkerLink>();
+            return named ? null : new ChosenWorker(services.GetRequiredService<IWorkerLink>(), null);
         }
 
         ImmutableArray<KnownWorker> known = pairings.Known;
@@ -49,6 +55,8 @@ internal static class WorkerChoice
             };
         }
 
-        return chosen is null ? null : services.GetRequiredService<RemoteWorkers>().Of(chosen.Key);
+        return chosen is null
+            ? null
+            : new ChosenWorker(services.GetRequiredService<RemoteWorkers>().Of(chosen.Key), chosen.GetId());
     }
 }

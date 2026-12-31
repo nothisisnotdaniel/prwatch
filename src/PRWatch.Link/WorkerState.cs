@@ -22,6 +22,10 @@ internal sealed record WorkerState
     /// <summary>True when a tap from this machine's own page needs Face ID (one from a page server elsewhere always
     /// does) and when a settings change needs it from any page.</summary>
     public required bool FaceId { get; init; }
+
+    /// <summary>What a tap is signed with while the worker is away; <c>null</c> when none can be signed and on
+    /// Windows.</summary>
+    public required WaitingSetup? WaitingSetup { get; init; }
 }
 
 /// <summary>One <see cref="FactoryInfo"/> per kind of <see cref="RootKinds"/>, read from that kind's root by the

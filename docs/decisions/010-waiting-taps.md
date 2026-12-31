@@ -1,6 +1,6 @@
 # 010 Taps wait at most 24 hours and run at most once
 
-Status: accepted
+Status: done
 From: PRWatch #122, 2026-12-28
 
 ## Context

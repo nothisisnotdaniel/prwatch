@@ -34,142 +34,18 @@ internal static class RequestWriter
 
     private static readonly string[] SignedKeys = ["action", "headSha", "consent", "issuedAt", "nonce", "mac"];
 
-    private static readonly string[] BaseKeys = ["root", "project", "number", "headSha"];
-
-    private static readonly string[] ReviewKeys = ["root", "project", "number", "headSha", "consent"];
-
-    /// <summary>The key of the signature, in a tap and in a settings change (<see cref="SettingsBody"/>).</summary>
-    public const string FaceIdKey = "faceId";
-
-    private static readonly string[] FaceIdKeys =
-        ["challenge", "credentialId", "authenticatorData", "clientDataJson", "signature"];
-
-    /// <summary>The request in <paramref name="body"/> when it keeps every rule for <paramref name="action"/>, else
-    /// <c>null</c>: a JSON object of at most <see cref="MaxBodyBytes"/> with only the allowed keys (each once), a
-    /// <c>root</c> that is a kind of <see cref="RootKinds"/> for which <paramref name="projectsOf"/> gives a list
-    /// (a configured root), a project in that root's list only, an integer number from 1 to
-    /// <see cref="PrRules.MaxNumber"/>, a 40-hex head and, for <c>review</c> only, a bool <c>consent</c>. Any body may
-    /// have a <c>faceId</c> of the right form, given in <paramref name="faceId"/>; whether it is a good signature is
-    /// <see cref="TapChecks"/>'s question.</summary>
-    public static PrRequest? Parse(string action, byte[] body,
-        Func<string, IReadOnlyCollection<string>?> projectsOf, out TapFaceId? faceId)
+    /// <summary>The tap in <paramref name="body"/> when it has the form of <see cref="TapBody"/> for
+    /// <paramref name="action"/>, <paramref name="projectsOf"/> gives a list for its root (a configured root) and the
+    /// project is in that list, else <c>null</c>. Whether its signature is good is <see cref="TapChecks"/>'s
+    /// question.</summary>
+    public static TapBody? Parse(string action, byte[] body, Func<string, IReadOnlyCollection<string>?> projectsOf)
     {
-        faceId = null;
-        ArgumentNullException.ThrowIfNull(action);
-        ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(projectsOf);
-        if (!PrRules.Requests.Contains(action, StringComparer.Ordinal) || body.Length > MaxBodyBytes)
-        {
-            return null;
-        }
-
-        bool review = action == Review;
-        string[] allowed = review ? ReviewKeys : BaseKeys;
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(body);
-            JsonElement top = document.RootElement;
-            if (top.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            HashSet<string> seen = new(StringComparer.Ordinal);
-            foreach (JsonProperty property in top.EnumerateObject())
-            {
-                if ((property.Name != FaceIdKey && !allowed.Contains(property.Name, StringComparer.Ordinal))
-                    || !seen.Add(property.Name))
-                {
-                    return null;
-                }
-            }
-
-            if (!top.TryGetProperty("root", out JsonElement rootValue)
-                || rootValue.ValueKind != JsonValueKind.String
-                || rootValue.GetString() is not { } root
-                || !RootKinds.IsKind(root)
-                || projectsOf(root) is not { } projects
-                || !top.TryGetProperty("project", out JsonElement projectValue)
-                || projectValue.ValueKind != JsonValueKind.String
-                || projectValue.GetString() is not { } project
-                || !PrRules.IsProjectName(project)
-                || !projects.Contains(project, StringComparer.Ordinal)
-                || !top.TryGetProperty("number", out JsonElement numberValue)
-                || numberValue.ValueKind != JsonValueKind.Number
-                || !numberValue.TryGetInt32(out int number)
-                || !PrRules.IsNumber(number)
-                || !top.TryGetProperty("headSha", out JsonElement shaValue)
-                || shaValue.ValueKind != JsonValueKind.String
-                || shaValue.GetString() is not { } headSha
-                || !PrRules.IsSha(headSha))
-            {
-                return null;
-            }
-
-            bool consent = false;
-            if (review)
-            {
-                if (!top.TryGetProperty("consent", out JsonElement consentValue)
-                    || consentValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                {
-                    return null;
-                }
-
-                consent = consentValue.GetBoolean();
-            }
-
-            if (top.TryGetProperty(FaceIdKey, out JsonElement signed))
-            {
-                faceId = ReadFaceId(signed);
-                if (faceId is null)
-                {
-                    return null;
-                }
-            }
-
-            return new PrRequest(root, action, project, number, headSha, consent);
-        }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
-        {
-            // InvalidOperationException: a name or text that is no valid UTF-16 ("\ud800").
-            return null;
-        }
-    }
-
-    /// <summary>An object with exactly the five keys, each once and a base64url text; else <c>null</c>.</summary>
-    public static TapFaceId? ReadFaceId(JsonElement value)
-    {
-        if (value.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        Dictionary<string, string> texts = new(StringComparer.Ordinal);
-        foreach (JsonProperty property in value.EnumerateObject())
-        {
-            if (!FaceIdKeys.Contains(property.Name, StringComparer.Ordinal)
-                || property.Value.ValueKind != JsonValueKind.String
-                || property.Value.GetString() is not { } text
-                || PasskeyRules.Bytes(text) is null
-                || !texts.TryAdd(property.Name, text))
-            {
-                return null;
-            }
-        }
-
-        if (texts.Count != FaceIdKeys.Length || !PasskeyRules.IsCredentialId(texts["credentialId"]))
-        {
-            return null;
-        }
-
-        return new TapFaceId
-        {
-            Challenge = texts["challenge"],
-            CredentialId = texts["credentialId"],
-            AuthenticatorData = texts["authenticatorData"],
-            ClientDataJson = texts["clientDataJson"],
-            Signature = texts["signature"],
-        };
+        return TapBody.Read(action, body) is { } tap
+            && projectsOf(tap.Request.Root) is { } projects
+            && projects.Contains(tap.Request.Project, StringComparer.Ordinal)
+            ? tap
+            : null;
     }
 
     /// <summary>The file's bytes: exactly <c>{"action","headSha","consent"}</c>.</summary>

@@ -55,7 +55,7 @@ public sealed partial class UpdatesWebAppTests
         string app = await Fetch("/app.js");
         string row = WebAppTests.Body(app, "function prRow(pr)");
         int from = row.IndexOf("if (showsWaiting(pr))", StringComparison.Ordinal);
-        int to = row.IndexOf("const actions =", StringComparison.Ordinal);
+        int to = row.IndexOf("const kept =", StringComparison.Ordinal);
         string script = Declarations(app, "const ExpiredTaps =", "function textFor(map, code, fallback)")
             + "const Fallback = 'fallback', RequestUnused = 'unused', Requests = {}, Waitings = {}, Texts = {};\n"
             + "const waitingText = pr => pr.waiting;\n"

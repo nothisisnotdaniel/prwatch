@@ -24,6 +24,9 @@ internal static class PasskeyRules
     /// <summary>The first line of the text that a tap's signature covers.</summary>
     private const string TapContext = "PRWatch tap 1";
 
+    /// <summary>The first line of the text that a waiting tap's signature covers.</summary>
+    private const string WaitingTapContext = "PRWatch waiting tap 1";
+
     /// <summary>The first line of the text that a settings change's signature covers.</summary>
     private const string SettingsContext = "PRWatch settings 1";
 
@@ -90,6 +93,20 @@ internal static class PasskeyRules
             challenge)));
     }
 
+    /// <summary>The same for a waiting tap, whose <c>tappedAt</c> and <c>id</c> stand in for the challenge that an
+    /// absent worker can't give out. Its first line differs from a live tap's, so neither signature fits the other.
+    /// <c>app.js</c> has the same.</summary>
+    public static byte[] WaitingTapHash(PrRequest request, Guid machine, WaitingMark waiting)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(waiting);
+        string action = request.Consent ? PrActions.Consent : request.Action;
+        return SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', WaitingTapContext, action,
+            machine.ToString("D"), request.Root, request.Project,
+            request.Number.ToString(CultureInfo.InvariantCulture), request.HeadSha,
+            WaitingMark.TimeText(waiting.TappedAt), waiting.Id)));
+    }
+
     /// <summary>SHA-256 of the text that stands for one settings change: the bytes of its JSON text
     /// (<paramref name="change"/>), as their own hash, on which machine and for which challenge. Its first line differs
     /// from a tap's, so neither signature fits the other. <c>app.js</c> has the same.</summary>
@@ -102,9 +119,9 @@ internal static class PasskeyRules
     }
 
     /// <summary>True when <paramref name="faceId"/> is the signature of <paramref name="signedHash"/> (<see
-    /// cref="TapHash"/> or <see cref="SettingsHash"/>), made at <paramref name="address"/> by a verified user with the
-    /// passkey of <paramref name="publicKey"/>. A counter of 0 and the backup flags are fine: synced passkeys have
-    /// both.</summary>
+    /// cref="TapHash"/>, <see cref="WaitingTapHash"/> or <see cref="SettingsHash"/>), made at <paramref
+    /// name="address"/> by a verified user with the passkey of <paramref name="publicKey"/>. A counter of 0 and the
+    /// backup flags are fine: synced passkeys have both.</summary>
     public static bool IsSigned(TapFaceId faceId, byte[] signedHash, PageAddress address, string publicKey)
     {
         ArgumentNullException.ThrowIfNull(faceId);

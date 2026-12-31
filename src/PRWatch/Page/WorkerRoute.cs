@@ -27,12 +27,12 @@ internal static class WorkerRoute
         string host = "127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture);
         routes.App.UseWebSockets();
         routes.App.MapGet(LinkProtocol.Route, (HttpContext context, WorkerConnection connection,
-            IHostApplicationLifetime lifetime) => Connect(context, connection, host, version,
-                lifetime.ApplicationStopping));
+            WaitingTaps waiting, IHostApplicationLifetime lifetime) => Connect(context, connection, waiting, host,
+                version, lifetime.ApplicationStopping));
     }
 
-    private static async Task Connect(HttpContext context, WorkerConnection connection, string host, string version,
-        CancellationToken stopping)
+    private static async Task Connect(HttpContext context, WorkerConnection connection, WaitingTaps waiting,
+        string host, string version, CancellationToken stopping)
     {
         if (context.Request.Headers.ContainsKey("Origin") || context.Request.Host.Value != host)
         {
@@ -61,7 +61,18 @@ internal static class WorkerRoute
         try
         {
             using WebSocket socket = await context.WebSockets.AcceptWebSocketAsync();
-            await connection.RunAsync(socket, stopping);
+            using CancellationTokenSource ended = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+            Task calls = connection.RunAsync(socket, stopping);
+            Task sending = waiting.SendAsync(null, connection, ended.Token);
+            try
+            {
+                await calls;
+            }
+            finally
+            {
+                await ended.CancelAsync();
+                await sending;
+            }
         }
         finally
         {
