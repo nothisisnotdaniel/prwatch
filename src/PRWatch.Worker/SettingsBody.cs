@@ -22,7 +22,7 @@ internal sealed record SettingsBody(byte[] Change, TapFaceId? FaceId, bool IsSwi
         using JsonDocument document = JsonDocument.Parse(body);
         JsonElement top = document.RootElement;
         if (top.ValueKind != JsonValueKind.Object
-            || !top.TryGetProperty(RequestWriter.FaceIdKey, out JsonElement signed))
+            || !top.TryGetProperty(TapBody.FaceIdKey, out JsonElement signed))
         {
             return new SettingsBody(body, null, SettingsRules.IsSwitchOff(top));
         }
@@ -32,7 +32,7 @@ internal sealed record SettingsBody(byte[] Change, TapFaceId? FaceId, bool IsSwi
             return top.EnumerateObject().Count() == 2
                 && top.TryGetProperty(ChangeKey, out JsonElement change)
                 && change.ValueKind == JsonValueKind.String
-                && RequestWriter.ReadFaceId(signed) is { } faceId
+                && TapBody.ReadFaceId(signed) is { } faceId
                 ? new SettingsBody(Encoding.UTF8.GetBytes(change.GetString()!), faceId, IsSwitchOff: false)
                 : null;
         }

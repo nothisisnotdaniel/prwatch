@@ -14,7 +14,13 @@ internal sealed record KnownWorker
     /// method, so that it doesn't get into the file.</summary>
     public string GetId()
     {
-        return Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(Key)));
+        return IdOf(Key);
+    }
+
+    /// <summary>The <see cref="GetId"/> of the worker with the public key <paramref name="key"/>.</summary>
+    public static string IdOf(string key)
+    {
+        return Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(key)));
     }
 }
 

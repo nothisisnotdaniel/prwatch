@@ -520,7 +520,8 @@ public sealed class FaceIdSettingsTests : IDisposable
     private WorkerLink NewLink(HostSystem? system = null)
     {
         return new WorkerLink(rig.Settings, rig.Status, rig.Ledger, updateLock, rig.Watcher, rig.Clock,
-            new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure), system);
+            new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure),
+            new UsedTaps(rig.DataFolder, rig.Clock), system);
     }
 
     private void Restart()

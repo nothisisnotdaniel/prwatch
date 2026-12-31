@@ -84,6 +84,31 @@ internal sealed class TapChecks
             (machine, challenge) => PasskeyRules.TapHash(request, machine, challenge));
     }
 
+    /// <summary>The same for a waiting tap. No challenge was given out for it: the signature must name the tap's
+    /// <c>id</c> in its place. How old the tap is and whether it counted already are <see cref="WorkerLink"/>'s
+    /// questions.</summary>
+    public string? WaitingRefusal(PrRequest request, TapFaceId? faceId, WaitingMark waiting, TapOrigin origin)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(waiting);
+        return Refusal(faceId, origin == TapOrigin.Local,
+            (machine, _) => PasskeyRules.WaitingTapHash(request, machine, waiting), waiting.Id);
+    }
+
+    /// <summary>What a tap is signed with while this worker is away, or <c>null</c> when none can be signed
+    /// now.</summary>
+    public WaitingSetup? WaitingSetup()
+    {
+        return Find(out Setup setup) is null
+            ? new WaitingSetup
+            {
+                Address = setup.Address.Text,
+                Machine = setup.Machine,
+                Credentials = [.. setup.Devices.Select(device => device.CredentialId)],
+            }
+            : null;
+    }
+
     /// <summary>The same for a settings change, given as the bytes of its JSON text. A signature is needed from every
     /// page once a device was registered. Before that, what an unsigned change may hold is <see cref="WorkerLink"/>'s
     /// question.</summary>
@@ -97,9 +122,11 @@ internal sealed class TapChecks
     /// <param name="faceId">The signature, or <c>null</c>.</param>
     /// <param name="freeBeforeDevice">True when no signature is needed until a device was registered.</param>
     /// <param name="hashOf">The hash that must be signed, for the machine's GUID and the challenge.</param>
-    private string? Refusal(TapFaceId? faceId, bool freeBeforeDevice, Func<Guid, string, byte[]> hashOf)
+    /// <param name="waitingId">A waiting tap's <c>id</c>, else <c>null</c>.</param>
+    private string? Refusal(TapFaceId? faceId, bool freeBeforeDevice, Func<Guid, string, byte[]> hashOf,
+        string? waitingId = null)
     {
-        bool isFresh = faceId is not null && Take(faceId.Challenge);
+        bool isFresh = waitingId is not null || (faceId is not null && Take(faceId.Challenge));
         files.KeepFaceId();
         if (faceId is null && freeBeforeDevice && !files.NeedsFaceId())
         {
@@ -119,6 +146,11 @@ internal sealed class TapChecks
         if (!isFresh)
         {
             return RequestErrors.FaceIdExpired;
+        }
+
+        if (waitingId is not null && faceId.Challenge != waitingId)
+        {
+            return RequestErrors.FaceIdRefused;
         }
 
         Device? device = setup.Devices.FirstOrDefault(item => item.CredentialId == faceId.CredentialId);

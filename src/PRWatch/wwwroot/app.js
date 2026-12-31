@@ -14,6 +14,8 @@ const ReviewRoute = "/api/prs/review";
 const MergeRoute = "/api/prs/merge";
 const CancelRoute = "/api/prs/cancel";
 const ChallengeRoute = "/api/prs/challenge";
+// The taps that the page server keeps for a worker that is away (docs/waiting-taps.md), read-only.
+const WaitingTapsRoute = "/api/waiting-taps";
 const LimitsRoute = "/api/limits";
 // RoomKit's update routes (GET the settings, POST a change; RoomKit alone writes settings.json) and PRWatch's
 // read-only route for the updater's last result and last check.
@@ -79,6 +81,7 @@ const Texts = {
   watchOn: "Watch pull requests on ",
   save: "Save settings",
   saveOf: "Save settings of ",
+  keptTaps: "Your taps without a loaded pull request",
   noPrs: "No open pull requests.",
   brakeOff: "Brake: off, reviews can start.",
   brakeHolding: "Brake holding: ",
@@ -195,7 +198,8 @@ const UpdateIntervals = [30, 60, 120, 360, 720];
 const UpdateVersion = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
 const UpdateTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
-// A tap or settings change while no review worker is connected: PRWatch drops it and never sends it later.
+// A Cancel, a settings change or a tap signed for a worker that then went away: PRWatch drops it and never sends it
+// later. Only a waiting tap is kept (docs/waiting-taps.md).
 const WorkerNotRunning = "Not sent: the review worker isn't running. Try again in a moment.";
 
 // The same for a worker on another machine: PRWatch starts none, and it may run and only be cut off.
@@ -224,6 +228,7 @@ const TapTexts = {
   notConfirmed: "Nothing was sent: the tap wasn't confirmed with Face ID or Touch ID. Tap again.",
   failed: "Nothing was sent: this device couldn't confirm the tap with Face ID or Touch ID. Tap again.",
   noAnswer: "Nothing was sent: the review worker didn't answer. Tap again.",
+  away: "Nothing was sent: the review worker isn't connected, and a Cancel tap doesn't wait for it. Tap again when it is back.",
 };
 
 // The same for a settings change.
@@ -233,6 +238,7 @@ const SettingsTapTexts = {
   notConfirmed: "Nothing was saved: the change wasn't confirmed with Face ID or Touch ID. Try again.",
   failed: "Nothing was saved: this device couldn't confirm the change with Face ID or Touch ID. Try again.",
   noAnswer: "Nothing was saved: the review worker didn't answer. Try again.",
+  away: "Nothing was saved: the review worker isn't connected, and changes don't wait for it. Try again when it is back.",
 };
 
 // The fixed texts of the request routes' error codes (POST /api/prs/challenge, review, merge, cancel).
@@ -257,7 +263,52 @@ const RequestErrors = {
   worker_required: WorkerRequired,
   unknown_worker: UnknownWorker,
   worker_no_answer: "The review worker didn't answer. Check the pull request before you tap again.",
+  tap_used: "This tap reached the review worker before, and a tap never counts twice. It may have started: check the pull request before you tap again.",
+  tap_expired: "Not sent: this tap was more than 24 hours old. Tap again if you still want it.",
+  tap_clock: "Not kept: the clocks of this device and of PRWatch's machine differ by more than 5 minutes. Correct them, then tap again.",
+  not_yet: "Not sent: the review worker hasn't checked GitHub since this tap. Tap again.",
+  tap_replaced: "Not sent: you tapped this pull request again after this tap.",
+  used_taps_unusable: "Not sent: the worker's machine can't use its list of used taps (used-taps.json in PRWatch's data folder). Correct or delete that file there, then tap again.",
+  tap_waiting: "Not kept: a tap for this pull request is waiting already.",
+  too_many_waiting: "Not kept: too many taps are kept already. Try again when the review worker is back.",
+  not_saved: "Not kept: PRWatch couldn't save this tap in waiting-taps.json, in its data folder on the page server. Check that file, then tap again.",
 };
+
+// The names of the taps that can wait, by action.
+const WaitingNames = {
+  review: "Review",
+  consent: "Consent",
+  merge: "Merge",
+};
+
+// Why a waiting tap ended without starting anything, by the worker's code (GET /api/waiting-taps error). tap_used isn't
+// here: that tap may have started, and only its answer was lost (UsedTap).
+const EndedTaps = {
+  invalid_request: "the worker's machine couldn't take it. Check the factory roots in the settings.",
+  root_not_ready: "PRWatch does not start reviews of this root yet.",
+  unknown_pr: "the pull request is no longer open.",
+  stale_request: "the pull request got a new push. Check the new head, then tap again.",
+  base_refused: "PRWatch does not review pull requests into this branch.",
+  write_failed: "the worker's machine couldn't save the request. Tap again.",
+  devices_unreadable: "the worker's machine can't read its list of devices (devices.json), so it couldn't check Face ID. Correct or delete that file there, then register your devices again.",
+  no_address: "the worker's machine doesn't know this page's address, so it couldn't check Face ID. Run `" + AddressCommand + "` in PRWatch's repo folder on that machine, then tap again.",
+  face_id_no_device: "no device is registered for this page's address any more. Register one in Settings, under \"Face ID\", then tap again.",
+  machine_id_unusable: "the file machine-id in PRWatch's data folder on the worker's machine can't be used. Correct or delete it there, then tap again.",
+  face_id_required: "taps on this machine need Face ID or Touch ID. Tap again.",
+  face_id_expired: "the confirmation with Face ID was too old or used already. Tap again.",
+  face_id_refused: "the worker's machine didn't accept the confirmation with Face ID. Tap again.",
+  key_not_private: "the Game Factory's signing key or its folder has the wrong owner or permissions. Make both your own, with mode 600 for the key file and 700 for its folder. Then tap again.",
+  key_invalid: "the Game Factory's signing key couldn't be read or isn't valid. Tap again. If that doesn't help, create the key again.",
+  not_on_windows: "reviews and actions don't work on Windows yet.",
+  tap_clock: "its time was more than 5 minutes ahead of the clock of the worker's machine. Correct the clocks, then tap again.",
+  tap_replaced: "you tapped this pull request again after it.",
+  used_taps_unusable: "the worker's machine can't use its list of used taps (used-taps.json in PRWatch's data folder). Correct or delete that file there, then tap again.",
+};
+const UsedTap = "reached the review worker before, and a tap never counts twice. It may have started: check the pull request before you tap again.";
+const EndedFallback = "the worker's machine refused it. Tap again if you still want it.";
+
+// Shown instead of the waiting taps when the page server can't use their file.
+const WaitingUnreadable = "PRWatch can't use its list of waiting taps (waiting-taps.json in its data folder on the page server), so it shows and sends none. Correct or delete that file there.";
 
 // The fixed texts of the settings route's error codes.
 const SettingsErrors = {
@@ -575,11 +626,13 @@ let updateSettingsFailed = false;
 
 // One machine: its id and name, its last loaded settings (settingsFailure says why there are none), the PR the user just
 // tapped (sent) and how its loads went. settingsFaceId says whether a settings change needs Face ID, and switching that
-// one of its switch is on the way. nodes is null for the only machine, which uses the page's own elements.
+// one of its switch is on the way. prsBody is its last loaded PR list, and waitingTaps are the taps kept for it
+// (waitingError says why they can't be told). nodes is null for the only machine, which uses the page's own elements.
 function newMachine(id) {
   return { id: id, name: "", nodes: null, block: null, settings: null, settingsFailure: "", sent: null, noData: false,
     connected: false, missing: false, unlisted: false, relisted: false, loading: false, again: false,
-    devices: null, devicesLoading: false, settingsFaceId: false, switching: false };
+    devices: null, devicesLoading: false, settingsFaceId: false, switching: false,
+    prsBody: null, waitingTaps: [], waitingError: "" };
 }
 
 function several() {
@@ -1543,7 +1596,19 @@ function clearSentIfDone(machine, prs) {
   }
 }
 
-async function tap(action, pr, faceId) {
+// True while no worker of machine is connected, as its last load said.
+function isAway(machine) {
+  return machine.missing || (remoteWorker && !machine.connected);
+}
+
+// What makes a tap a waiting one: a random id, by which it counts once, and the time of the tap.
+function newWaiting() {
+  return { id: toBase64Url(crypto.getRandomValues(new Uint8Array(32))), tappedAt: new Date(Date.now()).toISOString() };
+}
+
+// Sends a tap: a live one, or with waiting one that PRWatch keeps while the worker is away. A live tap without Face ID
+// that finds no worker is sent again as a waiting one; a Cancel never waits.
+async function tap(action, pr, faceId, waiting) {
   const machine = pr.machine;
   showMessage("machines-error", "");
   showPart(machine, "request-error", "");
@@ -1556,9 +1621,19 @@ async function tap(action, pr, faceId) {
   if (faceId) {
     body.faceId = faceId;
   }
+  if (waiting) {
+    body.waiting = waiting;
+  }
   let response;
+  let answer;
   try {
     response = await sendRequest(action, body, machine);
+    answer = await readJson(response);
+    if (!response.ok && answer && answer.error === "worker_not_running" && !faceId && !waiting && action !== "cancel") {
+      body.waiting = newWaiting();
+      response = await sendRequest(action, body, machine);
+      answer = await readJson(response);
+    }
   } catch {
     if (!tokenViewShown()) {
       showPart(machine, "request-error", NetworkError);
@@ -1566,9 +1641,8 @@ async function tap(action, pr, faceId) {
     return;
   }
   if (!response.ok) {
-    const error = await readJson(response);
-    showPart(machine, "request-error", refusalText(textFor(RequestErrors, error && error.error, ErrorFallback)));
-  } else {
+    showPart(machine, "request-error", refusalText(textFor(RequestErrors, answer && answer.error, ErrorFallback)));
+  } else if (!answer || answer.waiting !== true) {
     machine.sent = { root: pr.root, project: pr.project, number: pr.number, headSha: pr.headSha };
   }
   machine.again = true;
@@ -1578,6 +1652,13 @@ async function tap(action, pr, faceId) {
 // The hash that stands for this tap, from the tapped row's values; PasskeyRules.TapHash has the same.
 async function tapHash(action, pr, machineId, challenge) {
   const text = ["PRWatch tap 1", action, machineId, pr.root, pr.project, String(pr.number), pr.headSha, challenge];
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text.join("\n"))));
+}
+
+// The hash that stands for this waiting tap; PasskeyRules.WaitingTapHash has the same.
+async function waitingTapHash(action, pr, machineId, waiting) {
+  const text = ["PRWatch waiting tap 1", action, machineId, pr.root, pr.project, String(pr.number), pr.headSha,
+    waiting.tappedAt, waiting.id];
   return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text.join("\n"))));
 }
 
@@ -1592,9 +1673,11 @@ async function settingsHash(change, machineId, challenge) {
 
 // Has the device sign what hashOf gives for machine's id and challenge: { faceId } for the body, or { error } (from
 // texts or errors) when nothing can be sent. refused marks an answer of the machine, after which the page loads again.
+// While the worker is away there is no challenge: waitingHashOf then gives what to sign for a new { id, tappedAt },
+// which comes back as waiting; without waitingHashOf nothing is signed.
 // Unlike createPasskey it awaits the challenge before Face ID. That is deliberate (the hash it signs holds the
 // challenge; tried in spike #133), so neither of the two is a bug.
-async function signWith(machine, hashOf, texts, errors) {
+async function signWith(machine, hashOf, texts, errors, waitingHashOf) {
   let response;
   let challenge;
   try {
@@ -1607,6 +1690,10 @@ async function signWith(machine, hashOf, texts, errors) {
     const code = challenge && challenge.error;
     return { refused: true, error: code === "worker_no_answer" ? texts.noAnswer
       : refusalText(textFor(errors, code, ErrorFallback)) };
+  }
+  const waiting = challenge && challenge.waiting === true ? newWaiting() : null;
+  if (waiting !== null && !waitingHashOf) {
+    return { refused: true, error: texts.away };
   }
   if (!challenge || typeof challenge.address !== "string" || !PageAddress.test(challenge.address)) {
     return { error: texts.failed };
@@ -1621,13 +1708,14 @@ async function signWith(machine, hashOf, texts, errors) {
   try {
     const credential = await navigator.credentials.get({ publicKey: {
       rpId: location.hostname,
-      challenge: await hashOf(challenge.machine, challenge.challenge),
+      challenge: waiting === null ? await hashOf(challenge.machine, challenge.challenge)
+        : await waitingHashOf(challenge.machine, waiting),
       allowCredentials: challenge.credentials.map(id => ({ type: "public-key", id: fromBase64Url(id) })),
       userVerification: "required",
       timeout: RegisterSeconds * 1000,
     } });
-    return { faceId: {
-      challenge: challenge.challenge,
+    return { waiting: waiting, faceId: {
+      challenge: waiting === null ? challenge.challenge : waiting.id,
       credentialId: toBase64Url(credential.rawId),
       authenticatorData: toBase64Url(credential.response.authenticatorData),
       clientDataJson: toBase64Url(credential.response.clientDataJSON),
@@ -1691,9 +1779,9 @@ function confirmTap(action, pr, button) {
     showMessage("machines-error", "");
     showPart(machine, "request-error", "");
     const signed = await signWith(machine, (id, challenge) => tapHash(action, pr, id, challenge), TapTexts,
-      RequestErrors);
+      RequestErrors, action === "cancel" ? null : (id, waiting) => waitingTapHash(action, pr, id, waiting));
     if (signed.faceId) {
-      await tap(action, pr, signed.faceId);
+      await tap(action, pr, signed.faceId, signed.waiting);
       return;
     }
     showPart(machine, "request-error", signed.error);
@@ -1936,6 +2024,54 @@ function baseRefusedText(pr) {
   return BaseRefusedProject;
 }
 
+// The kept tap of this pull request, or undefined.
+function waitingTapOf(pr) {
+  return pr.machine.waitingTaps.find(one => one.root === pr.root && one.project === pr.project
+    && one.number === pr.number);
+}
+
+// What became of a tap kept for machine: it waits (for the worker, or for its next good poll), it expired, or why the
+// worker refused it.
+function waitingTapText(machine, one) {
+  const name = `Your ${WaitingNames[one.action]} tap for commit ${shortSha(one.commit)}`;
+  if (one.state === "waiting") {
+    const until = formatUntil(one.expiresAt);
+    const end = until ? " until " + until : "";
+    return isAway(machine)
+      ? `${name} is waiting for the review worker${end}.`
+      : `${name} is waiting${end}. It counts after the next successful check of GitHub, while PRWatch is on.`;
+  }
+  if (one.state === "expired") {
+    return `${name} expired after 24 hours. Tap again if you still want it.`;
+  }
+  if (one.error === "tap_used") {
+    return `${name} ${UsedTap}`;
+  }
+  return `${name} didn't start anything: ${textFor(EndedTaps, one.error, EndedFallback)}`;
+}
+
+// The kept taps whose pull request has no row, as after a restart of the page server, or null without one.
+function tapsWithoutRow(machine, prs) {
+  const lost = machine.waitingTaps.filter(one => !prs.some(pr => waitingTapOf(pr) === one));
+  if (lost.length === 0) {
+    return null;
+  }
+  const section = element("section", "pr-project");
+  const heading = element("h2", "", Texts.keptTaps);
+  if (machine.nodes !== null) {
+    heading.ariaLevel = InnerLevel;
+  }
+  const list = element("ul", "pr-list");
+  for (const one of lost) {
+    const row = element("li", "pr");
+    row.append(element("p", "pr-head", `${rootLabel(one.root)} · ${capped(one.project, 64)} · #${one.number}`));
+    row.append(element("p", "pr-tap", waitingTapText(machine, one)));
+    list.append(row);
+  }
+  section.append(heading, list);
+  return section;
+}
+
 function prRow(pr) {
   const row = element("li", "pr");
   const head = element("p", "pr-head");
@@ -2012,8 +2148,14 @@ function prRow(pr) {
   } else if (isSent(pr)) {
     row.append(element("p", "pr-sent", Texts.sent));
   }
+  const kept = waitingTapOf(pr);
+  if (kept) {
+    row.append(element("p", "pr-tap", waitingTapText(pr.machine, kept)));
+  }
 
-  const actions = Array.isArray(pr.actions) ? pr.actions : [];
+  // The page server keeps one tap for each pull request while the worker is away, and a Cancel never.
+  const isKept = kept !== undefined && kept.state === "waiting" && isAway(pr.machine);
+  const actions = (Array.isArray(pr.actions) ? pr.actions : []).filter(action => !isKept || action === "cancel");
   if (actions.length > 0) {
     const bar = element("div", "pr-actions");
     for (const action of ["consent", "review", "merge", "cancel"]) {
@@ -2039,7 +2181,17 @@ function renderPrs(machine, body) {
       && typeof pr.headSha === "string" && Sha.test(pr.headSha))
     .map(pr => ({ ...pr, machine: machine, faceId: body.faceId === true }));
   clearSentIfDone(machine, prs);
-  const noActions = Boolean(body) && body.reviewsUnavailable === true;
+  if (machine.waitingError !== "") {
+    list.append(element("p", "error", machine.waitingError));
+  }
+  const lost = tapsWithoutRow(machine, prs);
+  if (lost !== null) {
+    list.append(lost);
+  }
+  if (!body) {
+    return;
+  }
+  const noActions = body.reviewsUnavailable === true;
   if (noActions) {
     list.append(element("p", "no-reviews", NoReviews));
     if (body.gameUnavailable === true) {
@@ -2071,7 +2223,29 @@ function renderPrs(machine, body) {
   }
 }
 
+// The taps that are kept for machine. When they can't be loaded, the last ones stay.
+async function loadWaitingTaps(machine) {
+  let response;
+  try {
+    response = await authFetch(WaitingTapsRoute + workerQuery(machine), { cache: "no-store" });
+  } catch {
+    return;
+  }
+  const body = await readJson(response);
+  if (response.ok && body && Array.isArray(body.taps)) {
+    machine.waitingTaps = body.taps.filter(one => one && rootLabel(one.root) !== null && typeof one.project === "string"
+      && Number.isInteger(one.number) && typeof one.commit === "string" && Sha.test(one.commit)
+      && textFor(WaitingNames, one.action, null) !== null);
+    machine.waitingError = "";
+  } else if (body && body.error === "waiting_unreadable") {
+    machine.waitingTaps = [];
+    machine.waitingError = WaitingUnreadable;
+  }
+}
+
+// The PRs of machine and the taps kept for it. Without a worker the last PRs stay, with the taps as they are now.
 async function loadPrs(machine) {
+  await loadWaitingTaps(machine);
   let response;
   try {
     response = await authFetch(PrsRoute + workerQuery(machine), { cache: "no-store" });
@@ -2080,9 +2254,13 @@ async function loadPrs(machine) {
   }
   if (!response.ok) {
     await noteRefusal(machine, response);
+    if (machine.missing) {
+      renderPrs(machine, machine.prsBody);
+    }
     return false;
   }
   const body = await readJson(response);
+  machine.prsBody = body;
   machine.settingsFaceId = Boolean(body) && body.settingsFaceId === true;
   renderPrs(machine, body);
   return true;
@@ -2516,7 +2694,7 @@ async function loadSettings(machine) {
   if (response.ok && view) {
     showSettings(machine, view);
     // A Save or switch tap refused for the missing worker no longer applies.
-    const missing = [WorkerNotRunning, WorkerAway];
+    const missing = [WorkerNotRunning, WorkerAway, SettingsTapTexts.away];
     if (machine === chosen && missing.includes(document.getElementById("settings-error").textContent)) {
       showMessage("settings-error", "");
     }

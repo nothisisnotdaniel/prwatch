@@ -25,14 +25,18 @@ internal sealed class RemoteWorkers
 
     private readonly TimeProvider time;
 
+    private readonly WaitingTaps waiting;
+
     private readonly Dictionary<string, RemoteMachine> machines = new(StringComparer.Ordinal);
 
     private long connects;
 
-    public RemoteWorkers(TimeProvider time)
+    public RemoteWorkers(TimeProvider time, WaitingTaps waiting)
     {
         ArgumentNullException.ThrowIfNull(time);
+        ArgumentNullException.ThrowIfNull(waiting);
         this.time = time;
+        this.waiting = waiting;
     }
 
     /// <summary>The machine with the public key <paramref name="key"/>. One that was never connected since the start is
@@ -42,7 +46,7 @@ internal sealed class RemoteWorkers
         ArgumentNullException.ThrowIfNull(key);
         lock (gate)
         {
-            return machines.GetValueOrDefault(key) ?? new RemoteMachine(time, NextConnect);
+            return machines.GetValueOrDefault(key) ?? New(key);
         }
     }
 
@@ -56,7 +60,7 @@ internal sealed class RemoteWorkers
         {
             if (!machines.TryGetValue(key, out RemoteMachine? machine))
             {
-                machine = new RemoteMachine(time, NextConnect);
+                machine = New(key);
                 machines.Add(key, machine);
             }
 
@@ -65,7 +69,7 @@ internal sealed class RemoteWorkers
     }
 
     /// <summary>Forgets the machine with <paramref name="key"/>: its connection ends, a handshake that has its place
-    /// too, and its state goes. When it pairs again it starts anew.</summary>
+    /// too, and its state and its waiting taps go. When it pairs again it starts anew.</summary>
     public void Drop(string key)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -76,6 +80,14 @@ internal sealed class RemoteWorkers
                 machine.Drop();
             }
         }
+
+        waiting.Remove(KnownWorker.IdOf(key));
+    }
+
+    private RemoteMachine New(string key)
+    {
+        string id = KnownWorker.IdOf(key);
+        return new RemoteMachine(time, NextConnect, (machine, ended) => waiting.SendAsync(id, machine, ended));
     }
 
     private long NextConnect()
@@ -102,9 +114,9 @@ internal sealed class RemotePlace
 
 /// <summary>The page's <see cref="IWorkerLink"/> to one worker on another machine. A new connection takes the place of
 /// its old one. The worker's state is asked for on connect and every <see cref="StateEvery"/>, and the last answer stays
-/// for the time without a connection. A tap or settings change is never kept: it goes to the connected worker or is
-/// refused.</summary>
-internal sealed class RemoteMachine : IWorkerLink
+/// for the time without a connection. No call is kept: it goes to the connected worker or is refused. The taps that
+/// <see cref="WaitingTaps"/> kept are sent while a worker is connected.</summary>
+internal sealed class RemoteMachine : IWorkerLink, IWaitingSetup
 {
     public static readonly TimeSpan StateEvery = TimeSpan.FromSeconds(60);
 
@@ -115,6 +127,8 @@ internal sealed class RemoteMachine : IWorkerLink
     private readonly TimeProvider time;
 
     private readonly Func<long> nextConnect;
+
+    private readonly Func<RemoteMachine, CancellationToken, Task> sendWaiting;
 
     /// <summary>The newest connection, from its handshake on.</summary>
     private RemotePlace? place;
@@ -130,10 +144,16 @@ internal sealed class RemoteMachine : IWorkerLink
 
     private bool dropped;
 
-    public RemoteMachine(TimeProvider time, Func<long> nextConnect)
+    /// <param name="time">The clock.</param>
+    /// <param name="nextConnect">Gives the number of a new connection.</param>
+    /// <param name="sendWaiting">Sends the machine's waiting taps until the connection ends.</param>
+    public RemoteMachine(TimeProvider time, Func<long> nextConnect,
+        Func<RemoteMachine, CancellationToken, Task> sendWaiting)
     {
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(nextConnect);
+        ArgumentNullException.ThrowIfNull(sendWaiting);
+        this.sendWaiting = sendWaiting;
         connection = new WorkerConnection(time);
         this.time = time;
         this.nextConnect = nextConnect;
@@ -151,6 +171,17 @@ internal sealed class RemoteMachine : IWorkerLink
                     LastConnectedAt = connectedBy is null ? lastConnectedAt : null,
                     HasState = lastState is not null,
                 };
+            }
+        }
+    }
+
+    public WaitingSetup? LastSetup
+    {
+        get
+        {
+            lock (gate)
+            {
+                return lastState?.WaitingSetup;
             }
         }
     }
@@ -279,9 +310,17 @@ internal sealed class RemoteMachine : IWorkerLink
             }
 
             Task asking = KeepAskingAsync(ended.Token);
-            await calls;
-            await ended.CancelAsync();
-            await asking;
+            Task sending = sendWaiting(this, ended.Token);
+            try
+            {
+                await calls;
+            }
+            finally
+            {
+                await ended.CancelAsync();
+                await asking;
+                await sending;
+            }
         }
         finally
         {

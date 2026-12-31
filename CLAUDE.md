@@ -98,7 +98,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     `devices`) and the marker `face-id-required.json` (both; never deleted), all `0600`, with their lock file
     `.prwatch-devices.lock`. For a worker on another machine the worker's own files are also `page-address.json` and
     `worker-key.pem`, the page server's `workers.json` (all `0600`, in a `0700` folder); the page server never writes a
-    state that a worker reported, and no key or pairing code is logged.
+    state that a worker reported, and no key or pairing code is logged. For taps that wait
+    ([Waiting taps](docs/waiting-taps.md)) the page server writes `waiting-taps.json` and the worker `used-taps.json`
+    (both `0600`).
   - **Processes:** PRWatch runs exactly six programs: the page server only the worker (program 5), the worker only
     programs 1 to 4 and 6. Each has a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
@@ -174,7 +176,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). Each Merge, Consent, Review and
     Cancel tap needs a Face ID signature that the worker checks itself: always through a remote page server, on this
     machine's own page once a device was registered, never again the token alone
-    ([Face ID](docs/face-id-devices.md)). Automatic reviews, retries and merges need none. In a `game` root a Merge or
+    ([Face ID](docs/face-id-devices.md)). A Review, Consent or Merge tap made while the worker is away waits at most
+    24 hours, and the worker alone decides whether it counts, at most once ([Waiting taps](docs/waiting-taps.md)).
+    Automatic reviews, retries and merges need none. In a `game` root a Merge or
     Consent is signed with the Game Factory's key, at the user's tap only, never for a retry or an automatic run; a key
     that can't be used refuses the tap. Without a key
     they stay unsigned; requests to a `claude` root always do. Only the worker reads the key: it never reaches the page
@@ -323,6 +327,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - Run dotnet test with NUGET_PACKAGES set to the machine's NuGet package folder; without it two ScriptTests fail for the setup, not the code.
 - In source-text tests of app.js or CSS, strip whitespace before matching (AssertFlat); never pin line breaks or indentation.
 - List every change outside the spec's Scope (such as a CacheVersion bump in room.js) under a 'Beyond the spec' heading in build.md.
+- When you move code to another file, search for constants, usings and helpers that nothing uses any more, and delete
+  them in the same commit.
 
 ## Docs
 - [Limits panel](docs/limits.md): the panel on the main page, its headline order and the `/api/limits` shape.
@@ -347,6 +353,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - [Face ID](docs/face-id-devices.md): which taps and settings changes need it, what is signed and checked, the known
   limit until #157, registering a device per machine (again), the command `devices`, the code, the page's address, the
   files and the routes.
+- [Waiting taps](docs/waiting-taps.md): taps made while the worker is away: what is signed, the order of the worker's
+  checks, the files `waiting-taps.json` and `used-taps.json`, when they are sent, the codes and the known limit.
 - [Signed requests](docs/signed-requests.md): which taps for the Game Factory are signed or refused, the key file and
   its checks, the expiry after 24 hours and the removal of an expired request file.
 - [Signed releases](docs/signing.md): the one-time setup of the certificate, its secrets and `signing-cert.sha1`, what is

@@ -62,6 +62,7 @@ public sealed class WorkerLinkTests
             ReviewsUnavailable = false,
             Devices = null,
             FaceId = false,
+            WaitingSetup = null,
         };
 
         WorkerState back = AssertRoundTrip(state);

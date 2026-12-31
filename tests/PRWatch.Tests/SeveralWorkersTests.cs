@@ -581,19 +581,21 @@ public sealed partial class RemoteWorkerTests
     [NotWindowsFact(SkipReasons.Remote)]
     public async Task Remove_DuringAHandshake_EndsIt()
     {
-        RemoteWorkers workers = new(factory.Clock);
+        RemoteWorkers workers = new(factory.Clock,
+            new WaitingTaps(new WaitingTapsFile(factory.CreateDataFolder()), factory.Clock));
         using FakeSocket socket = new();
-        RemotePlace place = workers.Take("key", socket);
+        string paired = RemoteKeys.PublicText(key);
+        RemotePlace place = workers.Take(paired, socket);
         TaskCompletionSource accepting = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task running = place.Machine.RunAsync(place, () => accepting.Task, CancellationToken.None);
 
-        workers.Drop("key");
+        workers.Drop(paired);
         accepting.SetResult();
 
         await running.WaitAsync(WatcherRig.Bound);
         Assert.Equal(WebSocketState.Aborted, socket.State);
         Assert.False(place.Machine.View.Connected);
-        Assert.False(workers.Of("key").View.Connected);
+        Assert.False(workers.Of(paired).View.Connected);
         await Assert.ThrowsAsync<WorkerLinkException>(place.Machine.GetStateAsync);
     }
 
@@ -846,7 +848,8 @@ public sealed partial class RemoteWorkerTests
     private static WorkerLink Link(WatcherRig rig)
     {
         return new WorkerLink(rig.Settings, rig.Status, rig.Ledger, new UpdateLock(rig.DataFolder), rig.Watcher,
-            rig.Clock, new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure));
+            rig.Clock, new DeviceRequests(rig.DataFolder, "mac", rig.Clock, DeviceRandom.Secure),
+            new UsedTaps(rig.DataFolder, rig.Clock));
     }
 
     private async Task<JsonNode> ChallengeAsync(ECDsa of)

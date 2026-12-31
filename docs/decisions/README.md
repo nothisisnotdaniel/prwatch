@@ -13,7 +13,7 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [007](007-tag-before-review.md) | A machine tags a pull request before it reviews it | accepted | #123 |
 | [008](008-settings-per-machine.md) | Each machine keeps its own settings, off switch and limits | accepted | #123 |
 | [009](009-sign-only-proven-taps.md) | Sign Game Factory requests only for a tap proven to be the user's | accepted | #125 |
-| [010](010-waiting-taps.md) | Taps wait at most 24 hours and run at most once | accepted | #122 |
+| [010](010-waiting-taps.md) | Taps wait at most 24 hours and run at most once | done | #122 |
 | [011](011-paths-only-on-the-mac.md) | Paths change only on the worker's machine | accepted | #114 |
 | [012](012-register-devices-per-machine.md) | Register Face ID devices on each machine | done | #134 |
 | [013](013-allow-synced-passkeys.md) | Allow passkeys that are synced through iCloud | done | #134 |

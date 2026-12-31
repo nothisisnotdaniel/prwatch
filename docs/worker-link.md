@@ -96,7 +96,8 @@ connection.
 
 - `503 {"error":"worker_not_running"}`: no worker is connected, or a question for the state got no answer. It is the
   answer of `GET /api/status`, `/api/prs`, `/api/limits` and `/api/settings`, of the three taps and of a settings
-  change. Nothing was sent, and nothing is kept for later.
+  change. Nothing was sent and nothing is kept for later, except a Review, Consent or Merge tap that the page sends as a
+  [waiting tap](waiting-taps.md).
 - `504 {"error":"worker_no_answer"}`: a tap or a settings change was sent, and the connection ended or 10 s passed
   without an answer. The worker may have carried it out, so the page server never sends it again.
 - The page, `/health`, the update routes and the push routes need no worker.

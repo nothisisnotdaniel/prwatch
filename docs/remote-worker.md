@@ -97,8 +97,10 @@ paired already may pair again, for a new name, without `confirm`. A name that an
 - `workers.json` in its data folder: the names and public keys of paired workers, nothing else (`KnownWorkersFile`, the
   same file rules as above). Only a file that truly isn't there means that none is known. One that can't be read or
   isn't valid means that the workers are unknown, and everything is refused (`workers_unknown`).
-- In memory only: the pairing and each worker's last state, which it asks for on connect and every 60 s. No state, tap
-  or code is written to disk or logged. After a restart there is no data until a worker connects.
+- `waiting-taps.json` in its data folder: the taps for a worker that is away ([Waiting taps](waiting-taps.md)).
+- In memory only: the pairing and each worker's last state, which it asks for on connect and every 60 s. No state or
+  code is written to disk, and no state, tap or code is logged. After a restart there is no data but the waiting taps
+  until a worker connects.
 
 ## The page
 
@@ -112,8 +114,8 @@ paired already may pair again, for a new name, without `confirm`. A name that an
 | `pairing` | `{"name","code","needsConfirm"}` while a pairing runs, else `null` |
 | `workers`, `otherVersionAt` | every paired worker, and a refused other version ([Several machines](several-workers.md)) |
 
-While a worker is away the page shows its last state with that time, and taps and settings changes get
-`503 worker_not_running`.
+While a worker is away the page shows its last state with that time. A Review, Consent or Merge tap then waits for the
+worker ([Waiting taps](waiting-taps.md)); a Cancel tap and a settings change get `503 worker_not_running`.
 
 ## The tests
 

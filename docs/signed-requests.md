@@ -18,8 +18,9 @@ server on this machine once a device was registered. A refusal is a 409 with the
 | Merge, Consent | good | signed |
 | Merge, Consent | there, but not usable | refused: `key_not_private` or `key_invalid` |
 
-- A refused tap changes nothing: no request file, no status, no tap. The page shows a fixed text for each code, without
-  the key's path or content.
+- A refused tap leaves no request file, no status and no tap. Only a [waiting tap](waiting-taps.md) has already saved
+  its `id` in `used-taps.json`, so it never counts later. The page shows a fixed text for each code, without the key's
+  path or content.
 - `PageConnection` takes where a tap came from once for each connection. An unknown origin counts as remote, so it needs
   the Face ID signature, which proves that the tap is the user's.
 - A poll, an automatic run, a retry and a restart write no request file and never read the key.

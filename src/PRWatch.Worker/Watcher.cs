@@ -62,6 +62,13 @@ internal sealed class Watcher : BackgroundService
 
     private long notedSequence;
 
+    /// <summary>The polls and the waiting taps received, counted in the order in which they began.</summary>
+    private long orderSequence;
+
+    /// <summary>By root kind the last good poll: the root it polled and when it began, by
+    /// <see cref="orderSequence"/>. Only in memory, so after a restart a waiting tap needs a new poll.</summary>
+    private readonly Dictionary<string, GoodPoll> goodPolls = new(StringComparer.Ordinal);
+
     private int pollNow;
 
     public Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
@@ -151,6 +158,7 @@ internal sealed class Watcher : BackgroundService
         }
 
         long pollStart = NotedSequence();
+        long began = NextInOrder();
         using PollOutcome outcome = await poll.RunAsync(root, cancellationToken);
         if (outcome.Output is null)
         {
@@ -235,6 +243,11 @@ internal sealed class Watcher : BackgroundService
             };
             return next;
         });
+        lock (notedGate)
+        {
+            goodPolls[kind] = new GoodPoll(root, began);
+        }
+
         RemoveExpiredRequests(kind, root);
         return true;
     }
@@ -651,6 +664,27 @@ internal sealed class Watcher : BackgroundService
             notedSequence++;
             noted[PrRules.RunKey(request.Root, request.Project, request.Number)] =
                 new NotedRequest(request.Action, request.HeadSha, notedSequence);
+        }
+    }
+
+    /// <summary>A number above that of every poll that has begun: the moment when a waiting tap was
+    /// received.</summary>
+    public long NextInOrder()
+    {
+        lock (notedGate)
+        {
+            orderSequence++;
+            return orderSequence;
+        }
+    }
+
+    /// <summary>True when the last good poll of <paramref name="kind"/>, at the folder <paramref name="root"/>, began
+    /// after <paramref name="moment"/> (<see cref="NextInOrder"/>), so that its result, the status, is newer.</summary>
+    public bool HasPolledSince(string kind, string root, long moment)
+    {
+        lock (notedGate)
+        {
+            return goodPolls.TryGetValue(kind, out GoodPoll? last) && last.Root == root && last.Began > moment;
         }
     }
 
@@ -1255,3 +1289,6 @@ internal sealed class Watcher : BackgroundService
 /// <summary>A request noted by <see cref="Watcher.NoteRequest"/>: its action, the head it named and its sequence
 /// number.</summary>
 internal sealed record NotedRequest(string Action, string HeadSha, long Sequence);
+
+/// <summary>A good poll: the root's folder and its place in the order of <see cref="Watcher.NextInOrder"/>.</summary>
+internal sealed record GoodPoll(string Root, long Began);

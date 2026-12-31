@@ -6,7 +6,8 @@ namespace PRWatch.Page;
 
 /// <summary>PRWatch's routes: body caps, HTTP codes, headers and the JSON the web app reads. They get everything from
 /// the worker's state and send every tap and settings change as a command (<see cref="IWorkerLink"/>).
-/// <see cref="WorkerChoice"/> says which worker a request means; it and the clock are all they take.</summary>
+/// <see cref="WorkerChoice"/> says which worker a request means; it, the clock and the taps that wait for a worker
+/// (<see cref="WaitingTaps"/>) are all they take.</summary>
 internal static class PageRoutes
 {
     private const string JsonType = "application/json; charset=utf-8";
@@ -15,8 +16,9 @@ internal static class PageRoutes
     /// <c>GET /api/limits</c> (<see cref="Limits.Build"/> at the clock's time), <c>GET /api/update-result</c>
     /// (<see cref="UpdateInfo.Read"/> on <paramref name="dataFolder"/> at the clock's time; it reads the updater's two
     /// files, never writes), the request routes <c>POST /api/prs/review</c>, <c>/api/prs/merge</c> and
-    /// <c>/api/prs/cancel</c>, and for Face ID <c>POST /api/prs/challenge</c>, <c>GET /api/devices</c> and <c>POST
-    /// /api/devices/start</c> and <c>/api/devices/register</c>, none of which can trust or remove a device.</summary>
+    /// <c>/api/prs/cancel</c>, <c>GET /api/waiting-taps</c>, and for Face ID <c>POST /api/prs/challenge</c>, <c>GET
+    /// /api/devices</c> and <c>POST /api/devices/start</c> and <c>/api/devices/register</c>, none of which can trust or
+    /// remove a device.</summary>
     public static void Map(RoomRoutes routes, string dataFolder)
     {
         ArgumentNullException.ThrowIfNull(routes);
@@ -58,12 +60,20 @@ internal static class PageRoutes
         }));
         routes.App.MapGet(PrWatchApp.UpdateResultRoute, (HttpContext context, TimeProvider time) =>
             Json(context, UpdateInfo.Read(dataFolder, time.GetUtcNow()).ToJsonString(), StatusCodes.Status200OK));
-        routes.MapPost(PrWatchApp.ReviewRoute, (HttpContext context) =>
-            Answer(context, worker => SubmitRequest(context, PrActions.Review, worker)));
-        routes.MapPost(PrWatchApp.MergeRoute, (HttpContext context) =>
-            Answer(context, worker => SubmitRequest(context, PrActions.Merge, worker)));
-        routes.MapPost(PrWatchApp.CancelRoute, (HttpContext context) =>
-            Answer(context, worker => SubmitRequest(context, PrActions.Cancel, worker)));
+        WaitingTaps waiting = routes.App.Services.GetRequiredService<WaitingTaps>();
+        foreach ((string route, string action) in new[]
+        {
+            (PrWatchApp.ReviewRoute, PrActions.Review),
+            (PrWatchApp.MergeRoute, PrActions.Merge),
+            (PrWatchApp.CancelRoute, PrActions.Cancel),
+        })
+        {
+            routes.MapPost(route, (HttpContext context) =>
+                AnswerChosen(context, worker => SubmitRequest(context, action, worker, waiting, isRemote)));
+        }
+
+        routes.App.MapGet(PrWatchApp.WaitingTapsRoute, (Delegate)((HttpContext context) =>
+            AnswerChosen(context, worker => Task.FromResult(ShowWaiting(context, worker, waiting)))));
         routes.MapPost(PrWatchApp.ChallengeRoute, (HttpContext context) =>
             Answer(context, worker => TapChallenge(context, worker)));
         routes.App.MapGet(PrWatchApp.DevicesRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
@@ -83,7 +93,13 @@ internal static class PageRoutes
     /// worker_required</c> or <c>404 unknown_worker</c>, before the body is read. For a call that got no answer from the
     /// worker, <c>503 worker_not_running</c> when nothing was sent and <c>504 worker_no_answer</c> when a tap or settings
     /// change was.</summary>
-    private static async Task<IResult> Answer(HttpContext context, Func<IWorkerLink, Task<IResult>> route)
+    private static Task<IResult> Answer(HttpContext context, Func<IWorkerLink, Task<IResult>> route)
+    {
+        return AnswerChosen(context, worker => route(worker.Link));
+    }
+
+    /// <summary><see cref="Answer"/> for a route that also needs the worker's id.</summary>
+    private static async Task<IResult> AnswerChosen(HttpContext context, Func<ChosenWorker, Task<IResult>> route)
     {
         try
         {
@@ -108,8 +124,9 @@ internal static class PageRoutes
 
     /// <summary>Sends the tap to the worker and answers the accepted request, or the worker's fixed error code with its
     /// HTTP code. A body over the cap is <c>400 invalid_request</c> and is not sent. Only fixed texts go into an error
-    /// response.</summary>
-    private static async Task<IResult> SubmitRequest(HttpContext context, string action, IWorkerLink worker)
+    /// response. A waiting tap goes to <see cref="KeepTap"/> instead.</summary>
+    private static async Task<IResult> SubmitRequest(HttpContext context, string action, ChosenWorker worker,
+        WaitingTaps waiting, bool isRemote)
     {
         byte[]? body = await ReadCapped(context.Request, RequestCommand.MaxBodyBytes);
         if (body is null)
@@ -117,21 +134,80 @@ internal static class PageRoutes
             return RequestError(context, RequestErrors.Invalid);
         }
 
-        RequestAnswer answer = await worker.SubmitRequestAsync(new RequestCommand { Action = action, Body = body });
+        if (TapBody.NamesWaiting(body))
+        {
+            return KeepTap(context, TapBody.Read(action, body), worker.Id, waiting, isRemote);
+        }
+
+        RequestAnswer answer = await worker.Link.SubmitRequestAsync(
+            new RequestCommand { Action = action, Body = body });
         if (answer.Accepted is not { } accepted)
         {
             return RequestError(context, answer.Error);
         }
 
-        JsonObject done = new()
+        waiting.DropEnded(worker.Id, accepted);
+        return Json(context, Done(accepted).ToJsonString(), StatusCodes.Status200OK);
+    }
+
+    private static JsonObject Done(PrRequest request)
+    {
+        return new JsonObject
         {
-            ["root"] = accepted.Root,
-            ["action"] = accepted.Action,
-            ["project"] = accepted.Project,
-            ["number"] = accepted.Number,
-            ["headSha"] = accepted.HeadSha,
+            ["root"] = request.Root,
+            ["action"] = request.Action,
+            ["project"] = request.Project,
+            ["number"] = request.Number,
+            ["headSha"] = request.HeadSha,
         };
-        return Json(context, done.ToJsonString(), StatusCodes.Status200OK);
+    }
+
+    /// <summary>Keeps a waiting tap and answers <c>202</c> with <c>"waiting": true</c>, whether the worker is there or
+    /// not; it sends the tap itself then. A tap that is not kept gets a fixed code.</summary>
+    private static IResult KeepTap(HttpContext context, TapBody? tap, string? worker, WaitingTaps waiting,
+        bool isRemote)
+    {
+        if (tap?.Waiting is not { } mark || (tap.FaceId is { } faceId && faceId.Challenge != mark.Id))
+        {
+            return RequestError(context, RequestErrors.Invalid);
+        }
+
+        if (isRemote && tap.FaceId is null)
+        {
+            return RequestError(context, RequestErrors.FaceIdRequired);
+        }
+
+        if (waiting.Keep(worker, tap) is { } refusal)
+        {
+            return RequestError(context, refusal);
+        }
+
+        JsonObject done = Done(tap.Request);
+        done["waiting"] = true;
+        return Json(context, done.ToJsonString(), StatusCodes.Status202Accepted);
+    }
+
+    /// <summary>The worker's waiting, expired and ended taps, without their signature and id. It asks no
+    /// worker.</summary>
+    private static IResult ShowWaiting(HttpContext context, ChosenWorker worker, WaitingTaps waiting)
+    {
+        return waiting.For(worker.Id) is { } taps
+            ? Json(context, JsonSerializer.Serialize(new
+            {
+                Taps = taps.Select(tap => new
+                {
+                    tap.Root,
+                    tap.Project,
+                    tap.Number,
+                    tap.Action,
+                    tap.Commit,
+                    tap.TappedAt,
+                    ExpiresAt = tap.TappedAt + WaitingMark.Lifetime,
+                    State = tap.Error switch { null => "waiting", RequestErrors.TapExpired => "expired", _ => "ended" },
+                    tap.Error,
+                }),
+            }, PrWatchJson.Options), StatusCodes.Status200OK)
+            : RequestError(context, WaitingErrors.Unreadable);
     }
 
     private static IResult RequestError(HttpContext context, string? code)
@@ -143,10 +219,13 @@ internal static class PageRoutes
                 or RequestErrors.DevicesUnreadable or RequestErrors.NoAddress or RequestErrors.NoDevice
                 or RequestErrors.MachineIdUnusable or RequestErrors.FaceIdRequired or RequestErrors.FaceIdExpired
                 or RequestErrors.FaceIdRefused or RequestErrors.NotOnWindows or RequestErrors.KeyNotPrivate
-                or RequestErrors.KeyInvalid =>
+                or RequestErrors.KeyInvalid or RequestErrors.TapUsed or RequestErrors.TapExpired
+                or RequestErrors.TapClock or RequestErrors.NotYet or RequestErrors.TapReplaced
+                or RequestErrors.UsedTapsUnusable or WaitingErrors.TapWaiting or WaitingErrors.TooMany =>
                 StatusCodes.Status409Conflict,
-            RequestErrors.UnknownPr => StatusCodes.Status404NotFound,
-            RequestErrors.WriteFailed => StatusCodes.Status500InternalServerError,
+            RequestErrors.UnknownPr or WorkerChoice.Unknown => StatusCodes.Status404NotFound,
+            RequestErrors.WriteFailed or WaitingErrors.NotSaved or WaitingErrors.Unreadable =>
+                StatusCodes.Status500InternalServerError,
             _ => throw new InvalidOperationException("The worker's answer has no known error code."),
         };
         return Json(context, new JsonObject { ["error"] = code }.ToJsonString(), status);
@@ -217,11 +296,24 @@ internal static class PageRoutes
     }
 
     /// <summary>Asks the worker for the challenge that one tap or settings change signs, or answers the worker's fixed
-    /// error code. The request needs no body, and none is read.</summary>
+    /// error code. While the worker is away it is what the worker last said a tap is signed with, with
+    /// <c>"waiting": true</c> and no challenge. The request needs no body, and none is read.</summary>
     private static async Task<IResult> TapChallenge(HttpContext context, IWorkerLink worker)
     {
-        DeviceAnswer answer = await worker.RegisterDeviceAsync(
-            new DeviceCommand { Action = DeviceCommand.Tap, Body = [] });
+        DeviceAnswer answer;
+        try
+        {
+            answer = await worker.RegisterDeviceAsync(new DeviceCommand { Action = DeviceCommand.Tap, Body = [] });
+        }
+        catch (WorkerLinkException exception) when (exception.Code == LinkErrors.NotRunning
+            && worker is IWaitingSetup { LastSetup: not null })
+        {
+            WaitingSetup setup = ((IWaitingSetup)worker).LastSetup!;
+            return Json(context, JsonSerializer.Serialize(
+                new { Waiting = true, setup.Address, setup.Machine, setup.Credentials }, PrWatchJson.Options),
+                StatusCodes.Status200OK);
+        }
+
         return answer is { Error: null, Tap: { } challenge }
             ? Json(context, JsonSerializer.Serialize(challenge, PrWatchJson.Options), StatusCodes.Status200OK)
             : DeviceError(context, answer.Error);
