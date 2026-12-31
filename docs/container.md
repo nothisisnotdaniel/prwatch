@@ -25,7 +25,9 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges --network
 `/data` is the only place it writes to. The folder must belong to user 1654 and have mode `0700`; the page makes its
 access token there at the first start. .NET's diagnostics are off, because they would need a writable `/tmp`.
 
-Check a download before you load it: `gh attestation verify <file> --repo nothisisnotdaniel/prwatch`.
+Check a download before you load it: `gh attestation verify <file> --repo nothisisnotdaniel/prwatch --source-ref
+refs/heads/main` for a release. For a prerelease it is `--source-ref refs/heads/develop`. Without `--source-ref` a
+prerelease's file passes as a release's too.
 
 ## How it is checked
 
@@ -36,8 +38,10 @@ Two jobs of `release.yml` build it on separate arm64 Linux machines, with read p
    layer. `.github/scripts/container-image.py pack` then writes the file in one fixed form.
 2. `linux-verify` builds it again and compares its own file with the downloaded one (`container-image.py compare`).
    The platform, the settings of the image and the base layers must be the same. The layer above them goes through
-   `compare-release.py`, as the Mac file does, and its owners and attributes must match too. Only times may differ. A
-   file anywhere else in the image, or anything else in the downloaded file, fails.
+   `compare-release.py`, as the Mac file does. Before that, the script reads the layer's raw headers itself: it refuses
+   every form that Docker could read in another way than Python, such as a global header or a GNU long name. The raw
+   headers, with names, sizes, modes, owners and attributes, must match too. Only times may differ. A file anywhere else
+   in the image, or anything else in the downloaded file, fails.
 3. Only then does it start the downloaded file (`.github/scripts/check-container.sh`): read-only, as the ordinary
    user, without capabilities, with a new data folder and a placeholder host. `GET /health` must answer 200 with
    exactly the release's version within 60 seconds. The log shows the machine, the user, the read-only flag and the
@@ -47,7 +51,7 @@ Two jobs of `release.yml` build it on separate arm64 Linux machines, with read p
 hashes. So if the container can't be built, differs or doesn't start, there is no Mac release either. When the two
 builds differ, the log of "Compare the containers" names the first difference.
 
-CI's `container` job does the same on every pull request, with two builds on one machine.
+CI's `container` job does the same on every pull request that runs the tests, with two builds on one machine.
 
 What this doesn't show: both builds use the same runner image, .NET SDK and RoomKit package, so a fault in one of
 those is in both files. The base is trusted by its digest and isn't built again.

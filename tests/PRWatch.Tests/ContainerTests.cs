@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Formats.Tar;
+using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -194,7 +195,7 @@ public sealed class ContainerTests : IDisposable
         foreach (string part in new[]
         {
             "prwatch-<version>-linux-arm64.tar.gz", "localhost/prwatch:<version>", "without the worker", "--TailnetHost <host>",
-            "read-only", "`linux-verify`", "`compare-release.py`", "/health", "Dependabot", "once a month", "develop",
+            "--source-ref refs/heads/main", "--source-ref refs/heads/develop", "read-only", "`linux-verify`", "`compare-release.py`", "/health", "Dependabot", "once a month", "develop",
             "no Mac release either", "1 MiB",
         })
         {
@@ -325,16 +326,19 @@ public sealed class ContainerTests : IDisposable
     }
 
     /// <summary>Two builds differ in their times and in the Last-Modified values, and in nothing else.</summary>
-    [NotWindowsFact(SkipReasons.MacPrograms)]
-    public void Compare_AcceptsAnotherBuildOfTheSameImage()
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
+    [InlineData(TarEntryFormat.Pax)]
+    [InlineData(TarEntryFormat.Ustar)]
+    public void Compare_AcceptsAnotherBuildOfTheSameImage(TarEntryFormat format)
     {
-        TestImage other = NewImage() with
+        TestImage image = NewImage() with { Layers = [BaseOne, BaseTwo, AppLayer(format: format)] };
+        TestImage other = image with
         {
             Created = "2026-12-31T11:00:00.5Z",
-            Layers = [BaseOne, BaseTwo, AppLayer(modified: "Thu, 31 Dec 2026 11:00:00 GMT", time: 1_800_000_000)],
+            Layers = [BaseOne, BaseTwo, AppLayer(modified: "Thu, 31 Dec 2026 11:00:00 GMT", time: 1_800_000_000, format: format)],
         };
 
-        (int code, _, string error) = Compare(NewImage(), other);
+        (int code, _, string error) = Compare(image, other);
 
         Assert.True(code == 0, error);
         Assert.Equal("", error);
@@ -355,8 +359,17 @@ public sealed class ContainerTests : IDisposable
     [InlineData("extra file", "the last layers of the images differ")]
     [InlineData("file outside app", "the last layers of the images differ")]
     [InlineData("mode", "the last layers of the images differ")]
-    [InlineData("owner", "the last layers of the images differ in an owner or an extended attribute")]
-    [InlineData("attribute", "the last layers of the images differ in an owner or an extended attribute")]
+    [InlineData("owner", "the last layers of the images differ in an owner, an attribute or another header field")]
+    [InlineData("attribute", "the last layers of the images differ in an owner, an attribute or another header field")]
+    [InlineData("global size", "the last layer of the downloaded image has a member or header in an unexpected form")]
+    [InlineData("global path", "the last layer of the downloaded image has a member or header in an unexpected form")]
+    [InlineData("GNU long name", "the last layer of the downloaded image has a member or header in an unexpected form")]
+    [InlineData("other record", "the last layer of the downloaded image has a member or header in an unexpected form")]
+    [InlineData("size record", "the last layer of the downloaded image has a member or header in an unexpected form")]
+    [InlineData("binary size", "the last layer of the downloaded image has a member or header in an unexpected form")]
+    [InlineData("folder with a size", "the last layer of the downloaded image has a member or header in an unexpected form")]
+    [InlineData("bytes in padding", "the last layer of the downloaded image has a member or header in an unexpected form")]
+    [InlineData("raw name", "the last layers of the images differ in an owner, an attribute or another header field")]
     [InlineData("bytes after layer", "the last layer of the downloaded image has bytes after its last member")]
     [InlineData("other name", "the downloaded manifest.json is not the expected one")]
     public void Compare_RefusesAnyOtherImage(string scene, string message)
@@ -598,7 +611,16 @@ public sealed class ContainerTests : IDisposable
         string[] calls = File.ReadAllLines(Log);
         Assert.Equal(started, calls.Any(call => call.StartsWith("run ", StringComparison.Ordinal)));
         Assert.StartsWith("rm --force prwatch-check-", calls[^1], StringComparison.Ordinal);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(folder, "tmp")));
+
+        // The script's own folder, from the calls: macOS's mktemp doesn't use TMPDIR.
+        string[] sudo = File.ReadAllLines(Path.Combine(folder, "sudo-calls"));
+        Assert.StartsWith("rm -rf /", sudo[^1], StringComparison.Ordinal);
+        string work = sudo[^1]["rm -rf ".Length..];
+        Assert.False(Directory.Exists(work));
+        if (started)
+        {
+            Assert.Equal("install -d -m 0700 -o 1654 -g 1654 " + work + "/data", sudo[0]);
+        }
     }
 
     /// <summary>An image as the tests need it: its layers, the last of them the one with the page.</summary>
@@ -629,8 +651,10 @@ public sealed class ContainerTests : IDisposable
 
     /// <summary>The layer that holds <c>/app</c>; <paramref name="scene"/> changes one thing in it.</summary>
     private static byte[] AppLayer(
-        string scene = "", string modified = "Thu, 31 Dec 2026 10:00:00 GMT", long time = 1_700_000_000)
+        string scene = "", string modified = "Thu, 31 Dec 2026 10:00:00 GMT", long time = 1_700_000_000,
+        TarEntryFormat format = TarEntryFormat.Pax)
     {
+        const string Page = "<!doctype html>\n";
         using MemoryStream buffer = new();
         using (TarWriter writer = new(buffer, TarEntryFormat.Pax, leaveOpen: true))
         {
@@ -642,12 +666,12 @@ public sealed class ContainerTests : IDisposable
                     extra["SCHILY.xattr.security.capability"] = attribute;
                 }
 
-                PaxTarEntry entry = new(type, name, extra)
-                {
-                    Mode = mode,
-                    Uid = owner,
-                    ModificationTime = DateTimeOffset.FromUnixTimeSeconds(time),
-                };
+                PosixTarEntry entry = format == TarEntryFormat.Ustar
+                    ? new UstarTarEntry(type, name)
+                    : new PaxTarEntry(type, name, extra);
+                entry.Mode = mode;
+                entry.Uid = owner;
+                entry.ModificationTime = DateTimeOffset.FromUnixTimeSeconds(time);
                 if (type == TarEntryType.RegularFile)
                 {
                     entry.DataStream = new MemoryStream(Encoding.UTF8.GetBytes(content));
@@ -666,9 +690,29 @@ public sealed class ContainerTests : IDisposable
                 "{\"Version\":1,\"Endpoints\":[{\"Route\":\"index.html\",\"ResponseHeaders\":[" +
                     "{\"Name\":\"Last-Modified\",\"Value\":\"" + modified + "\"}]}]}\n");
             Add(TarEntryType.Directory, "app/wwwroot/", Exec);
-            if (scene != "missing file")
+            if (scene == "global size")
             {
-                Add(TarEntryType.RegularFile, "app/wwwroot/index.html", Plain, "<!doctype html>\n");
+                // Python takes the global size, so it sees the right page; Docker writes the whole member.
+                writer.WriteEntry(new PaxGlobalExtendedAttributesTarEntry(
+                    new Dictionary<string, string> { ["size"] = Page.Length.ToString(CultureInfo.InvariantCulture) }));
+                Add(TarEntryType.RegularFile, "app/wwwroot/index.html", Plain, Page + "<script src=more.js></script>\n");
+            }
+            else if (scene == "global path")
+            {
+                // Python takes the global name; Docker writes the file that the member itself names.
+                writer.WriteEntry(new PaxGlobalExtendedAttributesTarEntry(
+                    new Dictionary<string, string> { ["path"] = "app/wwwroot/index.html" }));
+                format = TarEntryFormat.Ustar;
+                Add(TarEntryType.RegularFile, "etc/ld.so.preload", Plain, Page);
+            }
+            else if (scene != "missing file")
+            {
+                Add(TarEntryType.RegularFile, "app/wwwroot/index.html", Plain, Page);
+            }
+
+            if (scene == "GNU long name")
+            {
+                writer.WriteEntry(new GnuTarEntry(TarEntryType.RegularFile, "app/" + new string('a', 120)) { Mode = Plain });
             }
 
             if (scene == "extra file")
@@ -682,7 +726,58 @@ public sealed class ContainerTests : IDisposable
             }
         }
 
-        return buffer.ToArray();
+        byte[] layer = buffer.ToArray();
+        switch (scene)
+        {
+            case "other record":
+                Replace(layer, " mtime=", " xtime=");
+                break;
+            case "size record":
+                Replace(layer, " mtime=1700000000\n", " size=00000000016\n");
+                break;
+            case "raw name":
+                // Its own extended header still gives the right name.
+                ChangeHeader(layer, "app/wwwroot/index.html", 0, "etc/ld.so.preload\0\0\0\0\0"u8);
+                break;
+            case "binary size":
+                ChangeHeader(layer, "app/wwwroot/index.html", 124, [0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (byte)Page.Length]);
+                break;
+            case "folder with a size":
+                ChangeHeader(layer, "app/wwwroot/", 124, "00000001000"u8);
+                break;
+            case "bytes in padding":
+                layer[HeaderAt(layer, "app/wwwroot/index.html") + 512 + Page.Length] = 1;
+                break;
+            default:
+                break;
+        }
+
+        return layer;
+    }
+
+    /// <summary>Replaces the first match by a text of the same length.</summary>
+    private static void Replace(byte[] layer, string old, string text)
+    {
+        int at = layer.AsSpan().IndexOf(Encoding.ASCII.GetBytes(old));
+        Assert.True(at > 0 && old.Length == text.Length);
+        Encoding.ASCII.GetBytes(text).CopyTo(layer, at);
+    }
+
+    /// <summary>Where the member's own header starts, after its extended one.</summary>
+    private static int HeaderAt(byte[] layer, string name)
+    {
+        byte[] start = Encoding.ASCII.GetBytes(name + "\0");
+        return Enumerable.Range(0, layer.Length / 512).Select(block => block * 512)
+            .Single(at => layer.AsSpan(at).StartsWith(start) && layer[at + 156] != (byte)'x');
+    }
+
+    private static void ChangeHeader(byte[] layer, string name, int field, ReadOnlySpan<byte> bytes)
+    {
+        int at = HeaderAt(layer, name);
+        byte[] header = layer[at..(at + 512)];
+        bytes.CopyTo(header.AsSpan(field));
+        WriteChecksum(header);
+        header.CopyTo(layer, at);
     }
 
     private void PrepareCheckout()

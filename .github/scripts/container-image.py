@@ -13,9 +13,11 @@ compare reads both files in that form only: any other member, order, header, nam
 can't hold one image for this script and another for Docker. Then
 - the config must be the same but for the creation times and the digest of the last layer, so platform, user,
   environment, entrypoint and every base layer are the same;
+- the last layer may hold only plain files and folders, in a form that Python and Docker read alike: no global header,
+  no GNU long name, no extended record but the few on a fixed list;
 - the last layer, whole, must pass compare-release.py (next to this script), which allows only the Last-Modified values
   in PRWatch.staticwebassets.endpoints.json to differ;
-- its members must also have the same owners and extended attributes, which compare-release.py doesn't read.
+- every header of its members, as it stands in the file, must be the same but for the times.
 
 Exits 0 on success, 1 with one line on stderr on any difference or bad file, 2 on wrong arguments. The downloaded file
 comes from a build job that is not trusted.
@@ -40,8 +42,13 @@ MAX_LAYER = 2 << 30
 DIFF_ID = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
 USER = re.compile(r"[1-9][0-9]*:[1-9][0-9]*", re.ASCII)
 CREATED = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})", re.ASCII)
-# Extended headers that hold only times or what tarfile already gives as the member's name and size.
-IGNORED_HEADERS = ("path", "size", "mtime", "atime", "ctime")
+# The raw headers of the last layer. A size record is not allowed: a layer is too small to need one.
+OCTAL = re.compile(rb"[0-7]+[ \0]+|\0+")
+MAX_PAX = 1 << 16
+PAX_LENGTH = re.compile(rb"([1-9][0-9]{0,5}) ")
+PAX_KEYS = (b"path", b"SCHILY.xattr.security.capability")
+PAX_TIMES = (b"mtime", b"atime", b"ctime")
+PAX_TIME = re.compile(rb"-?[0-9]{1,20}(\.[0-9]{1,20})?")
 READ_ERRORS = (tarfile.TarError, OSError, EOFError, zlib.error, ValueError, RecursionError)
 
 
@@ -272,26 +279,87 @@ def without_times(config, label):
     return json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
 
 
-def owners(path, label):
-    """Owner and extended headers of each member of a layer; nothing but zeros may follow the last one."""
+def octal(field, what):
+    """A number field of octal digits or empty, which is 0; no other form (base 256, a sign, a space before it)."""
+    if not OCTAL.fullmatch(field):
+        raise Refused(what)
+    return int(field.rstrip(b" \0") or b"0", 8)
+
+
+def pax_records(data, what):
+    """The records of a member's own extended header, each key an allowed one and given once."""
+    records = {}
+    while data:
+        length = PAX_LENGTH.match(data)
+        size = int(length.group(1)) if length else 0
+        key, equals, value = data[length.end():size - 1].partition(b"=") if length else (b"", b"", b"")
+        if size > len(data) or data[size - 1:size] != b"\n" or not equals or not value or b"\0" in value:
+            raise Refused(what)
+        if key not in PAX_KEYS + PAX_TIMES or key in records:
+            raise Refused(what)
+        if key in PAX_TIMES and not PAX_TIME.fullmatch(value):
+            raise Refused(what)
+        records[key] = value
+        data = data[size:]
+    return records
+
+
+def raw_members(path, label):
+    """The headers of a layer as they stand in the file, by member name, without their times.
+
+    tarfile, which compare-release.py uses, and Docker's own reader (Go) can take different names, sizes or members
+    from one file, for example after a global extended header. So only plain files and folders are accepted, each with
+    at most one extended header of its own, in the form that both read alike. Nothing but zeros may be between the
+    members and after the last one.
+    """
+    what = f"the last layer of the {label} image has a member or header in an unexpected form"
     found = {}
-    end = 0
-    try:
-        with tarfile.open(path, mode="r:") as archive:
-            for member in archive:
-                extra = {k: v for k, v in member.pax_headers.items() if k not in IGNORED_HEADERS}
-                found[member.name.rstrip("/")] = (member.uid, member.gid, member.uname, member.gname, extra)
-                end = member.offset_data + member.size + padding(member.size)
-        with open(path, "rb") as file:
-            file.seek(end)
-            while True:
-                data = file.read(CHUNK)
-                if not data:
-                    return found
-                if data.count(0) != len(data):
-                    raise Refused(f"the last layer of the {label} image has bytes after its last member")
-    except READ_ERRORS:
-        raise Refused(f"cannot read the last layer of the {label} image") from None
+    extended = None
+    with open(path, "rb") as file:
+        while True:
+            block = file.read(BLOCK)
+            if not block.strip(b"\0"):
+                break
+            if len(block) != BLOCK or block[257:265] != b"ustar\x0000" or block[500:] != bytes(12):
+                raise Refused(what)
+            if octal(block[148:156], what) != sum(block[:148]) + 8 * ord(" ") + sum(block[156:]):
+                raise Refused(what)
+            for start, end in ((100, 108), (108, 116), (116, 124), (136, 148)):
+                octal(block[start:end], what)
+            size = octal(block[124:136], what)
+            kind = block[156:157]
+            # Without the time and the checksum, which covers the time.
+            fields = (block[:136], block[156:])
+            if kind == b"x" and extended is None and size <= MAX_PAX:
+                data = file.read(size)
+                if len(data) != size:
+                    raise Refused(what)
+                records = pax_records(data, what)
+                # The size of this header follows from its records, and the times may have another length.
+                extended = (block[:124], block[156:], {k: v for k, v in records.items() if k not in PAX_TIMES})
+            elif kind == b"0" or (kind == b"5" and size == 0):
+                name = block[:100].split(b"\0")[0]
+                prefix = block[345:500].split(b"\0")[0]
+                if prefix:
+                    name = prefix + b"/" + name
+                if extended is not None:
+                    name = extended[2].get(b"path", name)
+                if not name or name in found:
+                    raise Refused(what)
+                found[name] = (fields, extended)
+                extended = None
+                copy_hashed(Part(file, size), None, MAX_LAYER, what)
+            else:
+                raise Refused(what)
+            if file.read(padding(size)) != bytes(padding(size)):
+                raise Refused(what)
+        if extended is not None:
+            raise Refused(what)
+        while block:
+            if block.strip(b"\0"):
+                raise Refused(f"the last layer of the {label} image has bytes after its last member")
+            block = file.read(CHUNK)
+    return found
 
 
 def zipped(path):
@@ -315,13 +383,16 @@ def compare(version, built_path, downloaded_path):
             raise Refused("the images have different base layers")
         if without_times(built, "built") != without_times(downloaded, "downloaded"):
             raise Refused("the image configs differ")
+        # Before compare-release.py, which sees a layer only through tarfile.
+        built_members = raw_members(built_layer, "built")
+        downloaded_members = raw_members(downloaded_layer, "downloaded")
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "compare-release.py")
         result = subprocess.run(
             [sys.executable, "-I", script, zipped(built_layer), zipped(downloaded_layer)], check=False)
         if result.returncode != 0:
             raise Refused("the last layers of the images differ")
-        if owners(built_layer, "built") != owners(downloaded_layer, "downloaded"):
-            raise Refused("the last layers of the images differ in an owner or an extended attribute")
+        if built_members != downloaded_members:
+            raise Refused("the last layers of the images differ in an owner, an attribute or another header field")
 
 
 def main(argv):
