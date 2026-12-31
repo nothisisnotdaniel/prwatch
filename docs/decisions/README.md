@@ -25,3 +25,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [019](019-windows-releases-checksum-only.md) | Windows releases are checked by checksum, not signed | accepted | #151 |
 | [020](020-settings-changes-need-face-id.md) | Settings changes need Face ID, switching off included | accepted | #135 |
 | [021](021-one-face-id-turns-all-machines-off.md) | One Face ID prompt turns all machines off | accepted | #157 |
+| [022](022-connect-by-shared-number.md) | Page and worker connect by a shared number, not by version | accepted | #115 |
