@@ -44,7 +44,8 @@ Both routes exist only with `--RemoteWorkers true` and need the page's token.
   moment, to all at once, and answers `{"workers":[{"id","name","result"}]}` for every paired one: `off`,
   `not_connected`, `no_answer` (after at most 10 s) or `failed` (the worker answered with an error). Nothing is sent later
   to a machine that was away. A running review finishes. There is no "all on": each machine is switched on
-  with its own switch. That needs Face ID, so a device registered on that machine.
+  with its own switch. On this page that needs Face ID, so a device registered on that machine; before a machine's
+  first device, its own local page still switches it on with the token.
 - `POST /api/workers/remove` takes `{"worker":"<id>"}` of at most 1024 bytes and answers `{"id":"<id>"}`, or
   `400 invalid_request`, `404 unknown_worker`, `500 not_saved` or `500 workers_unknown`. With an error nothing changed.
 

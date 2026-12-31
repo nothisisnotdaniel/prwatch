@@ -53,6 +53,7 @@ public sealed partial class UpdatesWebAppTests
             await pick($("field-roots-game-reviewerMode"), "quality");
             seen.after = [String($("settings-changes").hidden), ...list()];
             seen.describes = $("settings-save").getAttribute("aria-describedby");
+            seen.undescribed = String($("settings-changes-list").children.length);
             seen.live = String($("settings-changes").all().concat($("settings-changes")).some(node =>
               node.getAttribute("role") !== null || node.getAttribute("aria-live") !== null));
             return seen;
@@ -62,7 +63,7 @@ public sealed partial class UpdatesWebAppTests
         const string Merge = "Claude · Merge clean and low-nit rounds of trusted authors on their own: off → on";
         const string Mode = "Game · Reviewer mode: quality → ";
         Assert.Equal(["true"], Lines(seen, "before"));
-        Assert.Equal(["false", "Save changes this:|Poll every (minutes): 5 → 10"], Lines(seen, "one"));
+        Assert.Equal(["false", "Saving will change:|Poll every (minutes): 5 → 10"], Lines(seen, "one"));
         string[] all = Lines(seen, "all");
         Assert.Equal(4, all.Length);
         Assert.Equal([Projects, Merge], all[..2]);
@@ -72,7 +73,9 @@ public sealed partial class UpdatesWebAppTests
         Assert.Equal(all[..3], Lines(seen, "word"));
         Assert.Equal(["marked"], Lines(seen, "marked"));
         Assert.Equal(["true"], Lines(seen, "after"));
-        Assert.Equal("settings-changes", Text(seen, "describes"));
+        // Save is described by the list alone, which is empty while nothing differs, never by the title.
+        Assert.Equal("settings-changes-list", Text(seen, "describes"));
+        Assert.Equal("0", Text(seen, "undescribed"));
         Assert.Equal("false", Text(seen, "live"));
     }
 

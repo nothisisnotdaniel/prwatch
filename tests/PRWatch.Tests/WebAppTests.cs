@@ -691,13 +691,11 @@ public sealed partial class WebAppTests
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
-        Assert.Contains("response = await postSettings(machine, { enabled: enabled }, isSigned, \"switch-error\");", app,
-            StringComparison.Ordinal);
+        AssertFlat("response = await postSettings(machine, { enabled: enabled }, isSigned, \"switch-error\");", app);
         Assert.Contains(
             "document.getElementById(\"enabled\").addEventListener(\"change\", () => toggleEnabled(machines[0]));", app,
             StringComparison.Ordinal);
-        Assert.Contains("const response = await postSettings(machine, change, isSigned, \"settings-error\");", app,
-            StringComparison.Ordinal);
+        AssertFlat("const response = await postSettings(machine, change, isSigned, \"settings-error\");", app);
         AssertFlat("if (JSON.stringify(value) !== JSON.stringify(before)) { changed.push(", app);
         AssertFlat("const changed = changedFields(values);", app);
         AssertFlat("const change = changeOf(changed);", app);
@@ -923,7 +921,7 @@ public sealed partial class WebAppTests
         Assert.True(map.Success, name);
         foreach (string code in codes)
         {
-            Assert.Matches(new Regex(@"(?m)^  " + Regex.Escape(code) + @": ""(?:[^""\\]|\\.)+""(?: \+ .+)?,"),
+            Assert.Matches(new Regex(@"(?m)^  " + Regex.Escape(code) + @": ""(?:[^""\\]|\\.)+""(?: \+ (?:\w*Command|""(?:[^""\\]|\\.)*""))*,"),
                 map.Groups["body"].Value);
         }
     }

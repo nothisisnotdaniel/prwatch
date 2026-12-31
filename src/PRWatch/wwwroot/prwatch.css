@@ -461,6 +461,10 @@ p.chip {
   color: var(--primary-fg);
 }
 
+.settings-form .primary:disabled {
+  opacity: 0.5;
+}
+
 /* What Save would change, above it: the old and the new value of each field. */
 .settings-changes {
   margin: 0 0 14px;
