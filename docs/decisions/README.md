@@ -29,3 +29,4 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [023](023-linux-container-with-every-release.md) | Release the Linux container with every release | accepted | #160 |
 | [024](024-container-files-built-twice.md) | Build the container's files twice | accepted | #160 |
 | [025](025-pinned-container-base.md) | Pin the container's Linux base | accepted | #160 |
+| [026](026-run-every-test-on-linux.md) | Run every test on Linux | accepted | #164 |
