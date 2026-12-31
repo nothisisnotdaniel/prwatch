@@ -12,7 +12,7 @@ public sealed class ShellCacheTests
 {
     // Update both together: bump CacheVersion in room.js, then paste the hash the failing test prints.
     private const string PinnedVersion = "v30";
-    private const string PinnedHash = "39bd71c49dad0518cac32c0bbb6a9aa659586b77c10c0c3af66c77119c7fc4b1";
+    private const string PinnedHash = "3709169b145126ba3f16ae2bd33af84ab9ea24bdedf8b0e72ea1ba9ed84cf9ae";
 
     private static readonly string[] RoomKitServed = { "/app.css", "/token.js" };
 

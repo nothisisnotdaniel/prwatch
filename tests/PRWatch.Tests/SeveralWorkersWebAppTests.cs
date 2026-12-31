@@ -12,14 +12,14 @@ public sealed partial class UpdatesWebAppTests
 
     private const string One = "fleet = [machine(Laptop, \"Laptop\", \"Anvil\")];";
 
-    /// <summary>Runs <paramref name="steps"/> on the loaded page and gives what they return. <paramref name="server"/>
-    /// sets the server up before the page loads.</summary>
     private const string OlderWorker = "A machine that tries to connect has a PRWatch that is too old for this page. "
         + "Update PRWatch on that machine. Taps that already wait are kept for up to 24 hours.";
 
     private const string OlderPage = "This page's PRWatch is too old for a machine that tries to connect. "
         + "Update PRWatch on the machine that serves this page. Taps that already wait are kept for up to 24 hours.";
 
+    /// <summary>Runs <paramref name="steps"/> on the loaded page and gives what they return. <paramref name="server"/>
+    /// sets the server up before the page loads.</summary>
     private static async Task<JsonElement> OnThePage(string server, string steps)
     {
         using PrWatchFactory factory = new();

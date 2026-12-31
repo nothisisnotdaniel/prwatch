@@ -83,8 +83,9 @@ it before the WebSocket opens (`LinkGate`). Only 1 to 9 digits without a leading
   for 2 minutes after it, else `null`. Both can be set. They are in memory only.
 - **During the pause:** a worker that starts then polls and reviews nothing until the page server fits; one that was
   accepted before goes on. It keeps trying as after any refusal and needs no restart. A Review, Consent or Merge tap
-  waits for up to 24 hours ([Waiting taps](waiting-taps.md)). After a restart of the page server only the taps that wait
-  already do, because it has what a new one needs in memory only.
+  waits for up to 24 hours ([Waiting taps](waiting-taps.md)). After a restart of the page server only the taps that were
+  saved before it wait: what a new tap needs is in memory only, so none can be made until the worker has connected
+  once.
 - **It is no secret and proves nothing.** Every other check stays. A worker on another machine also signs its number, so
   one that was changed on the way fails the proof. The refusal comes before that proof, so any device in the tailnet can
   make the page show a line, and the page can't name the machine.
