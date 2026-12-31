@@ -9,6 +9,7 @@ rules are in `ReviewTag`, the calls in `GitHubCalls` (program 6), the earlier re
 
 - A worker makes a GUID once and keeps it in `machine-id` in its data folder (`0600`). A file that can't be read or
   isn't a GUID gives no claim; it is never replaced. The data folder must be `0700`, or every PR waits as `tag_failed`.
+  Calls in one worker take turns, so none sees a file that is still being written.
 - The label is `prwatch: <name> <first 8 hex digits of the GUID>`, for example `prwatch: pi 3f2a91bc`. `<name>` is the
   paired name, else `RemoteForms.DefaultName`, with runs of spaces made one, cut to 32 characters and trimmed; `worker`
   if nothing is left. Two machines with one name have two labels.
