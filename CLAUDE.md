@@ -327,6 +327,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - Run dotnet test with NUGET_PACKAGES set to the machine's NuGet package folder; without it two ScriptTests fail for the setup, not the code.
 - In source-text tests of app.js or CSS, strip whitespace before matching (AssertFlat); never pin line breaks or indentation.
 - List every change outside the spec's Scope (such as a CacheVersion bump in room.js) under a 'Beyond the spec' heading in build.md.
+- When you move code to another file, search for constants, usings and helpers that nothing uses any more, and delete
+  them in the same commit.
 
 ## Docs
 - [Limits panel](docs/limits.md): the panel on the main page, its headline order and the `/api/limits` shape.
