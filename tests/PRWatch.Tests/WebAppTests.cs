@@ -691,15 +691,14 @@ public sealed partial class WebAppTests
     {
         string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
 
-        Assert.Contains("response = await postSettings(machine, { enabled: enabled });", app, StringComparison.Ordinal);
+        AssertFlat("response = await postSettings(machine, { enabled: enabled }, isSigned, \"switch-error\");", app);
         Assert.Contains(
             "document.getElementById(\"enabled\").addEventListener(\"change\", () => toggleEnabled(machines[0]));", app,
             StringComparison.Ordinal);
-        Assert.Contains("response = await postSettings(machine, changes);", app, StringComparison.Ordinal);
-        Assert.Contains(
-            "if (JSON.stringify(values[name]) !== JSON.stringify(loadedSettings[name] === undefined ? null : loadedSettings[name])) {\n"
-            + "      changes[name] = values[name];",
-            app, StringComparison.Ordinal);
+        AssertFlat("const response = await postSettings(machine, change, isSigned, \"settings-error\");", app);
+        AssertFlat("if (JSON.stringify(value) !== JSON.stringify(before)) { changed.push(", app);
+        AssertFlat("const changed = changedFields(values);", app);
+        AssertFlat("const change = changeOf(changed);", app);
     }
 
     [Fact]
@@ -922,7 +921,8 @@ public sealed partial class WebAppTests
         Assert.True(map.Success, name);
         foreach (string code in codes)
         {
-            Assert.Matches(new Regex(@"(?m)^  " + Regex.Escape(code) + @": ""[^""]+"","), map.Groups["body"].Value);
+            Assert.Matches(new Regex(@"(?m)^  " + Regex.Escape(code) + @": ""(?:[^""\\]|\\.)+""(?: \+ (?:\w*Command|""(?:[^""\\]|\\.)*""))*,"),
+                map.Groups["body"].Value);
         }
     }
 
@@ -1022,7 +1022,7 @@ public sealed partial class WebAppTests
 
         Assert.Matches(new Regex(@"paths_only_on_machine: ""[^""]*`scripts/launch-agent\.sh paths` on the worker's machine"), app);
         Assert.Matches(new Regex(@"remote_settings: ""[^""]*can only switch watching off[^""]*switching it on again included[^""]*"
-            + @"`\./PRWatch\.Worker disconnect`[^""]*on the worker's machine"), app);
+            + @"register a device in Settings"), app);
         foreach (string old in new[] { "Enter the absolute path", "leave it empty", "Check the claude path", "Fix this factory root" })
         {
             Assert.DoesNotContain(old, app, StringComparison.OrdinalIgnoreCase);

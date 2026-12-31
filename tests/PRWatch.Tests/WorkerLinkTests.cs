@@ -74,7 +74,7 @@ public sealed class WorkerLinkTests
     public void Commands_ThroughJson_KeepEveryByte()
     {
         RequestCommand request = new() { Action = PrActions.Merge, Body = LinkSamples.RawBody };
-        SettingsCommand settings = new() { Body = LinkSamples.RawBody };
+        SettingsCommand settings = new() { Body = LinkSamples.RawBody, AllOff = true };
         AssertNoDefault(request);
         AssertNoDefault(settings);
         DeviceCommand device = new() { Action = DeviceCommand.Register, Body = LinkSamples.RawBody };
@@ -82,7 +82,10 @@ public sealed class WorkerLinkTests
 
         Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(device).Body);
         Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(request).Body);
-        Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(settings).Body);
+        SettingsCommand back = AssertRoundTrip(settings);
+        Assert.Equal(LinkSamples.RawBody, back.Body);
+        Assert.True(back.AllOff);
+        Assert.False(AssertRoundTrip(new SettingsCommand { Body = [] }).AllOff);
         Assert.Empty(AssertRoundTrip(new SettingsCommand { Body = [] }).Body);
     }
 

@@ -17,9 +17,10 @@ internal static class PrsView
     /// cref="PrWaiting.RootNotReady"/>. A run of no listed PR never appears. With
     /// <paramref name="reviewsUnavailable"/> (a worker on Windows) no PR merges on its own, and the answer also has
     /// <c>reviewsUnavailable</c>, for the page's line and its buttons, and <c>gameUnavailable</c>, true when the settings
-    /// name a Game Factory root. <c>faceId</c> says whether a tap needs Face ID (<paramref name="faceId"/>).</summary>
+    /// name a Game Factory root. <c>faceId</c> says whether a tap needs Face ID (<paramref name="faceId"/>),
+    /// <c>settingsFaceId</c> whether a settings change does (<paramref name="settingsFaceId"/>).</summary>
     public static JsonObject Build(Status status, Settings settings, bool reviewsUnavailable = false,
-        bool faceId = false)
+        bool faceId = false, bool settingsFaceId = false)
     {
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(settings);
@@ -97,7 +98,7 @@ internal static class PrsView
             });
         }
 
-        JsonObject view = new() { ["prs"] = prs, ["faceId"] = faceId };
+        JsonObject view = new() { ["prs"] = prs, ["faceId"] = faceId, ["settingsFaceId"] = settingsFaceId };
         if (reviewsUnavailable)
         {
             view["reviewsUnavailable"] = true;

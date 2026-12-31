@@ -234,24 +234,43 @@ internal sealed class WorkerLink : ITapLink
     }
 
     /// <summary>Checks and saves the settings in the body (<c>invalid_settings</c> with the invalid fields, none for a
-    /// body that is too large or no JSON; <c>save_failed</c>) and resets the login state. A remote page server may only
-    /// switch PRWatch off (<c>remote_settings</c>), and no page may name a path (<c>paths_only_on_machine</c>): both are
-    /// decided before anything else is looked at.</summary>
+    /// body that is too large or has the wrong form; <c>save_failed</c>) and resets the login state. First the
+    /// signature: needed from every page once a device was registered (<see cref="TapChecks.SettingsRefusal"/>), but
+    /// for the switch-off of "Turn all off" from a remote page server (<see cref="SettingsCommand.AllOff"/>). Without
+    /// one a remote page server may only switch PRWatch off (<c>remote_settings</c>), and no page may name a path,
+    /// signed or not (<c>paths_only_on_machine</c>). On Windows no signature is looked at.</summary>
     private SettingsAnswer Change(SettingsCommand command, TapOrigin origin)
     {
-        bool local = origin == TapOrigin.Local;
-        SettingsAnswer unreadable = new() { Error = local ? SettingsErrors.Invalid : SettingsErrors.RemoteSettings };
+        bool isLimited = origin != TapOrigin.Local;
         if (command.Body.Length > SettingsCommand.MaxBodyBytes)
         {
-            return unreadable;
+            return Unreadable(isLimited);
         }
 
         SettingsChange change;
         try
         {
-            using JsonDocument document = JsonDocument.Parse(command.Body);
+            byte[] bytes = command.Body;
+            if (!system.IsWindows)
+            {
+                if (SettingsBody.Read(bytes) is not { } read || (command.AllOff && !read.IsSwitchOff))
+                {
+                    return new SettingsAnswer { Error = SettingsErrors.Invalid };
+                }
+
+                bool isAllOff = command.AllOff && origin == TapOrigin.Remote;
+                if (!isAllOff && devices.Taps.SettingsRefusal(read.Change, read.FaceId) is { } refusal)
+                {
+                    return new SettingsAnswer { Error = refusal };
+                }
+
+                bytes = read.Change;
+                isLimited &= read.FaceId is null;
+            }
+
+            using JsonDocument document = JsonDocument.Parse(bytes);
             JsonElement body = document.RootElement;
-            if (!local && !SettingsRules.IsSwitchOff(body))
+            if (isLimited && !SettingsRules.IsSwitchOff(body))
             {
                 return new SettingsAnswer { Error = SettingsErrors.RemoteSettings };
             }
@@ -266,7 +285,7 @@ internal sealed class WorkerLink : ITapLink
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             // InvalidOperationException: a name or text that is no valid UTF-16 ("\ud800").
-            return unreadable;
+            return Unreadable(isLimited);
         }
 
         if (change.SaveFailed)
@@ -281,6 +300,13 @@ internal sealed class WorkerLink : ITapLink
 
         status.ResetLogin();
         return new SettingsAnswer { Saved = change.Saved, Roots = ReadRoots(change.Saved) };
+    }
+
+    /// <summary>The answer to a body that can't be read; a page server that may only switch PRWatch off gets that
+    /// code.</summary>
+    private static SettingsAnswer Unreadable(bool isLimited)
+    {
+        return new SettingsAnswer { Error = isLimited ? SettingsErrors.RemoteSettings : SettingsErrors.Invalid };
     }
 
     private static RequestAnswer Refused(string code)

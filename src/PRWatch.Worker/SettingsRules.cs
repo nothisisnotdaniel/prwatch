@@ -120,7 +120,8 @@ internal static class SettingsRules
     }
 
     /// <summary>True for a body that is exactly <c>{"enabled":false}</c>: one property, once. It is the one change a
-    /// page server on another machine may make, and the one that is saved whatever the stored paths are.</summary>
+    /// page server on another machine may make without Face ID, and the one that is saved whatever the stored paths
+    /// are.</summary>
     public static bool IsSwitchOff(JsonElement body)
     {
         if (body.ValueKind != JsonValueKind.Object)

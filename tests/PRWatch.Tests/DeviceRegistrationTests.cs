@@ -430,6 +430,34 @@ public sealed class DeviceRegistrationTests : IDisposable
         Assert.Contains("(docs/face-id-devices.md)", rules, StringComparison.Ordinal);
     }
 
+    /// <summary>Job 1129, AC-16: the docs describe signed settings and what the page server alone can still do, and
+    /// none says any more that settings don't ask for Face ID.</summary>
+    [Fact]
+    public void TheDocs_SayThatSettingsNeedFaceId_AndWhatTurnAllOffStillDoesWithout()
+    {
+        string doc = Flat("docs/face-id-devices.md");
+        Assert.Contains("## Signed settings", doc, StringComparison.Ordinal);
+        Assert.Contains("PRWatch settings 1", doc, StringComparison.Ordinal);
+        Assert.Contains("The list above Save", doc, StringComparison.Ordinal);
+        Assert.Contains("### Known limit until #157", doc, StringComparison.Ordinal);
+        Assert.Contains("the mark is only the page server's word and protects nothing", doc, StringComparison.Ordinal);
+        string[] files =
+        [
+            "README.md", "CLAUDE.md",
+            .. Directory.GetFiles(Path.Combine(RepoFiles.Root, "docs"), "*.md")
+                .Select(file => "docs/" + Path.GetFileName(file)),
+        ];
+        foreach (string file in files)
+        {
+            string text = Flat(file);
+            foreach (string outdated in
+                new[] { "#135", "turning a machine off, don't ask", "switched on on its own page" })
+            {
+                Assert.False(text.Contains(outdated, StringComparison.Ordinal), file + ": " + outdated);
+            }
+        }
+    }
+
     /// <summary>Job 1118, AC-16: the doc has both ways to register again, and no doc says any more that nothing asks for
     /// Face ID or that a remote tap is refused.</summary>
     [Fact]

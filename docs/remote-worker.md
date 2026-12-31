@@ -11,12 +11,14 @@ registered on the worker's machine, it refuses every tap, and the page says how 
 ([Face ID](face-id-devices.md#signed-taps)). A signed Merge or Consent for a `game` PR is then signed with the Game
 Factory's key as a local one is ([Signed requests](signed-requests.md)).
 
-Of the settings a remote page server can only switch PRWatch off; every other change gets `409 remote_settings`, until
-#135 adds signed settings changes. To switch it on again or change anything else, run `PRWatch.Worker disconnect` on the
-worker's machine and use its own page. The folder paths and the `claude` program change only with a command on that
-machine ([Folder paths](settings-paths.md)). A device for Face ID, too, is trusted or removed only by a command there
-([Face ID](face-id-devices.md)). A connected machine uses the address in `page-address.json` for Face ID too,
-and `devices address <address>` is refused there.
+The settings change through a remote page server with Face ID too ([Signed
+settings](face-id-devices.md#signed-settings)). Until a device is registered on the worker's machine, such a page can
+only switch PRWatch off; every other change gets `409 remote_settings`. "Turn all off" needs only the page's token until
+#157, so a tampered page server can switch the machine off, but change nothing else ([Known limit until
+#157](face-id-devices.md#known-limit-until-157)). The folder paths and the `claude` program change only with a command
+on that machine ([Folder paths](settings-paths.md)). A device for Face ID, too, is trusted or removed only by a command
+there ([Face ID](face-id-devices.md)). A connected machine uses the address in `page-address.json` for Face ID too, and
+`devices address <address>` is refused there.
 
 ## Set it up
 

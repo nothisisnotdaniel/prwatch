@@ -43,8 +43,9 @@ Both routes exist only with `--RemoteWorkers true` and need the page's token.
 - `POST /api/workers/off` takes no body. It sends exactly `{"enabled":false}` to every machine that is connected at that
   moment, to all at once, and answers `{"workers":[{"id","name","result"}]}` for every paired one: `off`,
   `not_connected`, `no_answer` (after at most 10 s) or `failed` (the worker answered with an error). Nothing is sent later
-  to a machine that was away. A running review finishes. There is no "all on": each machine is switched on on its own
-  page until #135.
+  to a machine that was away. A running review finishes. There is no "all on": each machine is switched on
+  with its own switch. On this page that needs Face ID, so a device registered on that machine; before a machine's
+  first device, its own local page still switches it on with the token.
 - `POST /api/workers/remove` takes `{"worker":"<id>"}` of at most 1024 bytes and answers `{"id":"<id>"}`, or
   `400 invalid_request`, `404 unknown_worker`, `500 not_saved` or `500 workers_unknown`. With an error nothing changed.
 
@@ -93,8 +94,10 @@ the next one to pair needs no confirmation.
 - Names and all other text of a machine are set with `textContent` only. A name is shown only when `WorkerName` accepts
   it, and an id is used only as 64 hex digits.
 
-Until #135 whoever has the page's token, or controls the page server, can turn every machine off or remove one. A tap
-needs Face ID, and its signature counts for one machine only ([Face ID](face-id-devices.md#signed-taps)).
+Until #157 whoever has the page's token, or controls the page server, can turn every machine off ([Known limit until
+#157](face-id-devices.md#known-limit-until-157)); they can also remove one. A tap and, from a machine's first device on,
+a change of its settings need Face ID, and a signature counts for one machine only ([Face
+ID](face-id-devices.md#signed-taps)).
 
 ## The tests
 

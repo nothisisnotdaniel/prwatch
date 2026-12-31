@@ -29,6 +29,9 @@ internal sealed class MachineWorker : IWorkerLink
 
     public ConcurrentQueue<string> Changes { get; } = new();
 
+    /// <summary>Whether each of <see cref="Changes"/> came from "Turn all off".</summary>
+    public ConcurrentQueue<bool> Markers { get; } = new();
+
     /// <summary>The steps of registering a device, each with its body.</summary>
     public ConcurrentQueue<string> Devices { get; } = new();
 
@@ -72,6 +75,7 @@ internal sealed class MachineWorker : IWorkerLink
 
     public async Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
     {
+        Markers.Enqueue(command.AllOff);
         Changes.Enqueue(Encoding.UTF8.GetString(command.Body));
         await TapGate;
         return SettingsError is null
@@ -493,6 +497,86 @@ public sealed partial class RemoteWorkerTests
         Assert.Empty(laptop.Status.Current.Taps);
     }
 
+    /// <summary>Job 1129, AC-2 and AC-5: a page server elsewhere changes settings and switches on with a signature,
+    /// which counts on its own machine only.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public async Task ASignedSettingsChange_CountsOnlyOnItsOwnMachine()
+    {
+        SaveBoth();
+        PasskeySample phone = new(CodeSample.Challenge);
+        using WatcherRig studio = await RealWorker(phone);
+        using WatcherRig laptop = await RealWorker(phone);
+        studio.Change(Off);
+        using WebSocket first = await ConnectAsync(key, "studio", Link(studio));
+        using WebSocket second = await ConnectAsync(otherKey, "laptop", Link(laptop));
+        const string Change = "{\"enabled\":true,\"pollMinutes\":9}";
+        string route = For(PrWatchApp.SettingsRoute, key);
+
+        foreach (string plain in new[] { Change, Off })
+        {
+            Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_required\"}"),
+                await SendAsync(HttpMethod.Post, route, plain));
+        }
+
+        JsonNode forStudio = await ChallengeAsync(key);
+        JsonNode forLaptop = await ChallengeAsync(otherKey);
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_expired\"}"),
+            await SendAsync(HttpMethod.Post, route, SignedChange(phone, Change, forLaptop, forLaptop)));
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"face_id_refused\"}"),
+            await SendAsync(HttpMethod.Post, route, SignedChange(phone, Change, forStudio, forLaptop)));
+        Assert.False(studio.Settings.Current.Enabled);
+        forStudio = await ChallengeAsync(key);
+        int before = laptop.Settings.Current.PollMinutes;
+
+        (HttpStatusCode status, string body) = await SendAsync(HttpMethod.Post, route,
+            SignedChange(phone, Change, forStudio, forStudio));
+
+        Assert.True(status == HttpStatusCode.OK, body);
+        Assert.Equal((true, 9), (studio.Settings.Current.Enabled, studio.Settings.Current.PollMinutes));
+        Assert.Equal(before, laptop.Settings.Current.PollMinutes);
+        forStudio = await ChallengeAsync(key);
+        const string APath = "{\"claudePath\":\"/bin/sh\"}";
+        Assert.Equal((HttpStatusCode.Conflict, "{\"error\":\"paths_only_on_machine\"}"),
+            await SendAsync(HttpMethod.Post, route, SignedChange(phone, APath, forStudio, forStudio)));
+    }
+
+    /// <summary>Job 1129, AC-10: "Turn all off" still switches off a machine with a device and one without, with the
+    /// token alone.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public async Task TurnAllOff_ReachesAMachineWithADevice_AndOneWithout()
+    {
+        SaveBoth();
+        using WatcherRig studio = await RealWorker(new PasskeySample(CodeSample.Challenge));
+        using WatcherRig laptop = new();
+        using WebSocket first = await ConnectAsync(key, "studio", Link(studio));
+        using WebSocket second = await ConnectAsync(otherKey, "laptop", Link(laptop));
+        Assert.True(studio.Settings.Current.Enabled && laptop.Settings.Current.Enabled);
+
+        (HttpStatusCode status, string body) = await SendAsync(HttpMethod.Post, PrWatchApp.AllOffRoute, "{}");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(["off", "off"], JsonNode.Parse(body)!["workers"]!.AsArray().Select(one => (string)one!["result"]!));
+        Assert.False(studio.Settings.Current.Enabled || laptop.Settings.Current.Enabled);
+    }
+
+    /// <summary>Job 1129, AC-10: only "Turn all off" sends the marker; the settings route never does, whatever a client
+    /// adds.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public async Task OnlyTurnAllOff_SendsTheMarker()
+    {
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
+        MachineWorker worker = new("S");
+        using WebSocket socket = await ConnectAsync(key, "studio", worker);
+
+        await SendAsync(HttpMethod.Post, For(PrWatchApp.SettingsRoute, key), Off);
+        await SendAsync(HttpMethod.Post, For(PrWatchApp.SettingsRoute, key), "{\"enabled\":false,\"AllOff\":true}");
+        await SendAsync(HttpMethod.Post, For(PrWatchApp.SettingsRoute, key) + "&allOff=true", Off);
+        await SendAsync(HttpMethod.Post, PrWatchApp.AllOffRoute, "{}");
+
+        Assert.True(worker.Markers.Count >= 3, "changes that came: " + worker.Markers.Count);
+        Assert.Equal([.. Enumerable.Repeat(false, worker.Markers.Count - 1), true], worker.Markers);
+    }
+
     /// <summary>AC-11: a machine that got its place but wasn't told yet that it is accepted.</summary>
     [NotWindowsFact(SkipReasons.Remote)]
     public async Task Remove_DuringAHandshake_EndsIt()
@@ -778,6 +862,14 @@ public sealed partial class RemoteWorkerTests
         string challenge = (string)challengeOf["challenge"]!;
         PrRequest request = new(RootKinds.Claude, PrActions.Merge, "Alpha", 1, WatcherRig.ShaA, Consent: false);
         return phone.FaceId(challenge, PasskeyRules.TapHash(request, (Guid)machineOf["machine"]!, challenge));
+    }
+
+    /// <summary>A signed settings change with the challenge of one answer and the machine of another.</summary>
+    private static string SignedChange(PasskeySample phone, string change, JsonNode challengeOf, JsonNode machineOf)
+    {
+        string challenge = (string)challengeOf["challenge"]!;
+        byte[] hash = PasskeyRules.SettingsHash(Encoding.UTF8.GetBytes(change), (Guid)machineOf["machine"]!, challenge);
+        return new JsonObject { ["change"] = change, ["faceId"] = phone.FaceId(challenge, hash) }.ToJsonString();
     }
 
     private static string MergeOfAlpha(JsonObject? faceId)

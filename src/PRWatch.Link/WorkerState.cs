@@ -19,8 +19,8 @@ internal sealed record WorkerState
     /// <summary>The devices registered for Face ID; <c>null</c> on Windows, where there are none yet.</summary>
     public required DeviceState? Devices { get; init; }
 
-    /// <summary>True when a tap from this machine's own page needs Face ID; one from a page server elsewhere always
-    /// does.</summary>
+    /// <summary>True when a tap from this machine's own page needs Face ID (one from a page server elsewhere always
+    /// does) and when a settings change needs it from any page.</summary>
     public required bool FaceId { get; init; }
 }
 

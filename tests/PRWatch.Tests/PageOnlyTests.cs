@@ -39,7 +39,7 @@ public sealed class PageOnlyTests
 
         Assert.Contains("PRWatch", page, StringComparison.Ordinal);
         Assert.Equal(JsonSerializer.Serialize(state.Status, PrWatchJson.Options), status);
-        Assert.Equal(PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable, state.FaceId)
+        Assert.Equal(PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable, state.FaceId, state.FaceId)
             .ToJsonString(), prs);
         Assert.Equal("Gamma", (string?)JsonNode.Parse(prs)!["prs"]![0]!["project"]);
         JsonNode game = JsonNode.Parse(settings)!["roots"]!["game"]!;
@@ -161,6 +161,13 @@ public sealed class PageOnlyTests
     [InlineData("save_failed", 500, "{\"error\":\"save_failed\"}")]
     [InlineData("paths_only_on_machine", 409, "{\"error\":\"paths_only_on_machine\"}")]
     [InlineData("remote_settings", 409, "{\"error\":\"remote_settings\"}")]
+    [InlineData("devices_unreadable", 409, "{\"error\":\"devices_unreadable\"}")]
+    [InlineData("no_address", 409, "{\"error\":\"no_address\"}")]
+    [InlineData("face_id_no_device", 409, "{\"error\":\"face_id_no_device\"}")]
+    [InlineData("machine_id_unusable", 409, "{\"error\":\"machine_id_unusable\"}")]
+    [InlineData("face_id_required", 409, "{\"error\":\"face_id_required\"}")]
+    [InlineData("face_id_expired", 409, "{\"error\":\"face_id_expired\"}")]
+    [InlineData("face_id_refused", 409, "{\"error\":\"face_id_refused\"}")]
     public async Task RefusedSettingsChange_GivesItsCode(string code, int httpStatus, string body)
     {
         Assert.Contains(code, SettingsErrors.All);

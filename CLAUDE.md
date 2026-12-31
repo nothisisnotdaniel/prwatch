@@ -64,7 +64,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 
     - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
     - The roots' paths and the `claude` program change only with the command `paths` on the worker's machine, never from a
-      page; a page server on another machine may only switch PRWatch off ([Folder paths](docs/settings-paths.md)).
+      page ([Folder paths](docs/settings-paths.md)). Once a device was registered on the machine, every settings change
+      needs a Face ID signature that the worker checks, only "Turn all off" doesn't until #157; before it a page server
+      on another machine may only switch PRWatch off ([Face ID](docs/face-id-devices.md)).
       Every root is validated as `factoryRoot` was (path, projects and mode against that root's own folder); an
       unknown kind or an invalid root starts nothing.
     - PRs, status, picks, requests and taps are keyed by kind and project (both roots have a project `factory`).
@@ -337,13 +339,14 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and
   restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
 - [A worker on another machine](docs/remote-worker.md): the switch and the commands, pairing, the key and address
-  files, the `/worker` route, `/api/connection`, what stays in memory and the known gaps until #135.
+  files, the `/worker` route, `/api/connection`, what stays in memory and what such a page may do.
 - [Several machines on one page](docs/several-workers.md): which machine a request means (`?worker=`), turning all off,
   removing a machine, names and the limit of 20, and what the page shows for each.
 - [Folder paths](docs/settings-paths.md): the command `paths`, which settings changes a page may make, the settings file's
   lock, its kinds (valid, stale, missing, unusable, linked) and how a running worker takes it up.
-- [Face ID](docs/face-id-devices.md): which taps need it, what is signed and checked, registering a device per machine
-  (again), the command `devices`, the code, the page's address, the files and the routes.
+- [Face ID](docs/face-id-devices.md): which taps and settings changes need it, what is signed and checked, the known
+  limit until #157, registering a device per machine (again), the command `devices`, the code, the page's address, the
+  files and the routes.
 - [Signed requests](docs/signed-requests.md): which taps for the Game Factory are signed or refused, the key file and
   its checks, the expiry after 24 hours and the removal of an expired request file.
 - [Signed releases](docs/signing.md): the one-time setup of the certificate, its secrets and `signing-cert.sha1`, what is

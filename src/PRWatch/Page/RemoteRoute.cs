@@ -84,7 +84,7 @@ internal sealed class RemoteRoute
         stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
     }
 
-    /// <summary>The one settings change that a worker takes from a remote page.</summary>
+    /// <summary>The one settings change that a worker takes from a remote page without Face ID.</summary>
     private static ReadOnlySpan<byte> OffBody => "{\"enabled\":false}"u8;
 
     /// <summary>How this end keeps a connection alive and notices a dead one.</summary>
@@ -212,7 +212,8 @@ internal sealed class RemoteRoute
     {
         try
         {
-            SettingsAnswer answer = await machine.ChangeSettingsAsync(new SettingsCommand { Body = OffBody.ToArray() });
+            SettingsAnswer answer = await machine.ChangeSettingsAsync(
+                new SettingsCommand { Body = OffBody.ToArray(), AllOff = true });
             return answer.Saved is { Enabled: false } ? OffResults.Off : OffResults.Failed;
         }
         catch (WorkerLinkException exception)

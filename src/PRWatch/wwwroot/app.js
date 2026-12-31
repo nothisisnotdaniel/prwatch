@@ -141,6 +141,14 @@ const Texts = {
   copyFailed: "Copy failed",
 };
 
+// The values in the list of changes above Save.
+const ChangeTexts = {
+  on: "on",
+  off: "off",
+  everyProject: "every project",
+  notSet: "not set",
+};
+
 // The Updates block's fixed texts.
 const UpdateTexts = {
   installed: "Installed: PRWatch ",
@@ -218,6 +226,15 @@ const TapTexts = {
   noAnswer: "Nothing was sent: the review worker didn't answer. Tap again.",
 };
 
+// The same for a settings change.
+const SettingsTapTexts = {
+  openAddress: "Nothing was saved. To confirm changes with Face ID, open this page at ",
+  noPasskeys: "Nothing was saved: this browser can't use passkeys. Open the page in Safari to confirm with Face ID or Touch ID.",
+  notConfirmed: "Nothing was saved: the change wasn't confirmed with Face ID or Touch ID. Try again.",
+  failed: "Nothing was saved: this device couldn't confirm the change with Face ID or Touch ID. Try again.",
+  noAnswer: "Nothing was saved: the review worker didn't answer. Try again.",
+};
+
 // The fixed texts of the request routes' error codes (POST /api/prs/challenge, review, merge, cancel).
 const RequestErrors = {
   invalid_request: "PRWatch could not take this request. Check the factory roots in the settings.",
@@ -247,7 +264,14 @@ const SettingsErrors = {
   invalid_settings: "Some settings are not valid. See the marked fields.",
   save_failed: "PRWatch could not save the settings. Try again.",
   paths_only_on_machine: "Not saved: folders and the Claude program can't be changed on this page. Run `scripts/launch-agent.sh paths` on the worker's machine. If you didn't try that, reload the page.",
-  remote_settings: "Not saved: the review worker runs on another machine, so this page can only switch watching off. For everything else, switching it on again included, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
+  remote_settings: "Not saved: the review worker runs on another machine, so without Face ID this page can only switch watching off. For everything else, switching it on again included, register a device in Settings, under \"Face ID\", then try again.",
+  devices_unreadable: "Not saved: the worker's machine can't read its list of devices (devices.json), so it can't check Face ID. Correct or delete that file there, then register your devices again in Settings, under \"Face ID\".",
+  no_address: "Not saved: the worker's machine doesn't know this page's address, so it can't check Face ID. Run `" + AddressCommand + "` in PRWatch's repo folder on that machine, then try again.",
+  face_id_no_device: "Not saved: no device is registered for this page's address. Tap Register in Settings, under \"Face ID\", then run `" + ConfirmCommand + "` in PRWatch's repo folder on the worker's machine.",
+  machine_id_unusable: "Not saved: the file machine-id in PRWatch's data folder on the worker's machine can't be used. Correct or delete it there, then try again.",
+  face_id_required: "Not saved: settings on this machine need Face ID or Touch ID. Try again.",
+  face_id_expired: "Not saved: this confirmation was too old or used already. Try again.",
+  face_id_refused: "Not saved: the worker's machine didn't accept this confirmation. Try again. If that doesn't help and Settings still lists this device under \"Face ID\", run `" + RemoveCommand + "` in PRWatch's repo folder on the worker's machine, then register it again.",
   worker_not_running: WorkerNotRunning,
   worker_required: WorkerRequired,
   unknown_worker: UnknownWorker,
@@ -308,6 +332,7 @@ const WindowsPaths = ".\\src\\PRWatch\\bin\\Debug\\net10.0\\PRWatch.Worker.exe p
 
 // The page's lines while reviews and the Game Factory don't work on Windows.
 const NoReviews = RequestErrors.not_on_windows;
+const NoFaceId = "Face ID doesn't work on Windows yet.";
 const NoGame = "The Game Factory doesn't work on Windows yet.";
 
 // The fixed texts that differ on Windows, per list of texts.
@@ -318,6 +343,10 @@ const WindowsTexts = [
     face_id_refused: RequestErrors.not_on_windows,
   }],
   [SettingsErrors, {
+    remote_settings: "Not saved: the review worker runs on another machine, so this page can only switch watching off. For everything else, switching it on again included, run `./PRWatch.Worker disconnect` in PRWatch's app folder on the worker's machine and use its own page.",
+    no_address: NoFaceId,
+    face_id_no_device: NoFaceId,
+    face_id_refused: NoFaceId,
     paths_only_on_machine: "Not saved: folders and programs can't be changed on this page. Run `" + WindowsPaths + "` in PRWatch's repo folder. If you didn't try that, reload the page.",
   }],
   [SettingsFieldErrors, {
@@ -349,6 +378,8 @@ function showWindows() {
   for (const id of ["updates", "limits", "root-game"]) {
     document.getElementById(id).hidden = true;
   }
+  // Changes aren't listed there.
+  renderChanges();
   // The long command paths stay inside the status card.
   document.getElementById("status-bar").classList.add("windows");
 }
@@ -519,7 +550,8 @@ let armedButton = null;
 let armTimer = null;
 // The armed Remove or "Turn all off" button: { button, label, note, until, timer }.
 let armedControl = null;
-// True from a tap that needs Face ID until its answer: no other tap starts meanwhile.
+// True from a tap or settings change that needs Face ID until its answer: no other one starts meanwhile, and the
+// settings form can't be edited.
 let confirming = false;
 // The line "All machines are off." as last written, or null when "Turn all off" was answered otherwise.
 let allOffLine = null;
@@ -542,11 +574,12 @@ let updateSettingsFailed = false;
 // --- Machines ---
 
 // One machine: its id and name, its last loaded settings (settingsFailure says why there are none), the PR the user just
-// tapped (sent) and how its loads went. nodes is null for the only machine, which uses the page's own elements.
+// tapped (sent) and how its loads went. settingsFaceId says whether a settings change needs Face ID, and switching that
+// one of its switch is on the way. nodes is null for the only machine, which uses the page's own elements.
 function newMachine(id) {
   return { id: id, name: "", nodes: null, block: null, settings: null, settingsFailure: "", sent: null, noData: false,
     connected: false, missing: false, unlisted: false, relisted: false, loading: false, again: false,
-    devices: null, devicesLoading: false };
+    devices: null, devicesLoading: false, settingsFaceId: false, switching: false };
 }
 
 function several() {
@@ -907,7 +940,7 @@ async function loadConnection() {
 
 const MachineTexts = {
   confirmAllOff: "Tap again to turn all off",
-  warnAllOff: "This turns every connected machine off; a review that runs finishes. Each machine can be switched on again only on its own page.",
+  warnAllOff: "This turns every connected machine off; a review that runs finishes. To switch one on again on this page, it needs a device registered for Face ID.",
   turningOff: "Turning all machines off…",
   allOff: "All machines are off.",
   allOffFailed: "Can't tell whether the machines were turned off. Any of them may still start reviews. Try again.",
@@ -989,7 +1022,7 @@ function clearParts(machine, switchError, requestError) {
     part(machine, id).replaceChildren();
   }
   part(machine, "enabled").checked = machine.settings !== null && machine.settings.enabled === true;
-  part(machine, "enabled").disabled = machine.nodes !== null && machine.settings === null;
+  updateSwitch(machine);
   showPart(machine, "switch-error", switchError);
   showPart(machine, "request-error", requestError);
 }
@@ -1192,6 +1225,7 @@ function clearAllOff(line, machine, limits) {
 async function turnAllOff() {
   const button = document.getElementById("all-off-button");
   const note = document.getElementById("all-off-note");
+  button.dataset.off = "yes";
   button.disabled = true;
   note.replaceChildren(element("p", "", MachineTexts.turningOff));
   let data = null;
@@ -1201,7 +1235,8 @@ async function turnAllOff() {
   } catch {
     data = null;
   }
-  button.disabled = false;
+  delete button.dataset.off;
+  button.disabled = confirming;
   const lines = offLines(data).map(line => element("p", "", line));
   note.replaceChildren(...lines);
   allOffLine = lines[0].textContent === MachineTexts.allOff ? lines[0] : null;
@@ -1546,12 +1581,20 @@ async function tapHash(action, pr, machineId, challenge) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text.join("\n"))));
 }
 
-// Has the device sign this tap: { faceId } for its body, or { error } when nothing can be sent. refused marks an answer
-// of the machine, after which the page loads again. Unlike createPasskey it awaits the challenge
-// before Face ID. That is deliberate (the hash it signs holds the challenge; tried in spike #133), so neither of the two
-// is a bug.
-async function signTap(action, pr) {
-  const machine = pr.machine;
+// The hash that stands for this settings change, the exact text that is sent; PasskeyRules.SettingsHash has the same.
+async function settingsHash(change, machineId, challenge) {
+  const encoder = new TextEncoder();
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(change)));
+  const hex = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  const text = ["PRWatch settings 1", machineId, hex, challenge];
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text.join("\n"))));
+}
+
+// Has the device sign what hashOf gives for machine's id and challenge: { faceId } for the body, or { error } (from
+// texts or errors) when nothing can be sent. refused marks an answer of the machine, after which the page loads again.
+// Unlike createPasskey it awaits the challenge before Face ID. That is deliberate (the hash it signs holds the
+// challenge; tried in spike #133), so neither of the two is a bug.
+async function signWith(machine, hashOf, texts, errors) {
   let response;
   let challenge;
   try {
@@ -1562,23 +1605,23 @@ async function signTap(action, pr) {
   }
   if (!response.ok) {
     const code = challenge && challenge.error;
-    return { refused: true, error: code === "worker_no_answer" ? TapTexts.noAnswer
-      : refusalText(textFor(RequestErrors, code, ErrorFallback)) };
+    return { refused: true, error: code === "worker_no_answer" ? texts.noAnswer
+      : refusalText(textFor(errors, code, ErrorFallback)) };
   }
   if (!challenge || typeof challenge.address !== "string" || !PageAddress.test(challenge.address)) {
-    return { error: TapTexts.failed };
+    return { error: texts.failed };
   }
   // The passkeys belong to the machine's address, so no other page can use them.
   if (challenge.address !== location.origin) {
-    return { error: TapTexts.openAddress + challenge.address };
+    return { error: texts.openAddress + challenge.address };
   }
   if (!canMakePasskeys()) {
-    return { error: TapTexts.noPasskeys };
+    return { error: texts.noPasskeys };
   }
   try {
     const credential = await navigator.credentials.get({ publicKey: {
       rpId: location.hostname,
-      challenge: await tapHash(action, pr, challenge.machine, challenge.challenge),
+      challenge: await hashOf(challenge.machine, challenge.challenge),
       allowCredentials: challenge.credentials.map(id => ({ type: "public-key", id: fromBase64Url(id) })),
       userVerification: "required",
       timeout: RegisterSeconds * 1000,
@@ -1591,45 +1634,74 @@ async function signTap(action, pr) {
       signature: toBase64Url(credential.response.signature),
     } };
   } catch (error) {
-    return { error: error && error.name === "NotAllowedError" ? TapTexts.notConfirmed : TapTexts.failed };
+    return { error: error && error.name === "NotAllowedError" ? texts.notConfirmed : texts.failed };
   }
 }
 
-// Every action button as it may be used now: none while a tap is being confirmed.
+// Every control as it may be used now: while a tap or settings change is being confirmed, no action button, no switch,
+// no "Turn all off" and nothing of the settings form.
 function updateActions() {
+  const buttons = [document.getElementById("all-off-button")];
   for (const bar of document.querySelectorAll(".pr-actions")) {
-    for (const button of bar.querySelectorAll("button")) {
-      button.disabled = confirming || button.dataset.off === "yes";
+    buttons.push(...bar.querySelectorAll("button"));
+  }
+  for (const button of buttons) {
+    button.disabled = confirming || button.dataset.off === "yes";
+  }
+  for (const machine of machines) {
+    updateSwitch(machine);
+  }
+  document.getElementById("settings-machine").disabled = confirming;
+  const form = document.getElementById("settings-form");
+  for (const tag of ["input", "select", "button"]) {
+    for (const control of form.querySelectorAll(tag)) {
+      control.disabled = confirming;
     }
   }
 }
 
-// A tap that Face ID confirms: the first tap is enough, and no other starts until it is answered.
-async function confirmTap(action, pr, button) {
-  const focused = document.activeElement === button;
+// machine's switch is off limits while a change is on the way or, with several machines, before its settings are
+// loaded.
+function updateSwitch(machine) {
+  part(machine, "enabled").disabled = confirming || machine.switching
+    || (machine.nodes !== null && machine.settings === null);
+}
+
+// Runs act, which Face ID confirms, started at control: nothing else starts until it is done.
+async function whileConfirming(control, act) {
+  const focused = document.activeElement === control;
   disarm();
   confirming = true;
   updateActions();
-  showMessage("machines-error", "");
-  showPart(pr.machine, "request-error", "");
   try {
-    const signed = await signTap(action, pr);
-    if (signed.faceId) {
-      await tap(action, pr, signed.faceId);
-    } else {
-      showPart(pr.machine, "request-error", signed.error);
-      if (signed.refused === true) {
-        pr.machine.again = true;
-        await refresh();
-      }
-    }
+    await act();
   } finally {
     confirming = false;
     updateActions();
-    if (focused && button.isConnected && [null, document.body].includes(document.activeElement)) {
-      button.focus();
+    if (focused && control.isConnected && [null, document.body].includes(document.activeElement)) {
+      control.focus();
     }
   }
+}
+
+// A tap that Face ID confirms: the first tap is enough.
+function confirmTap(action, pr, button) {
+  const machine = pr.machine;
+  return whileConfirming(button, async () => {
+    showMessage("machines-error", "");
+    showPart(machine, "request-error", "");
+    const signed = await signWith(machine, (id, challenge) => tapHash(action, pr, id, challenge), TapTexts,
+      RequestErrors);
+    if (signed.faceId) {
+      await tap(action, pr, signed.faceId);
+      return;
+    }
+    showPart(machine, "request-error", signed.error);
+    if (signed.refused === true) {
+      machine.again = true;
+      await refresh();
+    }
+  });
 }
 
 // A Review button starts over once this head has a run or a round.
@@ -2010,7 +2082,9 @@ async function loadPrs(machine) {
     await noteRefusal(machine, response);
     return false;
   }
-  renderPrs(machine, await readJson(response));
+  const body = await readJson(response);
+  machine.settingsFaceId = Boolean(body) && body.settingsFaceId === true;
+  renderPrs(machine, body);
   return true;
 }
 
@@ -2069,12 +2143,13 @@ function showSettings(machine, view) {
   machine.settings = view;
   machine.settingsFailure = "";
   part(machine, "enabled").checked = view.enabled === true;
-  part(machine, "enabled").disabled = false;
+  updateSwitch(machine);
   if (machine === chosen) {
     if (loadedSettings === null) {
       showMessage("settings-status", "");
     }
     fillSettings(view);
+    renderChanges();
   }
 }
 
@@ -2084,6 +2159,7 @@ function choose(machine) {
   clearFieldErrors();
   fillSettings(machine.settings === null ? {} : machine.settings);
   loadedSettings = machine.settings;
+  renderChanges();
   showMessage("settings-status", several() && machine.settings === null ? Texts.loading : "");
   showSaveLabel();
 }
@@ -2123,49 +2199,102 @@ function fillSettings(view) {
   }
 }
 
-// The form's values, or null with the bad number fields marked.
+// The form's values; a number field without a number has null.
 function formValues() {
   const values = {};
-  let valid = true;
   for (const name of NumberFields) {
     const text = field(name).value.trim();
     const number = Number(text);
-    if (text === "" || !Number.isFinite(number)) {
-      showMessage("error-" + name, SettingsFieldErrors[name]);
-      valid = false;
-    }
-    values[name] = number;
+    values[name] = text === "" || !Number.isFinite(number) ? null : number;
   }
   values.roots = {};
   for (const kind of RootKinds) {
     const root = {};
     const projects = Array.from(rootField(kind, "projects").selectedOptions, option => option.value);
     root.projects = projects.length === 0 ? null : projects;
-    const mode = rootField(kind, "reviewerMode").value;
-    root.reviewerMode = mode === "" ? null : mode;
     for (const name of RootCheckFields) {
       root[name] = rootField(kind, name).checked;
     }
+    const mode = rootField(kind, "reviewerMode").value;
+    root.reviewerMode = mode === "" ? null : mode;
     values.roots[kind] = root;
   }
-  return valid ? values : null;
+  return values;
 }
 
-// The root fields of values that differ from the loaded settings, per kind; a kind without a change is left out.
-function changedRoots(values) {
+// Marks the number fields without a number; true when there is one.
+function markBadNumbers(values) {
+  const bad = NumberFields.filter(name => values[name] === null);
+  for (const name of bad) {
+    showMessage("error-" + name, SettingsFieldErrors[name]);
+  }
+  return bad.length > 0;
+}
+
+// The one comparison of the form with the loaded settings, for the list above Save and for what Save sends: each field
+// that differs, in the form's order, with its kind (null for a field of no root). A number field without a number is
+// left out.
+function changedFields(values) {
+  const changed = [];
+  const compare = (kind, name, was, value) => {
+    const before = was === undefined ? null : was;
+    if (JSON.stringify(value) !== JSON.stringify(before)) {
+      changed.push({ kind: kind, name: name, before: before, after: value });
+    }
+  };
   const loaded = loadedSettings.roots && typeof loadedSettings.roots === "object" ? loadedSettings.roots : {};
-  const changes = {};
   for (const kind of RootKinds) {
     const before = Object.prototype.hasOwnProperty.call(loaded, kind) && loaded[kind] ? loaded[kind] : {};
     for (const name of Object.keys(values.roots[kind])) {
-      const value = values.roots[kind][name];
-      if (JSON.stringify(value) !== JSON.stringify(before[name] === undefined ? null : before[name])) {
-        changes[kind] = changes[kind] || {};
-        changes[kind][name] = value;
-      }
+      compare(kind, name, before[name], values.roots[kind][name]);
     }
   }
-  return changes;
+  for (const name of NumberFields.filter(one => values[one] !== null)) {
+    compare(null, name, loadedSettings[name], values[name]);
+  }
+  return changed;
+}
+
+// The settings change that Save sends for these fields: only what changed.
+function changeOf(changed) {
+  const change = {};
+  for (const one of changed.filter(item => item.kind === null)) {
+    change[one.name] = one.after;
+  }
+  for (const one of changed.filter(item => item.kind !== null)) {
+    change.roots = change.roots || {};
+    change.roots[one.kind] = change.roots[one.kind] || {};
+    change.roots[one.kind][one.name] = one.after;
+  }
+  return change;
+}
+
+// A setting's value as the list of changes shows it.
+function changeText(name, value) {
+  if (name === "projects") {
+    return Array.isArray(value) ? capped(value.map(project => capped(project, 64)).join(", "), 1000)
+      : ChangeTexts.everyProject;
+  }
+  if (name === "reviewerMode") {
+    return typeof value === "string" ? capped(value, 64) : Texts.defaultMode;
+  }
+  if (RootCheckFields.includes(name)) {
+    return value === true ? ChangeTexts.on : ChangeTexts.off;
+  }
+  return typeof value === "number" ? String(value) : ChangeTexts.notSet;
+}
+
+// Lists above Save what it would change, the old value and the new one; hidden when that is nothing.
+function renderChanges() {
+  const changed = loadedSettings === null || onWindows ? [] : changedFields(formValues());
+  const labels = document.getElementById("settings-form").querySelectorAll("label");
+  document.getElementById("settings-changes-list").replaceChildren(...changed.map(one => {
+    const id = (one.kind === null ? field(one.name) : rootField(one.kind, one.name)).id;
+    const label = Array.from(labels).find(node => node.htmlFor === id).textContent;
+    return element("li", "", (one.kind === null ? "" : rootLabel(one.kind) + " · ") + label + ": "
+      + changeText(one.name, one.before) + " → " + changeText(one.name, one.after));
+  }));
+  document.getElementById("settings-changes").hidden = changed.length === 0;
 }
 
 // The error line of a field name: a shared field, or roots.<kind>.<field> of a known kind and field; else null.
@@ -2184,8 +2313,17 @@ function errorFor(name) {
   return null;
 }
 
-// Shows the fixed texts of a failed settings POST at machine: a refused Save in the form while that machine is still the
-// chosen one, else at its switch.
+// Shows why a settings change of machine wasn't saved: for Save (settings-error) in the form while that machine is
+// still the chosen one, else at its switch.
+function showChangeError(machine, messageId, text) {
+  if (machine === chosen && messageId === "settings-error") {
+    showMessage("settings-error", text);
+  } else {
+    showPart(machine, "switch-error", text);
+  }
+}
+
+// Shows the fixed texts of a refused settings POST at machine.
 async function showSettingsError(machine, response, messageId) {
   const error = await readJson(response);
   const code = error && error.error;
@@ -2193,10 +2331,12 @@ async function showSettingsError(machine, response, messageId) {
   const inForm = machine === chosen;
   const text = code === "invalid_settings" && messageId === "settings-error" && !inForm
     ? InvalidElsewhere : refusalText(textFor(SettingsErrors, code, ErrorFallback));
-  if (inForm && messageId === "settings-error") {
-    showMessage("settings-error", text);
-  } else {
-    showPart(machine, "switch-error", text);
+  showChangeError(machine, messageId, text);
+  if (code === "face_id_required") {
+    // A device was registered since the last load, which then says so: the next tap signs.
+    machine.again = true;
+    await refresh();
+    return;
   }
   if (code === "worker_required" || code === "unknown_worker") {
     await refresh();
@@ -2215,17 +2355,49 @@ async function showSettingsError(machine, response, messageId) {
   }
 }
 
-function postSettings(machine, changes) {
-  return authFetch(SettingsRoute + workerQuery(machine), {
-    method: "POST",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(changes),
-  });
+// Whether a settings change of machine needs Face ID, as its last load said.
+function needsFaceId(machine) {
+  return machine.settingsFaceId && !onWindows;
+}
+
+// Sends changes to machine's worker, with isSigned as the exact text that Face ID confirmed. Returns the answer, or
+// null when there is none: then why stands at messageId.
+async function postSettings(machine, changes, isSigned, messageId) {
+  const change = JSON.stringify(changes);
+  let body = change;
+  if (isSigned) {
+    const signed = await signWith(machine, (id, challenge) => settingsHash(change, id, challenge), SettingsTapTexts,
+      SettingsErrors);
+    if (!signed.faceId) {
+      showChangeError(machine, messageId, signed.error);
+      if (signed.refused === true) {
+        machine.again = true;
+        await refresh();
+      }
+      return null;
+    }
+    body = JSON.stringify({ change: change, faceId: signed.faceId });
+  }
+  try {
+    return await authFetch(SettingsRoute + workerQuery(machine), {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: body,
+    });
+  } catch {
+    if (!tokenViewShown()) {
+      showChangeError(machine, messageId, NetworkError);
+    }
+    return null;
+  }
 }
 
 async function saveSettings(event) {
   event.preventDefault();
+  if (confirming) {
+    return;
+  }
   const machine = chosen;
   clearFieldErrors();
   showPart(machine, "switch-error", "");
@@ -2236,39 +2408,27 @@ async function saveSettings(event) {
     return;
   }
   const values = formValues();
-  if (values === null) {
+  if (markBadNumbers(values)) {
     showMessage("settings-error", SettingsErrors.invalid_settings);
     return;
   }
   // Only the fields that changed are sent.
-  const changes = {};
-  for (const name of Object.keys(values)) {
-    if (name === "roots") {
-      continue;
-    }
-    if (JSON.stringify(values[name]) !== JSON.stringify(loadedSettings[name] === undefined ? null : loadedSettings[name])) {
-      changes[name] = values[name];
-    }
-  }
-  const roots = changedRoots(values);
-  if (Object.keys(roots).length > 0) {
-    changes.roots = roots;
-  }
-  if (Object.keys(changes).length === 0) {
+  const changed = changedFields(values);
+  if (changed.length === 0) {
     showMessage("settings-status", Texts.noChanges);
     return;
   }
-  let response;
-  try {
-    response = await postSettings(machine, changes);
-  } catch {
-    if (!tokenViewShown()) {
-      if (machine === chosen) {
-        showMessage("settings-error", NetworkError);
-      } else {
-        showPart(machine, "switch-error", NetworkError);
-      }
-    }
+  const change = changeOf(changed);
+  if (needsFaceId(machine)) {
+    await whileConfirming(document.getElementById("settings-save"), () => sendSave(machine, change, true));
+  } else {
+    await sendSave(machine, change, false);
+  }
+}
+
+async function sendSave(machine, change, isSigned) {
+  const response = await postSettings(machine, change, isSigned, "settings-error");
+  if (response === null) {
     return;
   }
   if (!response.ok) {
@@ -2287,27 +2447,41 @@ async function saveSettings(event) {
 
 // The switch posts only {"enabled": <bool>} to its own machine; on an error it flips back.
 async function toggleEnabled(machine) {
-  const enabled = part(machine, "enabled").checked;
+  const control = part(machine, "enabled");
+  const enabled = control.checked;
+  if (confirming) {
+    control.checked = !enabled;
+    return;
+  }
   if (machine === chosen) {
     clearFieldErrors();
   }
   showPart(machine, "switch-error", "");
   showMessage("machines-error", "");
-  part(machine, "enabled").disabled = true;
-  let response;
+  if (needsFaceId(machine)) {
+    await whileConfirming(control, () => sendSwitch(machine, enabled, true));
+  } else {
+    await sendSwitch(machine, enabled, false);
+  }
+}
+
+async function sendSwitch(machine, enabled, isSigned) {
+  machine.switching = true;
+  updateSwitch(machine);
+  let response = null;
   try {
-    response = await postSettings(machine, { enabled: enabled });
-  } catch {
+    response = await postSettings(machine, { enabled: enabled }, isSigned, "switch-error");
+  } finally {
+    machine.switching = false;
+    updateSwitch(machine);
+  }
+  if (response === null || !response.ok) {
     part(machine, "enabled").checked = !enabled;
-    part(machine, "enabled").disabled = false;
-    if (!tokenViewShown()) {
-      showPart(machine, "switch-error", NetworkError);
-    }
+  }
+  if (response === null) {
     return;
   }
-  part(machine, "enabled").disabled = false;
   if (!response.ok) {
-    part(machine, "enabled").checked = !enabled;
     await showSettingsError(machine, response, "switch-error");
     return;
   }
@@ -2667,7 +2841,7 @@ const DeviceTexts = {
 
 // The fixed texts of the device routes' error codes.
 const DeviceErrors = {
-  not_on_windows: "Face ID doesn't work on Windows yet.",
+  not_on_windows: NoFaceId,
   no_address: DeviceTexts.noAddress + " " + AddressCommand,
   invalid_registration: "The machine refused this passkey. Nothing was registered. Tap Register to try again.",
   challenge_expired: "This registration is too old or was replaced by a newer one. Tap Register to try again.",
@@ -3205,6 +3379,9 @@ document.getElementById("settings-machine").addEventListener("change", chooseFro
 askFirst(document.getElementById("all-off-button"), document.getElementById("all-off-note"), MachineTexts.confirmAllOff,
   () => MachineTexts.warnAllOff, turnAllOff);
 document.getElementById("settings-form").addEventListener("submit", saveSettings);
+for (const type of ["input", "change"]) {
+  document.getElementById("settings-form").addEventListener(type, renderChanges);
+}
 document.getElementById("auto-update").addEventListener("change", setAutoUpdate);
 document.getElementById("update-channel").addEventListener("change", setUpdateChannel);
 document.getElementById("update-interval").addEventListener("change", setUpdateInterval);

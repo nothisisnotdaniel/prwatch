@@ -178,7 +178,7 @@ public sealed partial class UpdatesWebAppTests
         const string Still = " It may still start reviews.";
         string first = Text(seen, "first");
         Assert.StartsWith("Tap again to turn all off|", first, StringComparison.Ordinal);
-        Assert.Contains("can be switched on again only on its own page", first, StringComparison.Ordinal);
+        Assert.Contains("needs a device registered for Face ID", first, StringComparison.Ordinal);
         Assert.DoesNotContain("#", first, StringComparison.Ordinal);
         // Unarmed again, and the warning can still be read.
         Assert.Equal(first.Replace("Tap again to turn all off|", "Turn all off|", StringComparison.Ordinal),

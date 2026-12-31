@@ -8,14 +8,14 @@ using System.Text.Json;
 namespace PRWatch.Link;
 
 /// <summary>The checks of a new passkey (WebAuthn, attestation <c>none</c>), the code that the page and the machine show
-/// for it, and the checks of a tap signed with one. Pure: it reads no file and no clock.</summary>
+/// for it, and the checks of a tap or a settings change signed with one. Pure: it reads no file and no clock.</summary>
 internal static class PasskeyRules
 {
     /// <summary>ECDSA with P-256 and SHA-256, the only accepted algorithm.</summary>
     public const int Es256 = -7;
 
-    /// <summary>How long a registration may take, from the challenge to the yes on the machine, and a tap from its
-    /// challenge to the worker.</summary>
+    /// <summary>How long a registration may take, from the challenge to the yes on the machine, and a tap or a settings
+    /// change from its challenge to the worker.</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
     /// <summary>The first line of what the code is made from.</summary>
@@ -23,6 +23,9 @@ internal static class PasskeyRules
 
     /// <summary>The first line of the text that a tap's signature covers.</summary>
     private const string TapContext = "PRWatch tap 1";
+
+    /// <summary>The first line of the text that a settings change's signature covers.</summary>
+    private const string SettingsContext = "PRWatch settings 1";
 
     private const string CreateType = "webauthn.create";
 
@@ -87,18 +90,30 @@ internal static class PasskeyRules
             challenge)));
     }
 
-    /// <summary>True when <paramref name="faceId"/> is the signature of <paramref name="tapHash"/>, made at
-    /// <paramref name="address"/> by a verified user with the passkey of <paramref name="publicKey"/>. A counter of 0 and
-    /// the backup flags are fine: synced passkeys have both.</summary>
-    public static bool IsSigned(TapFaceId faceId, byte[] tapHash, PageAddress address, string publicKey)
+    /// <summary>SHA-256 of the text that stands for one settings change: the bytes of its JSON text
+    /// (<paramref name="change"/>), as their own hash, on which machine and for which challenge. Its first line differs
+    /// from a tap's, so neither signature fits the other. <c>app.js</c> has the same.</summary>
+    public static byte[] SettingsHash(byte[] change, Guid machine, string challenge)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(challenge);
+        return SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', SettingsContext, machine.ToString("D"),
+            Convert.ToHexStringLower(SHA256.HashData(change)), challenge)));
+    }
+
+    /// <summary>True when <paramref name="faceId"/> is the signature of <paramref name="signedHash"/> (<see
+    /// cref="TapHash"/> or <see cref="SettingsHash"/>), made at <paramref name="address"/> by a verified user with the
+    /// passkey of <paramref name="publicKey"/>. A counter of 0 and the backup flags are fine: synced passkeys have
+    /// both.</summary>
+    public static bool IsSigned(TapFaceId faceId, byte[] signedHash, PageAddress address, string publicKey)
     {
         ArgumentNullException.ThrowIfNull(faceId);
-        ArgumentNullException.ThrowIfNull(tapHash);
+        ArgumentNullException.ThrowIfNull(signedHash);
         ArgumentNullException.ThrowIfNull(address);
         return Bytes(faceId.AuthenticatorData) is { Length: >= MinDataBytes } data
             && IsVerifiedAt(data, address.Host)
             && Bytes(faceId.ClientDataJson) is { } client
-            && ClientRefusal(client, AssertType, tapHash, address) is null
+            && ClientRefusal(client, AssertType, signedHash, address) is null
             && Bytes(faceId.Signature) is { } signature
             && RemoteKeys.IsSignedByDevice(publicKey, signature, [.. data, .. SHA256.HashData(client)]);
     }

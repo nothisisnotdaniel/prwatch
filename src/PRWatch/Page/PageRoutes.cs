@@ -36,13 +36,15 @@ internal static class PageRoutes
             return Json(context, JsonSerializer.Serialize(state.Status, PrWatchJson.Options),
                 StatusCodes.Status200OK);
         })));
-        // A worker takes every tap of a page server elsewhere only with Face ID.
+        // A worker takes every tap of a page server elsewhere only with Face ID, its settings changes from the first
+        // device on.
         bool isRemote = routes.App.Services.GetService<RemoteHost>() is not null;
         routes.App.MapGet(PrWatchApp.PrsRoute, (Delegate)((HttpContext context) => Answer(context, async worker =>
         {
             WorkerState state = await worker.GetStateAsync();
             return Json(context,
-                PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable, isRemote || state.FaceId)
+                PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable, isRemote || state.FaceId,
+                    state.FaceId)
                     .ToJsonString(),
                 StatusCodes.Status200OK);
         })));
@@ -150,9 +152,9 @@ internal static class PageRoutes
         return Json(context, new JsonObject { ["error"] = code }.ToJsonString(), status);
     }
 
-    /// <summary>Sends the settings change to the worker and answers the saved settings, <c>400 invalid_settings</c>
-    /// with the invalid fields (none for a body over the cap, which is not sent), <c>409
-    /// paths_only_on_machine</c> or <c>remote_settings</c>, or <c>500 save_failed</c>.</summary>
+    /// <summary>Sends the settings change to the worker, unread, and answers the saved settings, <c>400
+    /// invalid_settings</c> with the invalid fields (none for a body over the cap, which is not sent), <c>409</c> with
+    /// <c>paths_only_on_machine</c>, <c>remote_settings</c> or a code of Face ID, or <c>500 save_failed</c>.</summary>
     private static async Task<IResult> ChangeSettings(HttpContext context, IWorkerLink worker)
     {
         byte[]? body = await ReadCapped(context.Request, SettingsCommand.MaxBodyBytes);
@@ -168,7 +170,12 @@ internal static class PageRoutes
             { Error: SettingsErrors.SaveFailed } => Json(context,
                 new JsonObject { ["error"] = SettingsErrors.SaveFailed }.ToJsonString(),
                 StatusCodes.Status500InternalServerError),
-            { Error: SettingsErrors.PathsOnlyOnMachine or SettingsErrors.RemoteSettings } => Json(context,
+            {
+                Error: SettingsErrors.PathsOnlyOnMachine or SettingsErrors.RemoteSettings
+                    or SettingsErrors.DevicesUnreadable or SettingsErrors.NoAddress or SettingsErrors.NoDevice
+                    or SettingsErrors.MachineIdUnusable or SettingsErrors.FaceIdRequired
+                    or SettingsErrors.FaceIdExpired or SettingsErrors.FaceIdRefused
+            } => Json(context,
                 new JsonObject { ["error"] = answer.Error }.ToJsonString(), StatusCodes.Status409Conflict),
             { Error: null, Saved: { } saved, Roots: { } roots } =>
                 Json(context, SettingsView.Build(saved, roots).ToJsonString(), StatusCodes.Status200OK),
@@ -209,8 +216,8 @@ internal static class PageRoutes
         };
     }
 
-    /// <summary>Asks the worker for the challenge that one tap signs, or answers the worker's fixed error code. The
-    /// request needs no body, and none is read.</summary>
+    /// <summary>Asks the worker for the challenge that one tap or settings change signs, or answers the worker's fixed
+    /// error code. The request needs no body, and none is read.</summary>
     private static async Task<IResult> TapChallenge(HttpContext context, IWorkerLink worker)
     {
         DeviceAnswer answer = await worker.RegisterDeviceAsync(

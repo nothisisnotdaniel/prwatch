@@ -182,7 +182,11 @@
       </div>
         <p class="error" id="settings-error" role="alert" hidden></p>
         <p class="status" id="settings-status" role="status"></p>
-        <button class="primary" id="settings-save" type="submit">Save settings</button>
+        <div class="settings-changes" id="settings-changes" hidden>
+          <p class="settings-changes-title">Saving will change:</p>
+          <ul class="settings-changes-list" id="settings-changes-list"></ul>
+        </div>
+        <button class="primary" id="settings-save" type="submit" aria-describedby="settings-changes-list">Save settings</button>
       </form>
       <section class="paired" id="paired" aria-labelledby="paired-title" hidden>
         <h2 class="paired-title" id="paired-title" tabindex="-1">Paired machines</h2>
