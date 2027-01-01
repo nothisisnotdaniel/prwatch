@@ -103,7 +103,7 @@ internal sealed class RemoteCommands
         [RemoteErrors.PairingBusy] = "Another pairing is running. Try again when it is done.",
         [RemoteErrors.NoPairing] = "No worker waits for a confirmation.",
         [RemoteErrors.CodeEnded] = "The pairing ended. Start again with the command 'connect'.",
-        [RemoteErrors.CodeExpired] = "The code is older than 10 minutes. Start again with the command 'connect'.",
+        [RemoteErrors.CodeExpired] = "The code ran out. Start again with the command 'connect'.",
         [RemoteErrors.NotSaved] = "The page server couldn't save this worker. Nothing was changed.",
         [RemoteErrors.TooMany] = "The page server is busy. Try again in a moment.",
     };

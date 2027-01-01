@@ -345,7 +345,8 @@ public sealed class RemoteWorkerEndTests : IDisposable
             .RunAsync(["connect", Address, "--TokenFile", TokenFile], "studio", stop.Token).WaitAsync(WatcherRig.Bound);
 
         Assert.Equal(1, code);
-        Assert.Contains("older than 10 minutes", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("The code ran out. Start again with the command 'connect'.", output.ToString(),
+            StringComparison.Ordinal);
     }
 
     /// <summary>AC-3: <c>confirm</c> shows the other worker's name and code and sends the answer for it.</summary>

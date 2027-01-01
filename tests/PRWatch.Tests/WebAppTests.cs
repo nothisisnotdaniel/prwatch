@@ -205,6 +205,18 @@ public sealed partial class WebAppTests
         AssertFlat("max-width: 100%; overflow-wrap: anywhere;", Body(css, ".connection"));
     }
 
+    /// <summary>Job 1183, AC-12: a code runs out after 3 minutes without an answer or 10 in total, so the pairing block
+    /// says "within".</summary>
+    [Fact]
+    public void AppJs_PairingBlock_SaysTheCodeEndsWithin10Minutes()
+    {
+        string app = RepoFiles.Read("src/PRWatch/wwwroot/app.js");
+
+        AssertFlat("notYours: \"You didn't start this? Then do nothing. The code ends by itself within 10 minutes.\",",
+            app);
+        Assert.DoesNotContain("after 10 minutes", app, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AppJs_LoadsThePageAfterSignIn_WithFixedTexts()
     {

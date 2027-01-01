@@ -849,7 +849,7 @@ const ConnectionTexts = {
   code: "Code: ",
   compare: "Compare the name and the code with the terminal on that machine. Answer y there only if both are the same.",
   confirm: "Then run the command 'confirm' on a machine that is paired already.",
-  notYours: "You didn't start this? Then do nothing. The code ends by itself after 10 minutes.",
+  notYours: "You didn't start this? Then do nothing. The code ends by itself within 10 minutes.",
   countOf: " of ",
   count: " machines are connected.",
   olderWorker: "A machine that tries to connect has a PRWatch that is too old for this page. Update PRWatch on that machine. Taps that already wait are kept for up to 24 hours.",

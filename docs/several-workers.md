@@ -65,8 +65,9 @@ the next one to pair needs no confirmation.
   `workers.json` already keep working; the page adds the first 6 digits of the id to each.
 - With 20 machines or more in the list a new key is refused with `too_many_workers`. A paired key may pair again, and a
   file with up to 50 machines is still read.
-- All 20 can be connected at once. Only 8 connections may wait for their proof, so after a restart of the page server
-  some get `503 too_many` first and get in with their usual retries. The last states take at most 8 MiB each.
+- All 20 can be connected at once. Only 8 connections may wait for their proof, 3 of them from one device
+  ([Devices](remote-worker.md#devices)), so after a restart of the page server some get `503 too_many` first and get in
+  with their usual retries. The last states take at most 8 MiB each.
 
 ## The page
 
