@@ -61,9 +61,9 @@
 #   signing-cert.sha1 is committed at the repo root; until then they are only ad-hoc signed. Its two secrets reach
 #   only macos's Sign step. The setup is in docs/signing.md.
 # The five jobs that build have only contents: read and packages: read; the GITHUB_TOKEN reaches dotnet only
-# on their Restore steps (NuGetPackageSourceCredentials_github), and gh only on "Check the RoomKit package", which
-# pins the restored package's bytes (roomkit.sha256) and checks its attestation from roomkit's release.yml on main
-# before any build imports the package.
+# on their Restore steps (NuGetPackageSourceCredentials_github), and gh only on "Check the RoomKit package". That step
+# runs .github/scripts/check-roomkit.sh, as CI does: it pins the restored package's bytes (roomkit.sha256) and checks
+# its attestation from roomkit's release.yml on main before any build imports the package.
 # Refs, the run number, PR fields, job outputs and the token reach the shell only through environment variables
 # (GITHUB_REF, GITHUB_SHA, GITHUB_RUN_NUMBER and env: blocks), never through ${{ }} inside a run: script.
 # Actions are pinned to full commit SHAs (the tag each one had is in the trailing comment), so a moved tag cannot
@@ -229,34 +229,7 @@ jobs:
       - name: Check the RoomKit package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
-          if [ -z "$version" ]; then
-            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
-            exit 1
-          fi
-          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
-          if [ ! -f "$package" ] || [ -L "$package" ]; then
-            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
-            exit 1
-          fi
-          actual=$(shasum -a 256 "$package" | awk '{ print $1 }')
-          pinned=""
-          if [ -f roomkit.sha256 ]; then
-            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
-          fi
-          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
-            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
-            exit 1
-          fi
-          # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
-          # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
-          # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
-          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
-            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-roomkit.sh shasum
 
       - name: Build
         run: dotnet build -warnaserror --no-restore
@@ -297,34 +270,7 @@ jobs:
       - name: Check the RoomKit package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
-          if [ -z "$version" ]; then
-            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
-            exit 1
-          fi
-          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
-          if [ ! -f "$package" ] || [ -L "$package" ]; then
-            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
-            exit 1
-          fi
-          actual=$(shasum -a 256 "$package" | awk '{ print $1 }')
-          pinned=""
-          if [ -f roomkit.sha256 ]; then
-            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
-          fi
-          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
-            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
-            exit 1
-          fi
-          # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
-          # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
-          # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
-          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
-            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-roomkit.sh shasum
 
       # MSBuild reads every environment variable as a property, ignoring case, so a name like VERSION would
       # become $(Version) here. That is why the names are RELEASE_VERSION and RELEASE_TARGET.
@@ -511,34 +457,7 @@ jobs:
       - name: Check the RoomKit package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
-          if [ -z "$version" ]; then
-            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
-            exit 1
-          fi
-          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
-          if [ ! -f "$package" ] || [ -L "$package" ]; then
-            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
-            exit 1
-          fi
-          actual=$(shasum -a 256 "$package" | awk '{ print $1 }')
-          pinned=""
-          if [ -f roomkit.sha256 ]; then
-            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
-          fi
-          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
-            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
-            exit 1
-          fi
-          # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
-          # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
-          # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
-          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
-            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-roomkit.sh shasum
 
       # MSBuild reads every environment variable as a property, ignoring case, so a name like VERSION would
       # become $(Version) here. That is why the names are RELEASE_VERSION and RELEASE_TARGET.
@@ -699,34 +618,7 @@ jobs:
       - name: Check the RoomKit package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
-          if [ -z "$version" ]; then
-            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
-            exit 1
-          fi
-          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
-          if [ ! -f "$package" ] || [ -L "$package" ]; then
-            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
-            exit 1
-          fi
-          actual=$(shasum -a 256 "$package" | awk '{ print $1 }')
-          pinned=""
-          if [ -f roomkit.sha256 ]; then
-            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
-          fi
-          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
-            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
-            exit 1
-          fi
-          # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
-          # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
-          # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
-          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
-            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-roomkit.sh shasum
 
       # Without the worker (PageOnly) and without .NET's own files, which come from the container's base image. The
       # macos job says why the version comes in as RELEASE_VERSION.
@@ -785,34 +677,7 @@ jobs:
       - name: Check the RoomKit package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
-          if [ -z "$version" ]; then
-            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
-            exit 1
-          fi
-          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
-          if [ ! -f "$package" ] || [ -L "$package" ]; then
-            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
-            exit 1
-          fi
-          actual=$(shasum -a 256 "$package" | awk '{ print $1 }')
-          pinned=""
-          if [ -f roomkit.sha256 ]; then
-            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
-          fi
-          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
-            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
-            exit 1
-          fi
-          # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
-          # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
-          # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
-          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
-            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-roomkit.sh shasum
 
       # Without the worker (PageOnly) and without .NET's own files, which come from the container's base image. The
       # macos job says why the version comes in as RELEASE_VERSION.

@@ -11,6 +11,17 @@ namespace PRWatch.Tests;
 /// run on macOS only.</remarks>
 public sealed partial class ReleaseWorkflowTests : IDisposable
 {
+    internal const string RoomKitScript = ".github/scripts/check-roomkit.sh";
+
+    /// <summary>The whole step that runs the one copy of the RoomKit check, in every macOS and Linux job.</summary>
+    internal const string RoomKitCheck =
+        "      - name: Check the RoomKit package\n        env:\n          GH_TOKEN: ${{ github.token }}\n" +
+        "        run: bash " + RoomKitScript + " shasum\n";
+
+    internal const string RoomKitCheckOnWindows =
+        "      - name: Check the RoomKit package\n        shell: bash\n        env:\n          GH_TOKEN: ${{ github.token }}\n" +
+        "        run: bash " + RoomKitScript + " sha256sum\n";
+
     /// <summary>The Test step of <c>ci.yml</c> and <c>release.yml</c>: a test that hangs for 5 min fails the run
     /// and the log names it, with no dump.</summary>
     internal const string TestCommand =
@@ -184,10 +195,8 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
     public void BuildJobs_RestoreThenCheckRoomKitLikeCi_BeforeAnyOtherDotnet()
     {
         string workflow = Workflow();
-        string check = Step(RepoFiles.Read(".github/workflows/ci.yml"), "Check the RoomKit package");
 
-        Assert.Contains("gh attestation verify \"$package\" --repo nothisisnotdaniel/roomkit", check, StringComparison.Ordinal);
-        Assert.Equal(5, Count(workflow, check));
+        Assert.Equal(5, Count(workflow, RoomKitCheck));
         const string LinuxRestore = "run: dotnet restore src/PRWatch -r linux-arm64 -p:PageOnly=true\n";
         foreach ((string name, string runner, string restoreRun) in new[]
         {
@@ -206,9 +215,9 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
                     "NuGetPackageSourceCredentials_github: Username=github;Password=${{ secrets.GITHUB_TOKEN }}\n        " +
                     restoreRun,
                 Step(job, "Restore"));
-            Assert.Equal(check, Step(job, "Check the RoomKit package"));
+            Assert.Equal(RoomKitCheck, Step(job, "Check the RoomKit package"));
             int restoreAt = job.IndexOf("      - name: Restore\n", StringComparison.Ordinal);
-            int checkAt = job.IndexOf(check, StringComparison.Ordinal);
+            int checkAt = job.IndexOf(RoomKitCheck, StringComparison.Ordinal);
             List<string> dotnets = [.. RunBlocks(job).Where(run => run.StartsWith("run: dotnet ", StringComparison.Ordinal))];
             Assert.Equal(restoreRun.TrimEnd('\n'), dotnets[0]);
             int firstOther = job.IndexOf(dotnets[1], StringComparison.Ordinal);
@@ -225,6 +234,52 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
             Assert.Contains("ref: ${{ needs.version.outputs.release_target }}", checkout, StringComparison.Ordinal);
             Assert.Contains("persist-credentials: false", checkout, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>Goes through every job, so a new one that restores can't leave the check out.</summary>
+    [Fact]
+    public void EveryJobThatRestores_RunsTheRoomKitCheckNext_AndNoOtherJobDoes()
+    {
+        int checks = 0;
+        foreach (string file in new[] { ".github/workflows/ci.yml", ".github/workflows/release.yml" })
+        {
+            string workflow = RepoFiles.Read(file);
+            foreach (string name in JobNames(workflow))
+            {
+                string job = Job(workflow, name);
+                if (!job.Contains("dotnet restore", StringComparison.Ordinal))
+                {
+                    Assert.False(job.Contains("check-roomkit.sh", StringComparison.Ordinal), name);
+                    continue;
+                }
+
+                List<string> steps = StepNames(job);
+                Assert.True(steps.IndexOf("Restore") >= 0, name);
+                Assert.Equal("Check the RoomKit package", steps[steps.IndexOf("Restore") + 1]);
+                Assert.Equal(name == "test-windows" ? RoomKitCheckOnWindows : RoomKitCheck, Step(job, "Check the RoomKit package"));
+                Assert.Equal(1, Count(job, "check-roomkit.sh"));
+                Assert.Equal(1, Count(job, "GH_TOKEN"));
+                checks++;
+            }
+        }
+
+        Assert.Equal(8, checks);
+    }
+
+    [Fact]
+    public void RoomKitCheck_StandsOnlyInItsScript()
+    {
+        string[] holders =
+        [
+            .. Directory.EnumerateFiles(RepoFiles.PathOf(".github"), "*", SearchOption.AllDirectories)
+                .Where(file => File.ReadLines(file).Any(line =>
+                    !line.TrimStart().StartsWith('#') &&
+                    (line.Contains("nothisisnotdaniel/roomkit", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains("roomkit.sha256", StringComparison.OrdinalIgnoreCase))))
+                .Select(file => Path.GetRelativePath(RepoFiles.Root, file).Replace(Path.DirectorySeparatorChar, '/')),
+        ];
+
+        Assert.Equal([RoomKitScript], holders);
     }
 
     [Fact]

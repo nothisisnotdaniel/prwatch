@@ -43,10 +43,12 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   is never committed (no `packageSourceCredentials` in `nuget.config`) and never exported globally: a shell
   profile export would hand it to every process, including `/factory pr` test runs of untrusted PR code. CI uses
   `GITHUB_TOKEN` only on the `Restore` steps (jobs with just `contents: read` and `packages: read`); the next step,
-  "Check the RoomKit package", reads the version pinned in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), checks the restored
-  `roomkit.<v>.nupkg` against `roomkit.sha256` and its build-provenance attestation from roomkit's `release.yml` on
-  `refs/heads/main` (a merged pull request, GitHub-hosted runner) before any build. A RoomKit version bump changes both
-  csprojs that pin it (page server and worker) and `roomkit.sha256` in the same commit.
+  "Check the RoomKit package", runs `.github/scripts/check-roomkit.sh`, the one copy of the check for all eight jobs
+  that restore (`RoomKitCheckStepTests`): it reads the version pinned in `src/PRWatch/PRWatch.csproj`
+  (`Version="[x.y.z]"`), checks the restored `roomkit.<v>.nupkg` against `roomkit.sha256` and its build-provenance
+  attestation from roomkit's `release.yml` on `refs/heads/main` (a merged pull request, GitHub-hosted runner) before any
+  build. A RoomKit version bump changes both csprojs that pin it (page server and worker) and
+  `roomkit.sha256` in the same commit.
 - **Access:** as RoomKit gives it: loopback only (`127.0.0.1:8101`, another port only with `--Port` in a `dev` build),
   `HostCheck`, the bearer token on every `/api/` path (token in `~/Library/Application Support/PRWatch/access-token`),
   reached from the iPhone through `tailscale serve` (`--TailnetHost`). `/api/worker` is the worker's alone: it refuses
