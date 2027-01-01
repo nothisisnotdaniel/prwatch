@@ -500,6 +500,8 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
     private const int MaxLockouts = 256;
 
+    private const int MaxCancelCounts = 256;
+
     /// <summary>Job 1183, AC-1, AC-5: one address gets 3 places, also with a made-up address sent along; a paired
     /// worker at another address still connects, and its accepted connections free their places.</summary>
     [NotWindowsFact(SkipReasons.Remote)]
@@ -672,25 +674,79 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
     public static TheoryData<string> OwnEnds => ["n", "other code", "after the answer", "cut"];
 
-    /// <summary>Job 1183, AC-8: a device that ends its own pairing waits 1 minute, another device not at all.</summary>
+    /// <summary>Job 1183, AC-8: a device that ends its own pairing waits 1 minute, after its second own cancel 1 hour
+    /// (the wait that ended kept the count); another device not at all.</summary>
     [NotWindowsTheory(SkipReasons.Remote)]
     [MemberData(nameof(OwnEnds))]
-    public async Task ADeviceThatEndsItsOwnPairing_Waits1Minute(string how)
+    public async Task ADeviceThatEndsItsOwnPairing_Waits1Minute_ThenLonger(string how)
     {
         using ECDsa third = RemoteKeys.Create();
         RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
-        WebSocket socket = await PairAsync(otherKey, "laptop", FirstCode, Pairer);
+        await EndOwnPairingAsync(how, FirstCode);
+        await AssertBusyAsync(otherKey, Pairer);
+        using (WebSocket elsewhere = await PairAsync(third, "mini", SecondCode, Other))
+        {
+            elsewhere.Abort();
+        }
+
+        await WatcherRig.WaitFor(async () => (await View())["pairing"] is null, "the end of the other pairing");
+        factory.Clock.Advance(OneMinute - TimeSpan.FromTicks(1));
+        await AssertBusyAsync(otherKey, Pairer);
+        factory.Clock.Advance(TimeSpan.FromTicks(1));
+
+        await EndOwnPairingAsync(how, ThirdCode);
+        factory.Clock.Advance(OneHour - TimeSpan.FromTicks(1));
+        await AssertBusyAsync(otherKey, Pairer);
+        factory.Clock.Advance(TimeSpan.FromTicks(1));
+        using WebSocket again = await PairAsync(otherKey, "laptop", "00000004", Pairer);
+        AssertRefused(RemoteErrors.CodeEnded, await ReplyAsync(again, "00000004", yes: false));
+    }
+
+    /// <summary>Job 1183, AC-3, AC-7 (round 2): a real timer may fire a moment before the clock reads its deadline. The
+    /// code runs out anyway, with <c>code_expired</c> and the 1-hour lockout from the deadline.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData("unanswered")]
+    [InlineData("answered")]
+    public async Task ATimerThatFiresEarly_StillEndsTheCode(string how)
+    {
+        using ECDsa third = RemoteKeys.Create();
+        RemoteSamples.SaveKnown(factory.DataFolder, RemoteSamples.Known(key, "studio"));
+        using WebSocket socket = await PairAsync(otherKey, "laptop", FirstCode, Pairer);
+        TimeSpan deadline = ThreeMinutes;
+        if (how == "answered")
+        {
+            Assert.Equal(RemoteStates.Waiting, (await ReplyAsync(socket, FirstCode, yes: true))!.State);
+            factory.Clock.Advance(ThreeMinutes);
+            Assert.NotNull((await View())["pairing"]);
+            deadline = TenMinutes - ThreeMinutes;
+        }
+
+        factory.Clock.Lag = TimeSpan.FromMilliseconds(5);
+        factory.Clock.Advance(deadline);
+
+        AssertRefused(RemoteErrors.CodeExpired,
+            await RemoteDial.ReadAsync<RemoteNews>(socket, CancellationToken.None).WaitAsync(WatcherRig.Bound));
+        Assert.Null((await View())["pairing"]);
+        factory.Clock.Lag = TimeSpan.Zero;
+        await AssertLockedOutAsync(otherKey, Pairer, OneHour, third, SecondCode, ThirdCode);
+    }
+
+    /// <summary>Ends a pairing of <see cref="otherKey"/> from <see cref="Pairer"/> that got <paramref name="code"/> in
+    /// one of the <see cref="OwnEnds"/> ways, and waits until it is over.</summary>
+    private async Task EndOwnPairingAsync(string how, string code)
+    {
+        WebSocket socket = await PairAsync(otherKey, "laptop", code, Pairer);
         switch (how)
         {
             case "n":
-                AssertRefused(RemoteErrors.CodeEnded, await ReplyAsync(socket, FirstCode, yes: false));
+                AssertRefused(RemoteErrors.CodeEnded, await ReplyAsync(socket, code, yes: false));
                 break;
             case "other code":
-                AssertRefused(RemoteErrors.CodeEnded, await ReplyAsync(socket, SecondCode, yes: true));
+                AssertRefused(RemoteErrors.CodeEnded, await ReplyAsync(socket, "99999999", yes: true));
                 break;
             case "after the answer":
-                Assert.Equal(RemoteStates.Waiting, (await ReplyAsync(socket, FirstCode, yes: true))!.State);
-                AssertRefused(RemoteErrors.CodeEnded, await ReplyAsync(socket, FirstCode, yes: true));
+                Assert.Equal(RemoteStates.Waiting, (await ReplyAsync(socket, code, yes: true))!.State);
+                AssertRefused(RemoteErrors.CodeEnded, await ReplyAsync(socket, code, yes: true));
                 break;
             default:
                 socket.Abort();
@@ -699,8 +755,168 @@ public sealed partial class RemoteWorkerTests : IDisposable
 
         socket.Dispose();
         await WatcherRig.WaitFor(async () => (await View())["pairing"] is null, "the end of the pairing");
-        await AssertLockedOutAsync(otherKey, Pairer, OneMinute, third, SecondCode, ThirdCode);
     }
+
+    /// <summary>A pairing from <paramref name="device"/> gets <c>pairing_busy</c>.</summary>
+    private async Task AssertBusyAsync(ECDsa with, string device)
+    {
+        (WebSocket busy, RemoteNews? refused) = await ProveAsync(with, "laptop", RemotePurposes.Pair, device);
+        busy.Dispose();
+        AssertRefused(RemoteErrors.PairingBusy, refused);
+    }
+
+    /// <summary>Job 1183, AC-8: the n-th own cancel of a device waits 1 minute, then 1, 2, 4, 8, 16 and at most 24
+    /// hours; each wait that ends keeps the count.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public void OwnCancels_WaitLongerEachTime_UpTo24Hours()
+    {
+        Pairings pairings = new(new FakeKnownWorkers(), RemoteSamples.Random(), factory.Clock);
+        TimeSpan[] waits = [OneMinute, OneHour, TimeSpan.FromHours(2), TimeSpan.FromHours(4), TimeSpan.FromHours(8),
+            TimeSpan.FromHours(16), TimeSpan.FromHours(24), TimeSpan.FromHours(24)];
+        foreach (TimeSpan wait in waits)
+        {
+            AssertWaits(pairings, Pairer, wait);
+        }
+    }
+
+    /// <summary>Job 1183, AC-8: a count is forgotten 7 days after the device's last own cancel, not a tick
+    /// before.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnOwnCancelCount_IsForgottenAfter7Days(bool forgotten)
+    {
+        Pairings pairings = new(new FakeKnownWorkers(), RemoteSamples.Random(), factory.Clock);
+        KnownWorker worker = new() { Key = "key", Name = "studio" };
+        pairings.Cancel(pairings.Start(worker, Pairer, out _)!);
+        factory.Clock.Advance(OneMinute);
+        pairings.Cancel(pairings.Start(worker, Pairer, out _)!);
+        factory.Clock.Advance(TimeSpan.FromDays(7) - (forgotten ? TimeSpan.Zero : TimeSpan.FromTicks(1)));
+
+        AssertWaits(pairings, Pairer, forgotten ? OneMinute : TimeSpan.FromHours(2));
+    }
+
+    /// <summary>Job 1183, AC-8: a device that pairs, and a restarted page server, start the count again.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData("paired")]
+    [InlineData("restart")]
+    public void APairingOrARestart_ClearsTheCount(string how)
+    {
+        FakeKnownWorkers list = new();
+        Pairings pairings = new(list, RemoteSamples.Random(), factory.Clock);
+        AssertWaits(pairings, Pairer, OneMinute);
+        AssertWaits(pairings, Pairer, OneHour);
+        if (how == "paired")
+        {
+            Pairing pairing = waited!;
+            waited = null;
+            pairings.Answer(pairing, new RemoteReply { Code = pairing.Code, Yes = true });
+            Assert.True(pairing.Ended.IsCompletedSuccessfully);
+            Assert.Null(pairing.Ended.Result);
+            Assert.Equal(0, pairings.CancelCountDevices);
+        }
+        else
+        {
+            pairings = new Pairings(list, RemoteSamples.Random(), factory.Clock);
+            waited = null;
+        }
+
+        AssertWaits(pairings, Pairer, OneMinute);
+    }
+
+    /// <summary>Job 1183, AC-8 (and review-security 2 of round 1): a device that ends its pairing at the deadline,
+    /// before the timer ran, gets the 1-hour lockout of a run-out, and its count doesn't change.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData("cut")]
+    [InlineData("n")]
+    public async Task AnOwnEndAtTheDeadline_IsARunOut(string how)
+    {
+        Pairings pairings = new(new FakeKnownWorkers(), RemoteSamples.Random(), factory.Clock);
+        KnownWorker worker = new() { Key = "key", Name = "studio" };
+        Pairing pairing = pairings.Start(worker, Pairer, out _)!;
+        factory.Clock.Advance(ThreeMinutes);
+        if (how == "cut")
+        {
+            pairings.Cancel(pairing);
+        }
+        else
+        {
+            pairings.Answer(pairing, new RemoteReply { Code = pairing.Code, Yes = false });
+        }
+
+        Assert.Equal(RemoteErrors.CodeExpired, await pairing.Ended.WaitAsync(WatcherRig.Bound));
+        Assert.Equal(0, pairings.CancelCountDevices);
+        factory.Clock.Advance(OneHour - TimeSpan.FromTicks(1));
+        Assert.Null(pairings.Start(worker, Pairer, out string busy));
+        Assert.Equal(RemoteErrors.PairingBusy, busy);
+        factory.Clock.Advance(TimeSpan.FromTicks(1));
+        AssertWaits(pairings, Pairer, OneMinute);
+    }
+
+    /// <summary>Job 1183, AC-11: at most 256 devices have a count: forgotten counts go first, then the one whose last
+    /// own cancel is oldest.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public void TheOwnCancelCounts_HoldAtMost256Devices()
+    {
+        Pairings pairings = new(new FakeKnownWorkers(), RemoteSamples.Random(), factory.Clock);
+        KnownWorker worker = new() { Key = "key", Name = "studio" };
+        void Cancel(string device)
+        {
+            pairings.Cancel(pairings.Start(worker, device, out _)!);
+            factory.Clock.Advance(TimeSpan.FromTicks(1));
+        }
+
+        Cancel("old");
+        Cancel("older");
+        factory.Clock.Advance(TimeSpan.FromDays(1));
+        for (int index = 1; index < MaxCancelCounts - 1; index++)
+        {
+            Cancel("10.0.0." + index);
+        }
+
+        Assert.Equal(MaxCancelCounts, pairings.CancelCountDevices);
+        // "old" and "older" are forgotten now, the others not yet: both go, not just the oldest.
+        factory.Clock.Advance(TimeSpan.FromDays(6));
+        Cancel("new");
+        Assert.Equal(MaxCancelCounts - 1, pairings.CancelCountDevices);
+        Cancel("newer");
+        Assert.Equal(MaxCancelCounts, pairings.CancelCountDevices);
+        Cancel("newest");
+        Assert.Equal(MaxCancelCounts, pairings.CancelCountDevices);
+
+        // 10.0.0.2 kept its count, so its second cancel waits 1 hour; 10.0.0.1 lost its count, and "old" its own.
+        Cancel("10.0.0.2");
+        Cancel("10.0.0.1");
+        Cancel("old");
+        factory.Clock.Advance(OneMinute);
+        Assert.Null(pairings.Start(worker, "10.0.0.2", out string busy));
+        Assert.Equal(RemoteErrors.PairingBusy, busy);
+        Pairing first = pairings.Start(worker, "10.0.0.1", out _)!;
+        Assert.NotNull(first);
+        pairings.Cancel(first);
+        Assert.NotNull(pairings.Start(worker, "old", out _));
+    }
+
+    /// <summary>Cancels the pairing that the last call started, or else a new one, from <paramref name="device"/>;
+    /// then the device is busy one tick before <paramref name="wait"/> and starts a pairing at it, which stays running
+    /// for the next call (<see cref="waited"/>; the clock stands there afterwards).</summary>
+    private void AssertWaits(Pairings pairings, string device, TimeSpan wait)
+    {
+        KnownWorker worker = new() { Key = "key", Name = "studio" };
+        Pairing? pairing = waited ?? pairings.Start(worker, device, out _);
+        Assert.NotNull(pairing);
+        waited = null;
+        pairings.Cancel(pairing);
+        factory.Clock.Advance(wait - TimeSpan.FromTicks(1));
+        Assert.Null(pairings.Start(worker, device, out string busy));
+        Assert.Equal(RemoteErrors.PairingBusy, busy);
+        factory.Clock.Advance(TimeSpan.FromTicks(1));
+        waited = pairings.Start(worker, device, out string error);
+        Assert.Equal("", error);
+    }
+
+    /// <summary>The pairing that <see cref="AssertWaits"/> started last.</summary>
+    private Pairing? waited;
 
     /// <summary>Job 1183, AC-9: a pairing that ends paired, or by a removed machine, locks nobody out.</summary>
     [NotWindowsTheory(SkipReasons.Remote)]

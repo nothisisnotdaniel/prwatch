@@ -355,11 +355,13 @@ internal sealed class RemoteRoute
 
         try
         {
-            // The first ends an unanswered code, the second every code; each checks again whether the code ran out.
+            // The first ends an unanswered code, the second every code. Each trusts that it fired, not the clock: a
+            // timer may fire a moment before the clock reads its deadline.
             using CancellationTokenSource answerBy = new(Pairings.AnswerTime, time);
             using CancellationTokenSource lifetime = new(Pairings.Lifetime, time);
-            using CancellationTokenRegistration unanswered = answerBy.Token.Register(() => pairings.Expire(pairing));
-            using CancellationTokenRegistration end = lifetime.Token.Register(() => pairings.Expire(pairing));
+            using CancellationTokenRegistration unanswered =
+                answerBy.Token.Register(() => pairings.AnswerTimeUp(pairing));
+            using CancellationTokenRegistration end = lifetime.Token.Register(() => pairings.LifetimeUp(pairing));
             await SayAsync(socket, new RemoteNews { State = RemoteStates.Code, Code = pairing.Code });
             if (await ReplyBeforeAsync(socket, pairing) is { } reply)
             {

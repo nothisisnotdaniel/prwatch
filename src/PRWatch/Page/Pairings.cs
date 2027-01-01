@@ -80,8 +80,8 @@ internal sealed class Pairing
 /// worker's own user completes it; after that also a paired worker must confirm it. A worker that is paired already may
 /// pair again, for a new name, without another one. A device (<see cref="RemoteSource"/>) whose code ran out or was
 /// refused on a paired machine can't start a pairing for <see cref="RefusedLockout"/>, one that ended its own for
-/// <see cref="OwnEndLockout"/>. Its lock also guards the list of paired workers: who gets a place
-/// (<see cref="Admit"/>) and who is removed (<see cref="Remove"/>).</summary>
+/// longer with each of its own cancels (<see cref="OwnCancelLockout"/>). Its lock also guards the list of paired
+/// workers: who gets a place (<see cref="Admit"/>) and who is removed (<see cref="Remove"/>).</summary>
 internal sealed class Pairings
 {
     /// <summary>A code without the waiting worker's answer runs out after this.</summary>
@@ -94,12 +94,22 @@ internal sealed class Pairings
     /// pairing.</summary>
     public static readonly TimeSpan RefusedLockout = TimeSpan.FromHours(1);
 
-    /// <summary>How long a device that ended its own pairing can't start the next one.</summary>
+    /// <summary>How long a device that ended its own pairing for the first time can't start the next one.</summary>
     public static readonly TimeSpan OwnEndLockout = TimeSpan.FromMinutes(1);
+
+    /// <summary>The longest wait after an own cancel.</summary>
+    public static readonly TimeSpan LongestOwnEndLockout = TimeSpan.FromHours(24);
+
+    /// <summary>A device's count of own cancels is forgotten this long after its last one.</summary>
+    public static readonly TimeSpan OwnCancelMemory = TimeSpan.FromDays(7);
 
     /// <summary>The most devices that are kept locked out; past it the expired ones go first, then the one that ends
     /// soonest.</summary>
     public const int MaxLockouts = 256;
+
+    /// <summary>The most devices whose own cancels are counted; past it the forgotten counts go first, then the one
+    /// whose last own cancel is oldest.</summary>
+    public const int MaxCancelCounts = 256;
 
     /// <summary>With this many paired workers a new one is refused. A longer list, from before this limit, still
     /// counts.</summary>
@@ -117,6 +127,9 @@ internal sealed class Pairings
 
     /// <summary>The devices that can't start a pairing, each until its time; in memory only.</summary>
     private readonly Dictionary<string, DateTimeOffset> lockouts = new(StringComparer.Ordinal);
+
+    /// <summary>The own cancels of each device, with the time of its last one; in memory only.</summary>
+    private readonly Dictionary<string, OwnCancels> cancels = new(StringComparer.Ordinal);
 
     /// <summary>The list as it was last read or saved.</summary>
     private ImmutableArray<KnownWorker> lastKnown = [];
@@ -158,6 +171,18 @@ internal sealed class Pairings
                 }
 
                 return current;
+            }
+        }
+    }
+
+    /// <summary>The number of devices whose own cancels are counted, forgotten ones included.</summary>
+    public int CancelCountDevices
+    {
+        get
+        {
+            lock (gate)
+            {
+                return cancels.Count;
             }
         }
     }
@@ -228,7 +253,7 @@ internal sealed class Pairings
 
             if (!reply.Yes || reply.Code != pairing.Code)
             {
-                EndCurrent(RemoteErrors.CodeEnded, OwnEndLockout);
+                CancelCurrent();
                 return;
             }
 
@@ -274,7 +299,8 @@ internal sealed class Pairings
     }
 
     /// <summary>The device that started <paramref name="pairing"/> ended it, when it still runs: by a message after its
-    /// answer or the end of its connection. That device waits <see cref="OwnEndLockout"/>.</summary>
+    /// answer or the end of its connection. That is its own cancel (<see cref="OwnCancelLockout"/>), unless the code
+    /// has run out already and only its timer hasn't run yet.</summary>
     public void Cancel(Pairing pairing)
     {
         ArgumentNullException.ThrowIfNull(pairing);
@@ -282,23 +308,51 @@ internal sealed class Pairings
         {
             if (current == pairing)
             {
-                EndCurrent(RemoteErrors.CodeEnded, OwnEndLockout);
+                CancelCurrent();
             }
         }
     }
 
-    /// <summary>Ends <paramref name="pairing"/> with <see cref="RemoteErrors.CodeExpired"/> when it still runs and its
-    /// code has run out; for the timers of its connection.</summary>
-    public void Expire(Pairing pairing)
+    /// <summary>The timer for <see cref="AnswerTime"/> of <paramref name="pairing"/> fired: it ends with
+    /// <see cref="RemoteErrors.CodeExpired"/> when it still runs without the waiting worker's answer. The timer is
+    /// trusted, not the clock, which may still read a moment before the deadline.</summary>
+    public void AnswerTimeUp(Pairing pairing)
     {
         ArgumentNullException.ThrowIfNull(pairing);
         lock (gate)
         {
-            if (current == pairing && pairing.IsOver(time.GetUtcNow()))
+            if (current == pairing && !pairing.Answered)
             {
-                EndCurrent(RemoteErrors.CodeExpired, RefusedLockout);
+                RunOut(pairing.AnswerBy);
             }
         }
+    }
+
+    /// <summary>The timer for <see cref="Lifetime"/> of <paramref name="pairing"/> fired: it ends with
+    /// <see cref="RemoteErrors.CodeExpired"/> when it still runs, whatever the clock reads.</summary>
+    public void LifetimeUp(Pairing pairing)
+    {
+        ArgumentNullException.ThrowIfNull(pairing);
+        lock (gate)
+        {
+            if (current == pairing)
+            {
+                RunOut(pairing.EndsAt);
+            }
+        }
+    }
+
+    /// <summary>How long a device waits after its <paramref name="count"/>-th own cancel: 1 minute for the first, then
+    /// 1, 2, 4, 8, 16 hours and at most <see cref="LongestOwnEndLockout"/>.</summary>
+    public static TimeSpan OwnCancelLockout(int count)
+    {
+        if (count <= 1)
+        {
+            return OwnEndLockout;
+        }
+
+        // 2^5 hours is past the longest wait already, and a larger shift would overflow.
+        return count - 2 >= 5 ? LongestOwnEndLockout : TimeSpan.FromHours(1 << (count - 2));
     }
 
     /// <summary>Calls <paramref name="take"/> for the paired worker with <paramref name="key"/> while nobody can remove
@@ -415,7 +469,15 @@ internal sealed class Pairings
 
         ImmutableArray<KnownWorker> next =
             [.. workers.Where(worker => worker.Key != pairing.Worker.Key), pairing.Worker];
-        EndCurrent(Save(next) ? null : RemoteErrors.NotSaved);
+        if (!Save(next))
+        {
+            EndCurrent(RemoteErrors.NotSaved);
+            return;
+        }
+
+        // A device that paired is trusted again: its next own cancel waits the first step.
+        cancels.Remove(pairing.Source);
+        EndCurrent(null);
     }
 
     private void EndCurrent(string? error)
@@ -426,15 +488,67 @@ internal sealed class Pairings
     }
 
     /// <summary>Ends the running pairing with <paramref name="error"/> and locks its device out for
-    /// <paramref name="lockout"/>.</summary>
-    private void EndCurrent(string error, TimeSpan lockout)
+    /// <paramref name="lockout"/> from <paramref name="from"/>, or from now when that is later.</summary>
+    private void EndCurrent(string error, TimeSpan lockout, DateTimeOffset? from = null)
     {
         if (current is { } ended)
         {
-            LockOut(ended.Source, time.GetUtcNow() + lockout);
+            DateTimeOffset now = time.GetUtcNow();
+            LockOut(ended.Source, (from is { } start && start > now ? start : now) + lockout);
         }
 
         EndCurrent(error);
+    }
+
+    /// <summary>The running pairing ran out at <paramref name="deadline"/>.</summary>
+    private void RunOut(DateTimeOffset deadline)
+    {
+        EndCurrent(RemoteErrors.CodeExpired, RefusedLockout, deadline);
+    }
+
+    /// <summary>The device of the running pairing ended it itself. Before the deadline that counts as its own cancel,
+    /// at or after it as a code that ran out, which changes no count.</summary>
+    private void CancelCurrent()
+    {
+        if (current is not { } pairing)
+        {
+            return;
+        }
+
+        DateTimeOffset now = time.GetUtcNow();
+        if (pairing.IsOver(now))
+        {
+            RunOut(now);
+            return;
+        }
+
+        int count = CountCancel(pairing.Source, now);
+        EndCurrent(RemoteErrors.CodeEnded, OwnCancelLockout(count));
+    }
+
+    /// <summary>Counts an own cancel of <paramref name="source"/> at <paramref name="now"/> and gives its number; a
+    /// count whose last cancel is <see cref="OwnCancelMemory"/> old is forgotten first.</summary>
+    private int CountCancel(string source, DateTimeOffset now)
+    {
+        int count = cancels.TryGetValue(source, out OwnCancels earlier) && now < earlier.Last + OwnCancelMemory
+            ? earlier.Count + 1
+            : 1;
+        if (!cancels.ContainsKey(source) && cancels.Count >= MaxCancelCounts)
+        {
+            foreach (string forgotten in cancels.Where(one => now >= one.Value.Last + OwnCancelMemory)
+                .Select(one => one.Key).ToArray())
+            {
+                cancels.Remove(forgotten);
+            }
+
+            if (cancels.Count >= MaxCancelCounts)
+            {
+                cancels.Remove(cancels.MinBy(one => one.Value.Last).Key);
+            }
+        }
+
+        cancels[source] = new OwnCancels(count, now);
+        return count;
     }
 
     private bool IsLockedOut(string source)
@@ -466,4 +580,7 @@ internal sealed class Pairings
 
         lockouts[source] = until;
     }
+
+    /// <summary>How many own cancels a device made, and when its last one was.</summary>
+    private readonly record struct OwnCancels(int Count, DateTimeOffset Last);
 }

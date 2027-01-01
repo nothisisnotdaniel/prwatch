@@ -101,12 +101,30 @@ gets `pairing_busy`, and every other device can pair at once:
 | The pairing ended | The device waits |
 |---|---|
 | its code ran out (3 or 10 minutes), or a paired machine answered `n` in `confirm` | 1 hour |
-| by the device itself: an `n`, an answer with another code, a message after its answer, or the end of its connection | 1 minute |
+| by the device itself (an own cancel): an `n`, an answer with another code, a message after its answer, or the end of its connection, a dropped one too | 1 minute for the first, then longer (below) |
 | paired, by a removed machine, or because of the list (`workers_unknown`, `not_saved`, or `name_taken`, `too_many_workers` and `code_ended` when the list changed meanwhile) | no wait |
 
-A refusal before the start (`name_taken`, `too_many_workers`) starts no pairing and makes nobody wait. The waits are
-kept in memory only, for at most 256 devices (past that, the ones that are over go first, then the one that ends
-soonest), so a restart of the page server clears them.
+A refusal before the start (`name_taken`, `too_many_workers`) starts no pairing and makes nobody wait. An own end at or
+after the deadline, before the page server's timer ran, counts as a code that ran out (1 hour), not as an own cancel.
+
+Own cancels are counted per device, and each one waits longer:
+
+| Own cancel | The device waits |
+|---|---|
+| 1st | 1 minute |
+| 2nd | 1 hour |
+| 3rd, 4th, 5th, 6th | 2, 4, 8, 16 hours |
+| 7th and every later one | 24 hours |
+
+A wait that ends keeps the count. The count is forgotten 7 days after the device's last own cancel, or when that device
+pairs successfully; then the next own cancel waits 1 minute again. A run-out and a paired machine's `n` wait their hour
+and don't change the count, and a new wait never shortens a longer one. The worker can't tell how long its machine must
+wait (the messages carry no wait), so its texts name the range: `code_expired` says 1 hour, `code_ended` and the new
+machine's own `n` say 1 minute at the earliest and up to 24 hours.
+
+The waits and the counts are kept in memory only, each for at most 256 devices (past that, waits that are over and
+forgotten counts go first, then the wait that ends soonest and the count whose last own cancel is oldest), so a restart
+of the page server clears them.
 
 ### Devices
 
@@ -119,8 +137,9 @@ always loopback. Each device holds at most 3 of the 8 places for connections tha
 can't stop a paired worker elsewhere from reconnecting; an accepted connection frees its place. No address is logged.
 
 Known limits: the header counts only because the page server listens on loopback behind `tailscale serve`; any program
-on the page server's machine can send any address in it. Several hostile devices together can still fill the 8 places or
-take turns at the one pairing. The very first pairing, while no worker is known, is open to any device (#163).
+on the page server's machine can send any address in it, and with 256 made-up addresses it can also push a real
+device's wait or count out of the lists. Several hostile devices together can still fill the 8 places or take turns at
+the one pairing. The very first pairing, while no worker is known, is open to any device (#163).
 
 ## What the page server keeps
 
@@ -128,9 +147,9 @@ take turns at the one pairing. The very first pairing, while no worker is known,
   same file rules as above). Only a file that truly isn't there means that none is known. One that can't be read or
   isn't valid means that the workers are unknown, and everything is refused (`workers_unknown`).
 - `waiting-taps.json` in its data folder: the taps for a worker that is away ([Waiting taps](waiting-taps.md)).
-- In memory only: the pairing, the [waits](#the-connection) of devices after a pairing and each worker's last state,
-  which it asks for on connect and every 60 s. No state or code is written to disk, and no state, tap or code is
-  logged. After a restart there is no data but the waiting taps until a worker connects.
+- In memory only: the pairing, the [waits and own-cancel counts](#the-connection) of devices and each worker's last
+  state, which it asks for on connect and every 60 s. No state or code is written to disk, and no state, tap or code
+  is logged. After a restart there is no data but the waiting taps until a worker connects.
 
 ## The page
 
