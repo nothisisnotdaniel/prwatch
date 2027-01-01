@@ -11,6 +11,17 @@ namespace PRWatch.Tests;
 /// run on macOS only.</remarks>
 public sealed partial class ReleaseWorkflowTests : IDisposable
 {
+    internal const string RoomKitScript = ".github/scripts/check-roomkit.sh";
+
+    /// <summary>The whole step that runs the one copy of the RoomKit check, in every macOS and Linux job.</summary>
+    internal const string RoomKitCheck =
+        "      - name: Check the RoomKit package\n        env:\n          GH_TOKEN: ${{ github.token }}\n" +
+        "        run: bash " + RoomKitScript + " shasum\n";
+
+    internal const string RoomKitCheckOnWindows =
+        "      - name: Check the RoomKit package\n        shell: bash\n        env:\n          GH_TOKEN: ${{ github.token }}\n" +
+        "        run: bash " + RoomKitScript + " sha256sum\n";
+
     /// <summary>The Test step of <c>ci.yml</c> and <c>release.yml</c>: a test that hangs for 5 min fails the run
     /// and the log names it, with no dump.</summary>
     internal const string TestCommand =
@@ -44,7 +55,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.DoesNotContain("\n    tags:", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("pull_request_target", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("workflow_dispatch", workflow, StringComparison.Ordinal);
-        Assert.Equal(["version", "macos-tests", "macos", "verify", "release", "prune"], JobNames(workflow));
+        Assert.Equal(["version", "macos-tests", "macos", "verify", "linux", "linux-verify", "release", "prune"], JobNames(workflow));
     }
 
     [Fact]
@@ -56,6 +67,8 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal(["contents: read", "packages: read"], Permissions(Job(workflow, "macos-tests")));
         Assert.Equal(["contents: read", "packages: read"], Permissions(Job(workflow, "macos")));
         Assert.Equal(["contents: read", "packages: read"], Permissions(Job(workflow, "verify")));
+        Assert.Equal(["contents: read", "packages: read"], Permissions(Job(workflow, "linux")));
+        Assert.Equal(["contents: read", "packages: read"], Permissions(Job(workflow, "linux-verify")));
         Assert.Equal(
             ["contents: write", "id-token: write", "attestations: write"], Permissions(Job(workflow, "release")));
         Assert.Equal(["contents: write"], Permissions(Job(workflow, "prune")));
@@ -63,13 +76,13 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Equal(1, Count(workflow, "      attestations: write\n"));
         Assert.Equal(2, Count(workflow, "      contents: write\n"));
         int permissionLines = workflow.Split('\n').Count(line => line.TrimStart().StartsWith("permissions:", StringComparison.Ordinal));
-        Assert.Equal(7, permissionLines);
-        foreach (string job in new[] { "version", "macos-tests", "macos", "verify" })
+        Assert.Equal(9, permissionLines);
+        foreach (string job in new[] { "version", "macos-tests", "macos", "verify", "linux", "linux-verify" })
         {
             Assert.DoesNotContain("write", string.Join('\n', Permissions(Job(workflow, job))), StringComparison.Ordinal);
         }
 
-        Assert.Equal(3, Count(workflow, "      packages: "));
+        Assert.Equal(5, Count(workflow, "      packages: "));
         Assert.DoesNotContain("packages: write", workflow, StringComparison.Ordinal);
     }
 
@@ -182,15 +195,16 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
     public void BuildJobs_RestoreThenCheckRoomKitLikeCi_BeforeAnyOtherDotnet()
     {
         string workflow = Workflow();
-        string check = Step(RepoFiles.Read(".github/workflows/ci.yml"), "Check the RoomKit package");
 
-        Assert.Contains("gh attestation verify \"$package\" --repo nothisisnotdaniel/roomkit", check, StringComparison.Ordinal);
-        Assert.Equal(3, Count(workflow, check));
-        foreach ((string name, string restoreRun) in new[]
+        Assert.Equal(5, Count(workflow, RoomKitCheck));
+        const string LinuxRestore = "run: dotnet restore src/PRWatch -r linux-arm64 -p:PageOnly=true\n";
+        foreach ((string name, string runner, string restoreRun) in new[]
         {
-            ("macos-tests", "run: dotnet restore\n"),
-            ("macos", "run: dotnet restore src/PRWatch -r osx-arm64\n"),
-            ("verify", "run: dotnet restore src/PRWatch -r osx-arm64\n"),
+            ("macos-tests", "macos-15", "run: dotnet restore\n"),
+            ("macos", "macos-15", "run: dotnet restore src/PRWatch -r osx-arm64\n"),
+            ("verify", "macos-15", "run: dotnet restore src/PRWatch -r osx-arm64\n"),
+            ("linux", "ubuntu-24.04-arm", LinuxRestore),
+            ("linux-verify", "ubuntu-24.04-arm", LinuxRestore),
         })
         {
             string job = Job(workflow, name);
@@ -201,9 +215,9 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
                     "NuGetPackageSourceCredentials_github: Username=github;Password=${{ secrets.GITHUB_TOKEN }}\n        " +
                     restoreRun,
                 Step(job, "Restore"));
-            Assert.Equal(check, Step(job, "Check the RoomKit package"));
+            Assert.Equal(RoomKitCheck, Step(job, "Check the RoomKit package"));
             int restoreAt = job.IndexOf("      - name: Restore\n", StringComparison.Ordinal);
-            int checkAt = job.IndexOf(check, StringComparison.Ordinal);
+            int checkAt = job.IndexOf(RoomKitCheck, StringComparison.Ordinal);
             List<string> dotnets = [.. RunBlocks(job).Where(run => run.StartsWith("run: dotnet ", StringComparison.Ordinal))];
             Assert.Equal(restoreRun.TrimEnd('\n'), dotnets[0]);
             int firstOther = job.IndexOf(dotnets[1], StringComparison.Ordinal);
@@ -215,11 +229,57 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
 
             Assert.Equal(1, Count(job, "NuGetPackageSourceCredentials_github: "));
             Assert.Equal(1, Count(job, "GH_TOKEN"));
-            Assert.Contains("    runs-on: macos-15\n", job, StringComparison.Ordinal);
+            Assert.Contains("    runs-on: " + runner + "\n", job, StringComparison.Ordinal);
             string checkout = Step(job, StepNames(job)[0]);
             Assert.Contains("ref: ${{ needs.version.outputs.release_target }}", checkout, StringComparison.Ordinal);
             Assert.Contains("persist-credentials: false", checkout, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>Goes through every job, so a new one that restores can't leave the check out.</summary>
+    [Fact]
+    public void EveryJobThatRestores_RunsTheRoomKitCheckNext_AndNoOtherJobDoes()
+    {
+        int checks = 0;
+        foreach (string file in new[] { ".github/workflows/ci.yml", ".github/workflows/release.yml" })
+        {
+            string workflow = RepoFiles.Read(file);
+            foreach (string name in JobNames(workflow))
+            {
+                string job = Job(workflow, name);
+                if (!job.Contains("dotnet restore", StringComparison.Ordinal))
+                {
+                    Assert.False(job.Contains("check-roomkit.sh", StringComparison.Ordinal), name);
+                    continue;
+                }
+
+                List<string> steps = StepNames(job);
+                Assert.True(steps.IndexOf("Restore") >= 0, name);
+                Assert.Equal("Check the RoomKit package", steps[steps.IndexOf("Restore") + 1]);
+                Assert.Equal(name == "test-windows" ? RoomKitCheckOnWindows : RoomKitCheck, Step(job, "Check the RoomKit package"));
+                Assert.Equal(1, Count(job, "check-roomkit.sh"));
+                Assert.Equal(1, Count(job, "GH_TOKEN"));
+                checks++;
+            }
+        }
+
+        Assert.Equal(8, checks);
+    }
+
+    [Fact]
+    public void RoomKitCheck_StandsOnlyInItsScript()
+    {
+        string[] holders =
+        [
+            .. Directory.EnumerateFiles(RepoFiles.PathOf(".github"), "*", SearchOption.AllDirectories)
+                .Where(file => File.ReadLines(file).Any(line =>
+                    !line.TrimStart().StartsWith('#') &&
+                    (line.Contains("nothisisnotdaniel/roomkit", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains("roomkit.sha256", StringComparison.OrdinalIgnoreCase))))
+                .Select(file => Path.GetRelativePath(RepoFiles.Root, file).Replace(Path.DirectorySeparatorChar, '/')),
+        ];
+
+        Assert.Equal([RoomKitScript], holders);
     }
 
     [Fact]
@@ -241,7 +301,10 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains("    needs: version\n", tests, StringComparison.Ordinal);
         Assert.Contains("    needs: [version, macos-tests]\n", Job(workflow, "macos"), StringComparison.Ordinal);
         Assert.Contains("    needs: [version, macos]\n", Job(workflow, "verify"), StringComparison.Ordinal);
-        Assert.Contains("    needs: [version, macos, verify]\n", Job(workflow, "release"), StringComparison.Ordinal);
+        Assert.Contains("    needs: [version, macos-tests]\n", Job(workflow, "linux"), StringComparison.Ordinal);
+        Assert.Contains("    needs: [version, linux]\n", Job(workflow, "linux-verify"), StringComparison.Ordinal);
+        Assert.Contains(
+            "    needs: [version, macos, verify, linux, linux-verify]\n", Job(workflow, "release"), StringComparison.Ordinal);
         Assert.Equal(["run: dotnet restore", "run: dotnet build -warnaserror --no-restore", "run: " + TestCommand], RunBlocks(tests).Where(run => run.StartsWith("run: dotnet", StringComparison.Ordinal)));
         Assert.True(
             tests.IndexOf("run: dotnet build -warnaserror --no-restore", StringComparison.Ordinal) <
@@ -265,7 +328,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
     {
         string workflow = Workflow();
 
-        Assert.Equal(["version", "macos-tests", "macos", "verify", "release", "prune"], JobNames(workflow));
+        Assert.Equal(["version", "macos-tests", "macos", "verify", "linux", "linux-verify", "release", "prune"], JobNames(workflow));
         foreach (string job in JobNames(workflow))
         {
             int minutes = TimeoutMinutes(Job(workflow, job));
@@ -568,19 +631,32 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         Assert.Contains("path: dist", download, StringComparison.Ordinal);
         Assert.Contains("          TARBALL_SHA256: ${{ needs.macos.outputs.tarball_sha256 }}\n", Step(release, "Check the downloaded files"), StringComparison.Ordinal);
         Assert.Contains("          VERIFIED_SHA256: ${{ needs.verify.outputs.tarball_sha256 }}\n", Step(release, "Check the downloaded files"), StringComparison.Ordinal);
+        string container = Step(release, "Collect the container artifact");
+        Assert.Contains("name: linux-release", container, StringComparison.Ordinal);
+        Assert.Contains("path: dist", container, StringComparison.Ordinal);
+        Assert.Contains("          CONTAINER_SHA256: ${{ needs.linux.outputs.container_sha256 }}\n", Step(release, "Check the downloaded files"), StringComparison.Ordinal);
+        Assert.Contains("          CONTAINER_VERIFIED_SHA256: ${{ needs.linux-verify.outputs.container_sha256 }}\n", Step(release, "Check the downloaded files"), StringComparison.Ordinal);
         Assert.Contains(
-            "shasum -a 256 \"prwatch-$RELEASE_VERSION-osx-arm64.tar.gz\" > SHA256SUMS", Step(release, "Checksums"), StringComparison.Ordinal);
-        Assert.Contains(
-            "subject-path: dist/prwatch-${{ env.RELEASE_VERSION }}-osx-arm64.tar.gz", Step(release, "Attest build provenance"), StringComparison.Ordinal);
+            "shasum -a 256 \"prwatch-$RELEASE_VERSION-osx-arm64.tar.gz\" \"prwatch-$RELEASE_VERSION-linux-arm64.tar.gz\" > SHA256SUMS",
+            Step(release, "Checksums"),
+            StringComparison.Ordinal);
+        Assert.EndsWith(
+            "          subject-path: |\n            dist/prwatch-${{ env.RELEASE_VERSION }}-osx-arm64.tar.gz\n" +
+                "            dist/prwatch-${{ env.RELEASE_VERSION }}-linux-arm64.tar.gz\n",
+            Step(release, "Attest build provenance"),
+            StringComparison.Ordinal);
         string create = Step(release, "Create GitHub release");
         Assert.Contains("GH_TOKEN: ${{ github.token }}", create, StringComparison.Ordinal);
         Assert.Contains(
-            "gh release create \"v$RELEASE_VERSION\" \"dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz\" dist/SHA256SUMS --title \"PRWatch $RELEASE_VERSION\" --generate-notes --target \"$RELEASE_TARGET\" $PRERELEASE\n",
+            "gh release create \"v$RELEASE_VERSION\" \"dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz\" \"dist/prwatch-$RELEASE_VERSION-linux-arm64.tar.gz\" dist/SHA256SUMS --title \"PRWatch $RELEASE_VERSION\" --generate-notes --target \"$RELEASE_TARGET\" $PRERELEASE\n",
             create,
             StringComparison.Ordinal);
         Assert.Contains("*-*) PRERELEASE=\"--prerelease\" ;;", create, StringComparison.Ordinal);
         Assert.Equal(
-            ["Collect the build artifact", "Check the downloaded files", "Checksums", "Attest build provenance", "Create GitHub release"],
+            [
+                "Collect the build artifact", "Collect the container artifact", "Check the downloaded files", "Checksums",
+                "Attest build provenance", "Create GitHub release",
+            ],
             StepNames(release));
 
         // The write-scoped job has no checkout and runs no git; gh names the repository through GH_REPO.
@@ -591,28 +667,47 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
     }
 
     [NotWindowsTheory(SkipReasons.MacScripts)]
-    [InlineData("good", 0)]
-    [InlineData("extra", 1)]
-    [InlineData("hidden", 1)]
-    [InlineData("symlink", 1)]
-    [InlineData("missing", 1)]
-    [InlineData("upper", 1)]
-    [InlineData("short", 1)]
-    [InlineData("empty", 1)]
-    [InlineData("other", 1)]
-    [InlineData("verified-upper", 1)]
-    [InlineData("verified-short", 1)]
-    [InlineData("verified-empty", 1)]
-    [InlineData("verified-unset", 1)]
-    [InlineData("verified-other", 1)]
-    [InlineData("verified-long", 1)]
-    public void Release_CheckStep_AcceptsOnlyTheReportedAndVerifiedTarball(string scene, int exit)
+    [InlineData("osx", "good", 0)]
+    [InlineData("osx", "extra", 1)]
+    [InlineData("osx", "hidden", 1)]
+    [InlineData("osx", "symlink", 1)]
+    [InlineData("osx", "missing", 1)]
+    [InlineData("osx", "upper", 1)]
+    [InlineData("osx", "short", 1)]
+    [InlineData("osx", "empty", 1)]
+    [InlineData("osx", "other", 1)]
+    [InlineData("osx", "verified-upper", 1)]
+    [InlineData("osx", "verified-short", 1)]
+    [InlineData("osx", "verified-empty", 1)]
+    [InlineData("osx", "verified-unset", 1)]
+    [InlineData("osx", "verified-other", 1)]
+    [InlineData("osx", "verified-long", 1)]
+    [InlineData("linux", "good", 0)]
+    [InlineData("linux", "extra", 1)]
+    [InlineData("linux", "hidden", 1)]
+    [InlineData("linux", "symlink", 1)]
+    [InlineData("linux", "missing", 1)]
+    [InlineData("linux", "upper", 1)]
+    [InlineData("linux", "short", 1)]
+    [InlineData("linux", "empty", 1)]
+    [InlineData("linux", "other", 1)]
+    [InlineData("linux", "verified-upper", 1)]
+    [InlineData("linux", "verified-short", 1)]
+    [InlineData("linux", "verified-empty", 1)]
+    [InlineData("linux", "verified-unset", 1)]
+    [InlineData("linux", "verified-other", 1)]
+    [InlineData("linux", "verified-long", 1)]
+    public void Release_CheckStep_AcceptsOnlyTheTwoReportedAndVerifiedFiles(string file, string scene, int exit)
     {
         string check = RunScript(Step(Job(Workflow(), "release"), "Check the downloaded files"));
         string dist = Path.Combine(folder, "dist");
         Directory.CreateDirectory(dist);
-        string tarball = Path.Combine(dist, "prwatch-0.1.0-osx-arm64.tar.gz");
+        string tarball = Path.Combine(dist, "prwatch-0.1.0-" + file + "-arm64.tar.gz");
+        string other = Path.Combine(dist, "prwatch-0.1.0-" + (file == "osx" ? "linux" : "osx") + "-arm64.tar.gz");
         byte[] bytes = Encoding.UTF8.GetBytes("tarball bytes");
+        byte[] otherBytes = Encoding.UTF8.GetBytes("the other file's bytes");
+        string otherHash = Convert.ToHexStringLower(SHA256.HashData(otherBytes));
+        File.WriteAllBytes(other, otherBytes);
         string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
         if (scene == "symlink")
         {
@@ -651,10 +746,17 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
             "verified-other" => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("other"))),
             _ => hash,
         };
-        Dictionary<string, string> env = new() { ["RELEASE_VERSION"] = "0.1.0", ["TARBALL_SHA256"] = reported };
+        (string mine, string others) = file == "osx" ? ("", "CONTAINER_") : ("CONTAINER_", "");
+        Dictionary<string, string> env = new()
+        {
+            ["RELEASE_VERSION"] = "0.1.0",
+            [mine.Length == 0 ? "TARBALL_SHA256" : "CONTAINER_SHA256"] = reported,
+            [others.Length == 0 ? "TARBALL_SHA256" : "CONTAINER_SHA256"] = otherHash,
+            [others + "VERIFIED_SHA256"] = otherHash,
+        };
         if (scene != "verified-unset")
         {
-            env["VERIFIED_SHA256"] = verified;
+            env[mine + "VERIFIED_SHA256"] = verified;
         }
 
         (int code, _, _) = Run(["/bin/bash", "-e", WriteScript(check)], "", env);
@@ -770,10 +872,10 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
     }
 
     [NotWindowsTheory(SkipReasons.MacScripts)]
-    [InlineData("0.1.0", "v0.1.0|dist/prwatch-0.1.0-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.1.0|--generate-notes|--target|" + Target + "|")]
-    [InlineData("1.2.0-rc.1", "v1.2.0-rc.1|dist/prwatch-1.2.0-rc.1-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 1.2.0-rc.1|--generate-notes|--target|" + Target + "|--prerelease|")]
-    [InlineData("0.2.1", "v0.2.1|dist/prwatch-0.2.1-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.2.1|--generate-notes|--target|" + Target + "|")]
-    [InlineData("0.2.1-develop.7", "v0.2.1-develop.7|dist/prwatch-0.2.1-develop.7-osx-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.2.1-develop.7|--generate-notes|--target|" + Target + "|--prerelease|")]
+    [InlineData("0.1.0", "v0.1.0|dist/prwatch-0.1.0-osx-arm64.tar.gz|dist/prwatch-0.1.0-linux-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.1.0|--generate-notes|--target|" + Target + "|")]
+    [InlineData("1.2.0-rc.1", "v1.2.0-rc.1|dist/prwatch-1.2.0-rc.1-osx-arm64.tar.gz|dist/prwatch-1.2.0-rc.1-linux-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 1.2.0-rc.1|--generate-notes|--target|" + Target + "|--prerelease|")]
+    [InlineData("0.2.1", "v0.2.1|dist/prwatch-0.2.1-osx-arm64.tar.gz|dist/prwatch-0.2.1-linux-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.2.1|--generate-notes|--target|" + Target + "|")]
+    [InlineData("0.2.1-develop.7", "v0.2.1-develop.7|dist/prwatch-0.2.1-develop.7-osx-arm64.tar.gz|dist/prwatch-0.2.1-develop.7-linux-arm64.tar.gz|dist/SHA256SUMS|--title|PRWatch 0.2.1-develop.7|--generate-notes|--target|" + Target + "|--prerelease|")]
     public void Release_CreateStep_AddsPrereleaseOnlyForAHyphenVersion(string version, string expected)
     {
         string create = RunScript(Step(Job(Workflow(), "release"), "Create GitHub release"));
@@ -806,7 +908,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         string workflow = Workflow();
 
         List<string> runs = RunBlocks(workflow);
-        Assert.Equal(27, runs.Count);
+        Assert.Equal(39, runs.Count);
         foreach (string run in runs)
         {
             Assert.DoesNotContain("${{", run, StringComparison.Ordinal);
@@ -815,7 +917,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
         string[] uses = [.. workflow.Split('\n')
             .Where(line => line.TrimStart().StartsWith("uses:", StringComparison.Ordinal) ||
                 line.TrimStart().StartsWith("- uses:", StringComparison.Ordinal))];
-        Assert.Equal(12, uses.Length);
+        Assert.Equal(19, uses.Length);
         foreach (string line in uses)
         {
             Assert.Matches(@"uses: [\w.-]+/[\w.-]+@[0-9a-f]{40}( #.*)?$", line);
@@ -833,13 +935,13 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
             Assert.Contains(uses, line => line.EndsWith(pin, StringComparison.Ordinal));
         }
 
-        // The job token on the three Restore steps, and the two signing secrets on the Sign step.
-        Assert.Equal(5, Count(workflow, "secrets."));
+        // The job token on the five Restore steps, and the two signing secrets on the Sign step.
+        Assert.Equal(7, Count(workflow, "secrets."));
         Assert.Equal(2, Count(Step(Job(workflow, "macos"), "Sign"), "secrets.SIGNING_CERT_"));
-        Assert.Equal(3, Count(workflow, "Password=${{ secrets.GITHUB_TOKEN }}\n"));
+        Assert.Equal(5, Count(workflow, "Password=${{ secrets.GITHUB_TOKEN }}\n"));
         Assert.DoesNotContain("pull_request_target", workflow, StringComparison.Ordinal);
         int checkouts = Count(workflow, "uses: actions/checkout@");
-        Assert.Equal(5, checkouts);
+        Assert.Equal(7, checkouts);
         Assert.Equal(checkouts, Count(workflow, "persist-credentials: false"));
     }
 
@@ -1073,7 +1175,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
     public void Jobs_AfterVersionHaveNoIf_SoAFailedTestPublishesNothing()
     {
         string workflow = Workflow();
-        string[] jobs = ["macos-tests", "macos", "verify", "release", "prune"];
+        string[] jobs = ["macos-tests", "macos", "verify", "linux", "linux-verify", "release", "prune"];
 
         // The one step that runs after a failed one only removes the signing keychain; it can't make the job pass.
         const string Remove = "      - name: Remove signing keychain\n        if: always()\n";
@@ -1083,7 +1185,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
             Assert.DoesNotMatch(@"(?m)^\s+(- )?if:", Job(workflow, job).Replace(Remove, "", StringComparison.Ordinal));
         }
 
-        foreach (string job in jobs.Take(4))
+        foreach (string job in jobs.Take(6))
         {
             Assert.DoesNotContain("continue-on-error", Job(workflow, job), StringComparison.Ordinal);
         }
@@ -1285,7 +1387,7 @@ public sealed partial class ReleaseWorkflowTests : IDisposable
 
     /// <summary>The script of a step: its one-line <c>run:</c>, or its <c>run: |</c> block with the common indent
     /// removed.</summary>
-    private static string RunScript(string step)
+    internal static string RunScript(string step)
     {
         string block = RunBlocks(step).Single();
         if (!block.Contains('\n'))

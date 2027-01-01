@@ -43,10 +43,12 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   is never committed (no `packageSourceCredentials` in `nuget.config`) and never exported globally: a shell
   profile export would hand it to every process, including `/factory pr` test runs of untrusted PR code. CI uses
   `GITHUB_TOKEN` only on the `Restore` steps (jobs with just `contents: read` and `packages: read`); the next step,
-  "Check the RoomKit package", reads the version pinned in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), checks the restored
-  `roomkit.<v>.nupkg` against `roomkit.sha256` and its build-provenance attestation from roomkit's `release.yml` on
-  `refs/heads/main` (a merged pull request, GitHub-hosted runner) before any build. A RoomKit version bump changes both
-  csprojs that pin it (page server and worker) and `roomkit.sha256` in the same commit.
+  "Check the RoomKit package", runs `.github/scripts/check-roomkit.sh`, the one copy of the check for all eight jobs
+  that restore (`RoomKitCheckStepTests`): it reads the version pinned in `src/PRWatch/PRWatch.csproj`
+  (`Version="[x.y.z]"`), checks the restored `roomkit.<v>.nupkg` against `roomkit.sha256` and its build-provenance
+  attestation from roomkit's `release.yml` on `refs/heads/main` (a merged pull request, GitHub-hosted runner) before any
+  build. A RoomKit version bump changes both csprojs that pin it (page server and worker) and
+  `roomkit.sha256` in the same commit.
 - **Access:** as RoomKit gives it: loopback only (`127.0.0.1:8101`, another port only with `--Port` in a `dev` build),
   `HostCheck`, the bearer token on every `/api/` path (token in `~/Library/Application Support/PRWatch/access-token`),
   reached from the iPhone through `tailscale serve` (`--TailnetHost`). `/api/worker` is the worker's alone: it refuses
@@ -311,7 +313,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     below it, with their tags. In both (a read-only `verify` job rebuilds the release commit and compares its
     tarball with `.github/scripts/compare-release.py`, `CompareReleaseTests`; once `signing-cert.sha1` is committed, the
     signed files may differ in their signature, which it checks, see `docs/signing.md`; `release` attests only bytes
-    whose hash `verify` computed).
+    whose hash `verify` computed). `linux` and `linux-verify` do the same for the container of the page
+    (`container/Dockerfile`, `docs/container.md`, `ContainerTests`), and CI's `container` job builds and starts it.
     Every `dotnet test` step runs with `--blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none`, so a
     hanging test fails the run and the log names it, and every job in both workflows has a `timeout-minutes`.
 - **Style:** C# like ControlRoom: file-scoped namespaces, `internal sealed` unless a type must be public, no
@@ -332,6 +335,7 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   them in the same commit.
 - When your change makes a list or count in CLAUDE.md untrue (files PRWatch writes, tests that open a real port), update
   it in the same commit.
+- Make sure a new test can fail: check that it goes red without the code it covers.
 
 ## Docs
 - [Limits panel](docs/limits.md): the panel on the main page, its headline order and the `/api/limits` shape.
@@ -363,6 +367,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   its checks, the expiry after 24 hours and the removal of an expired request file.
 - [Signed releases](docs/signing.md): the one-time setup of the certificate, its secrets and `signing-cert.sha1`, what is
   signed and checked, and the check that an update doesn't ask again.
+- [Linux container](docs/container.md): the arm64 Linux container of the page in every release: what is in it, how it is
+  built twice, compared and started, and how its Linux base is updated.
 - [Windows](docs/windows.md): build and start on Windows, what doesn't work there yet, its program folders, variables,
   file checks and process ending, and how a test says that it can't run on a system.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the

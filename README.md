@@ -112,6 +112,7 @@ highest release and `N` the number of the Release run; a push that changes only 
 makes none. The stable update channel ignores prereleases. After a release `vX.Y.Z` the prereleases at or below it are
 deleted with their tags (pruning); if that fails, the release still counts.
 
-Prereleases are built like releases, with `SHA256SUMS` and a build-provenance attestation for the tarball. Both are ad-hoc
+Prereleases are built like releases, with `SHA256SUMS` and a build-provenance attestation for each file. Both also hold the
+page as an arm64 Linux container ([docs/container.md](docs/container.md)). The Mac programs of both are ad-hoc
 signed until `signing-cert.sha1` is committed, then signed with the certificate `PRWatch Release`
 ([docs/signing.md](docs/signing.md)).

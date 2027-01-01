@@ -14,7 +14,7 @@ public sealed class WindowsCiTests
     {
         string ci = RepoFiles.Read(".github/workflows/ci.yml");
 
-        Assert.Equal(["changes", "test", "test-windows"], ReleaseWorkflowTests.JobNames(ci));
+        Assert.Equal(["changes", "test", "test-windows", "container"], ReleaseWorkflowTests.JobNames(ci));
         Assert.DoesNotContain("continue-on-error", ci, StringComparison.Ordinal);
         Assert.StartsWith(
             "  test-windows:\n    name: Build and test on Windows\n    needs: changes\n" +
@@ -26,8 +26,8 @@ public sealed class WindowsCiTests
     }
 
     /// <summary>Each step is the macOS job's, so its limits are too: the token only in Restore, <c>GH_TOKEN</c> only in
-    /// the check, <c>-warnaserror</c> and the time limit of a test. Only the check needs a shell and Git's
-    /// <c>sha256sum</c>.</summary>
+    /// the check, <c>-warnaserror</c> and the time limit of a test. Only the check names a shell, and
+    /// Git's <c>sha256sum</c> for the script that both jobs run.</summary>
     [Fact]
     public void Ci_WindowsJob_HasTheStepsOfTheMacOsJob()
     {
@@ -43,11 +43,8 @@ public sealed class WindowsCiTests
             Assert.Equal(ReleaseWorkflowTests.Step(mac, step).TrimEnd(), ReleaseWorkflowTests.Step(windows, step).TrimEnd());
         }
 
-        Assert.Equal(
-            Commands(ReleaseWorkflowTests.Step(mac, Checked)),
-            Commands(ReleaseWorkflowTests.Step(windows, Checked)
-                .Replace("        shell: bash\n", "", StringComparison.Ordinal)
-                .Replace("$(sha256sum \"$package\"", "$(shasum -a 256 \"$package\"", StringComparison.Ordinal)));
+        Assert.Equal(ReleaseWorkflowTests.RoomKitCheck, ReleaseWorkflowTests.Step(mac, Checked));
+        Assert.Equal(ReleaseWorkflowTests.RoomKitCheckOnWindows, ReleaseWorkflowTests.Step(windows, Checked));
     }
 
     [Fact]
@@ -68,10 +65,5 @@ public sealed class WindowsCiTests
 
         Assert.Contains("(docs/windows.md)", RepoFiles.Read("README.md"), StringComparison.Ordinal);
         Assert.Contains("(docs/windows.md)", RepoFiles.Read("CLAUDE.md"), StringComparison.Ordinal);
-    }
-
-    private static string[] Commands(string step)
-    {
-        return [.. step.TrimEnd().Split('\n').Where(line => !line.TrimStart().StartsWith('#'))];
     }
 }
