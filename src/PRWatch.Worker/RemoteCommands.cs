@@ -60,6 +60,10 @@ internal sealed class RemoteCommands
 
     public const string DeclinedText = "Declined. Nothing was changed.";
 
+    /// <summary>A no on the new machine is its own cancel, which the page server makes it wait for.</summary>
+    public const string ConnectDeclinedText = "Declined. Nothing was changed. This machine can pair again in 1 minute "
+        + "at the earliest, or up to 24 hours after several cancels.";
+
     public const string ShowsOnPageText =
         "Open PRWatch's page and compare. It can take up to 30 seconds until the page shows them.";
 
@@ -102,8 +106,9 @@ internal sealed class RemoteCommands
             "The page server has as many paired machines as it takes. Remove one on the page, then try again.",
         [RemoteErrors.PairingBusy] = "Another pairing is running. Try again when it is done.",
         [RemoteErrors.NoPairing] = "No worker waits for a confirmation.",
-        [RemoteErrors.CodeEnded] = "The pairing ended. Start again with the command 'connect'.",
-        [RemoteErrors.CodeExpired] = "The code is older than 10 minutes. Start again with the command 'connect'.",
+        [RemoteErrors.CodeEnded] = "The pairing ended. Start again with the command 'connect'. If the page server says "
+            + "another pairing is running, the new machine may have to wait up to 24 hours.",
+        [RemoteErrors.CodeExpired] = "The code ran out. The new machine can run 'connect' again in 1 hour.",
         [RemoteErrors.NotSaved] = "The page server couldn't save this worker. Nothing was changed.",
         [RemoteErrors.TooMany] = "The page server is busy. Try again in a moment.",
     };
@@ -266,7 +271,7 @@ internal sealed class RemoteCommands
 
             if (news is not { State: RemoteStates.Paired })
             {
-                return SayRefusal(news);
+                return SayRefusal(news, ConnectDeclinedText);
             }
 
             // Only now: a worker whose pairing failed keeps the page server that it had.
@@ -370,12 +375,13 @@ internal sealed class RemoteCommands
         return Declined;
     }
 
-    private int SayRefusal(RemoteNews? news)
+    /// <summary>Says why the command ends; <paramref name="declined"/> after the user's own no.</summary>
+    private int SayRefusal(RemoteNews? news, string declined = DeclinedText)
     {
         return Say(news switch
         {
             null => EndedText,
-            _ when ReferenceEquals(news, Declined) => DeclinedText,
+            _ when ReferenceEquals(news, Declined) => declined,
             { State: RemoteStates.Refused } when RefusalText(news.Error) is { } text => text,
             _ => BadMessageText,
         }, 1);

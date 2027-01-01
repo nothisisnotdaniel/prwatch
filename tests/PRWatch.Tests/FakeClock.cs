@@ -14,6 +14,8 @@ internal sealed class FakeClock : TimeProvider
 
     private DateTimeOffset now;
 
+    private TimeSpan lag;
+
     public FakeClock(DateTimeOffset now)
     {
         this.now = now;
@@ -23,7 +25,28 @@ internal sealed class FakeClock : TimeProvider
     {
         lock (gate)
         {
-            return now;
+            return now - lag;
+        }
+    }
+
+    /// <summary>How far <see cref="GetUtcNow"/> reads behind the time that the timers go by, as a real timer may fire a
+    /// moment before the wall clock reads its due time. Zero unless a test sets it.</summary>
+    public TimeSpan Lag
+    {
+        get
+        {
+            lock (gate)
+            {
+                return lag;
+            }
+        }
+
+        set
+        {
+            lock (gate)
+            {
+                lag = value;
+            }
         }
     }
 

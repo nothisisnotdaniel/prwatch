@@ -272,8 +272,9 @@ public sealed class RemoteWorkerEndTests : IDisposable
 
         await socket.NextSentAsync<RemoteProof>();
         Assert.False((await socket.NextSentAsync<RemoteReply>()).Yes);
-        Assert.EndsWith(RemoteCommands.DeclinedText + Environment.NewLine, output.ToString(),
-            StringComparison.Ordinal);
+        // Job 1183: the new machine's no is its own cancel, which the page server makes it wait for.
+        Assert.EndsWith("Declined. Nothing was changed. This machine can pair again in 1 minute at the earliest, or up "
+            + "to 24 hours after several cancels." + Environment.NewLine, output.ToString(), StringComparison.Ordinal);
         Assert.Same(PageTarget.Loopback, files.ReadTarget());
     }
 
@@ -345,7 +346,53 @@ public sealed class RemoteWorkerEndTests : IDisposable
             .RunAsync(["connect", Address, "--TokenFile", TokenFile], "studio", stop.Token).WaitAsync(WatcherRig.Bound);
 
         Assert.Equal(1, code);
-        Assert.Contains("older than 10 minutes", output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("The code ran out. The new machine can run 'connect' again in 1 hour.", output.ToString(),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>Job 1183, AC-12: <c>code_ended</c> warns of the wait, in <c>connect</c> and in
+    /// <c>confirm</c>.</summary>
+    [NotWindowsTheory(SkipReasons.Remote)]
+    [InlineData("connect")]
+    [InlineData("confirm")]
+    public async Task ACodeThatWasEnded_WarnsOfTheWait(string command)
+    {
+        SetAddress(Address);
+        FakeSocket socket = Challenge();
+        socket.Say(command == "connect"
+            ? new RemoteNews { State = RemoteStates.Code, Code = Code }
+            : new RemoteNews { State = RemoteStates.Confirm, Code = Code, Name = "laptop" });
+        StringWriter output = new();
+        string[] args = command == "connect" ? [command, Address] : [command];
+        Task<int> running = Command("y\n", output, socket, args);
+        await socket.NextSentAsync<RemoteProof>();
+        Assert.True((await socket.NextSentAsync<RemoteReply>()).Yes);
+        socket.Say(new RemoteNews { State = RemoteStates.Refused, Error = RemoteErrors.CodeEnded });
+
+        Assert.Equal(1, await running.WaitAsync(WatcherRig.Bound));
+
+        Assert.EndsWith("The pairing ended. Start again with the command 'connect'. If the page server says another "
+            + "pairing is running, the new machine may have to wait up to 24 hours." + Environment.NewLine,
+            output.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Job 1183, AC-12: a no on a paired machine says nothing about a wait, which it doesn't get.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public async Task Confirm_WithANo_SaysNothingAboutAWait()
+    {
+        SetAddress(Address);
+        FakeSocket socket = Challenge();
+        socket.Say(new RemoteNews { State = RemoteStates.Confirm, Code = Code, Name = "laptop" });
+        StringWriter output = new();
+        Task<int> running = Command("n\n", output, socket, "confirm");
+        await socket.NextSentAsync<RemoteProof>();
+        Assert.False((await socket.NextSentAsync<RemoteReply>()).Yes);
+
+        Assert.Equal(1, await running.WaitAsync(WatcherRig.Bound));
+
+        Assert.EndsWith(RemoteCommands.AskText + "Declined. Nothing was changed." + Environment.NewLine,
+            output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("pair again", output.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>AC-3: <c>confirm</c> shows the other worker's name and code and sends the answer for it.</summary>

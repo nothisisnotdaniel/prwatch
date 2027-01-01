@@ -69,7 +69,7 @@ machine must not have it. The route exists only with the switch; `/api/worker` i
 | 400 `no_websocket` | a plain request |
 | 400 `bad_number` | a link number that isn't valid |
 | 409 `other_number` | a worker with another [link number](worker-link.md#the-link-number) or with none |
-| 503 `too_many` | 8 connections wait for their proof or their pairing already |
+| 503 `too_many` | 8 connections wait for their proof or their pairing already, or 3 of [the same device](#devices) |
 
 1. The page server sends 32 random bytes (`RemoteChallenge`).
 2. The worker answers within 10 s with a purpose, its public key, its name and a signature (`RemoteProof`). It signs a
@@ -88,10 +88,58 @@ A connect that is refused by its status gets a fixed text too: 404 (no `--Remote
 tailnet name), 409 with another link number (which side to update) and 503 (busy). A running worker logs that text, or
 the refusal's, once for each reason.
 
-One pairing runs at a time (`pairing_busy`). Its code works once and ends after 10 minutes, with an `n`, or with its
-connection. An answer names the code it was given for, so a late one can't count for the next pairing. A machine that is
-paired already may pair again, for a new name, without `confirm`. A name that another machine has is refused
-(`name_taken`), and so is a new machine while 20 are paired (`too_many_workers`).
+One pairing runs at a time (`pairing_busy`). Its code works once. It runs out (`code_expired`) after 3 minutes without
+the waiting worker's answer, and 10 minutes after its start in any case. It also ends with an `n`, an answer with
+another code, a message after the answer, or the end of its connection. An answer names the code it was given for, so a
+late one can't count for the next pairing. A machine that is paired already may pair again, for a new name, without
+`confirm`. A name that another machine has is refused (`name_taken`), and so is a new machine while 20 are paired
+(`too_many_workers`).
+
+After that, the [device](#devices) that started the pairing may have to wait before it starts the next one; meanwhile it
+gets `pairing_busy`, and every other device can pair at once:
+
+| The pairing ended | The device waits |
+|---|---|
+| its code ran out (3 or 10 minutes), or a paired machine answered `n` in `confirm` | 1 hour |
+| by the device itself (an own cancel): an `n`, an answer with another code, a message after its answer, or the end of its connection, a dropped one too | 1 minute for the first, then longer (below) |
+| paired, by a removed machine, or because of the list (`workers_unknown`, `not_saved`, or `name_taken`, `too_many_workers` and `code_ended` when the list changed meanwhile) | no wait |
+
+A refusal before the start (`name_taken`, `too_many_workers`) starts no pairing and makes nobody wait. An own end at or
+after the deadline, before the page server's timer ran, counts as a code that ran out (1 hour), not as an own cancel.
+
+Own cancels are counted per device, and each one waits longer:
+
+| Own cancel | The device waits |
+|---|---|
+| 1st | 1 minute |
+| 2nd | 1 hour |
+| 3rd, 4th, 5th, 6th | 2, 4, 8, 16 hours |
+| 7th and every later one | 24 hours |
+
+A wait that ends keeps the count. The count is forgotten 7 days after the device's last own cancel, or when that device
+pairs successfully; then the next own cancel waits 1 minute again. A run-out and a paired machine's `n` wait their hour
+and don't change the count, and a new wait never shortens a longer one. The worker can't tell how long its machine must
+wait (the messages carry no wait), so its texts name the range: `code_expired` says 1 hour, `code_ended` and the new
+machine's own `n` say 1 minute at the earliest and up to 24 hours.
+
+The waits and the counts are kept in memory only, each for at most 256 devices (past that, waits that are over and
+forgotten counts go first, then the wait that ends soonest and the count whose last own cancel is oldest), so a restart
+of the page server clears them.
+
+### Devices
+
+The page server tells devices apart by the address that `tailscale serve` writes into `X-Forwarded-For`
+(`RemoteSource`): the last comma-separated entry of the last such field, trimmed, when it is an IP address in its normal
+written form (an IPv4-mapped IPv6 address counts as its IPv4 one). The last entry is taken so that an address a device
+sends along doesn't count, whether Tailscale replaces the field or appends to it. Anything else, a missing header
+included, is one shared "no address" device. The connection's own address is never used: behind `tailscale serve` it is
+always loopback. Each device holds at most 3 of the 8 places for connections that aren't accepted yet, so one device
+can't stop a paired worker elsewhere from reconnecting; an accepted connection frees its place. No address is logged.
+
+Known limits: the header counts only because the page server listens on loopback behind `tailscale serve`; any program
+on the page server's machine can send any address in it, and with 256 made-up addresses it can also push a real
+device's wait or count out of the lists. Several hostile devices together can still fill the 8 places or take turns at
+the one pairing. The very first pairing, while no worker is known, is open to any device (#163).
 
 ## What the page server keeps
 
@@ -99,9 +147,9 @@ paired already may pair again, for a new name, without `confirm`. A name that an
   same file rules as above). Only a file that truly isn't there means that none is known. One that can't be read or
   isn't valid means that the workers are unknown, and everything is refused (`workers_unknown`).
 - `waiting-taps.json` in its data folder: the taps for a worker that is away ([Waiting taps](waiting-taps.md)).
-- In memory only: the pairing and each worker's last state, which it asks for on connect and every 60 s. No state or
-  code is written to disk, and no state, tap or code is logged. After a restart there is no data but the waiting taps
-  until a worker connects.
+- In memory only: the pairing, the [waits and own-cancel counts](#the-connection) of devices and each worker's last
+  state, which it asks for on connect and every 60 s. No state or code is written to disk, and no state, tap or code
+  is logged. After a restart there is no data but the waiting taps until a worker connects.
 
 ## The page
 

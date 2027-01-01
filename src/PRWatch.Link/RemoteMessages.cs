@@ -124,7 +124,7 @@ internal static class RemoteErrors
     /// <summary>The code is used, declined, not the shown one, or its connection ended.</summary>
     public const string CodeEnded = "code_ended";
 
-    /// <summary>The code is older than 10 minutes.</summary>
+    /// <summary>The code ran out: 3 minutes without an answer or 10 minutes in total.</summary>
     public const string CodeExpired = "code_expired";
 
     /// <summary>The page server couldn't save the paired worker.</summary>

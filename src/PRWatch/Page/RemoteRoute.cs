@@ -39,11 +39,15 @@ internal sealed class RemoteHost
 /// the page's access token: the worker proves itself with its own key (<see cref="RemoteKeys"/>). Before the connection
 /// opens it answers <c>403 forbidden</c> to a browser (any <c>Origin</c>) and to every <c>Host</c> but
 /// <see cref="RemoteHost"/>, <c>400 no_websocket</c>, <c>400 bad_number</c> or <c>409 other_number</c> to another
-/// link number (<see cref="LinkGate"/>), and <c>503 too_many</c> while <see cref="MaxWaiting"/> connections aren't
-/// accepted yet. After that a refusal is a <see cref="RemoteStates.Refused"/> message.</summary>
+/// link number (<see cref="LinkGate"/>), and <c>503 too_many</c> while <see cref="MaxWaiting"/> connections, or
+/// <see cref="MaxWaitingPerSource"/> of the same device (<see cref="RemoteSource"/>), aren't accepted yet. After that a
+/// refusal is a <see cref="RemoteStates.Refused"/> message.</summary>
 internal sealed class RemoteRoute
 {
     public const int MaxWaiting = 8;
+
+    /// <summary>The most of the <see cref="MaxWaiting"/> places that one device holds.</summary>
+    public const int MaxWaitingPerSource = 3;
 
     /// <summary>The longest wait for a worker's proof.</summary>
     public static readonly TimeSpan ProofTimeout = TimeSpan.FromSeconds(10);
@@ -64,8 +68,14 @@ internal sealed class RemoteRoute
 
     private readonly CancellationToken stopping;
 
+    /// <summary>Guards <see cref="waiting"/> and <see cref="waitingBySource"/>.</summary>
+    private readonly object places = new();
+
     /// <summary>The connections that aren't accepted yet.</summary>
     private int waiting;
+
+    /// <summary>Of those, the ones of each device; a device without one isn't in it.</summary>
+    private readonly Dictionary<string, int> waitingBySource = new(StringComparer.Ordinal);
 
     private RemoteRoute(RemoteHost host, IServiceProvider services)
     {
@@ -255,7 +265,8 @@ internal sealed class RemoteRoute
             return;
         }
 
-        using Slot slot = new(this);
+        string source = RemoteSource.Of(context.Request);
+        using Slot slot = new(this, source);
         if (!slot.Taken)
         {
             await WorkerRoute.Refuse(context, StatusCodes.Status503ServiceUnavailable, RemoteErrors.TooMany);
@@ -297,7 +308,7 @@ internal sealed class RemoteRoute
 
         if (proof.Purpose == RemotePurposes.Pair)
         {
-            await PairAsync(socket, new KnownWorker { Key = proof.Key, Name = proof.Name });
+            await PairAsync(socket, new KnownWorker { Key = proof.Key, Name = proof.Name }, slot.Source);
             return;
         }
 
@@ -334,9 +345,9 @@ internal sealed class RemoteRoute
                 RemoteKeys.Text(proof.Purpose, host.Signed, challenge, proof.Key, proof.Name, gate.Number));
     }
 
-    private async Task PairAsync(WebSocket socket, KnownWorker worker)
+    private async Task PairAsync(WebSocket socket, KnownWorker worker, string source)
     {
-        if (pairings.Start(worker, out string error) is not { } pairing)
+        if (pairings.Start(worker, source, out string error) is not { } pairing)
         {
             await RefuseAsync(socket, error);
             return;
@@ -344,9 +355,13 @@ internal sealed class RemoteRoute
 
         try
         {
-            using CancellationTokenSource expiry = new(Pairings.Lifetime, time);
-            using CancellationTokenRegistration end = expiry.Token.Register(
-                () => pairings.End(pairing, RemoteErrors.CodeExpired));
+            // The first ends an unanswered code, the second every code. Each trusts that it fired, not the clock: a
+            // timer may fire a moment before the clock reads its deadline.
+            using CancellationTokenSource answerBy = new(Pairings.AnswerTime, time);
+            using CancellationTokenSource lifetime = new(Pairings.Lifetime, time);
+            using CancellationTokenRegistration unanswered =
+                answerBy.Token.Register(() => pairings.AnswerTimeUp(pairing));
+            using CancellationTokenRegistration end = lifetime.Token.Register(() => pairings.LifetimeUp(pairing));
             await SayAsync(socket, new RemoteNews { State = RemoteStates.Code, Code = pairing.Code });
             if (await ReplyBeforeAsync(socket, pairing) is { } reply)
             {
@@ -359,12 +374,12 @@ internal sealed class RemoteRoute
                 }
             }
 
-            pairings.End(pairing, RemoteErrors.CodeEnded);
+            pairings.Cancel(pairing);
             await FinishAsync(socket, await pairing.Ended);
         }
         finally
         {
-            pairings.End(pairing, RemoteErrors.CodeEnded);
+            pairings.Cancel(pairing);
         }
     }
 
@@ -445,27 +460,57 @@ internal sealed class RemoteRoute
         public required string Worker { get; init; }
     }
 
-    /// <summary>One of the <see cref="MaxWaiting"/> places for a connection that isn't accepted yet.</summary>
+    /// <summary>One of the <see cref="MaxWaiting"/> places for a connection that isn't accepted yet, and of the
+    /// <see cref="MaxWaitingPerSource"/> of its device.</summary>
     private sealed class Slot : IDisposable
     {
         private readonly RemoteRoute route;
 
         private bool given;
 
-        public Slot(RemoteRoute route)
+        public Slot(RemoteRoute route, string source)
         {
             this.route = route;
-            Taken = Interlocked.Increment(ref route.waiting) <= MaxWaiting;
+            Source = source;
+            lock (route.places)
+            {
+                int ofSource = route.waitingBySource.GetValueOrDefault(source);
+                Taken = route.waiting < MaxWaiting && ofSource < MaxWaitingPerSource;
+                if (Taken)
+                {
+                    route.waiting++;
+                    route.waitingBySource[source] = ofSource + 1;
+                }
+            }
+
+            given = !Taken;
         }
 
         public bool Taken { get; }
 
+        /// <summary>The device of the connection (<see cref="RemoteSource"/>).</summary>
+        public string Source { get; }
+
         public void Dispose()
         {
-            if (!given)
+            lock (route.places)
             {
+                if (given)
+                {
+                    return;
+                }
+
                 given = true;
-                Interlocked.Decrement(ref route.waiting);
+                route.waiting--;
+                int left = route.waitingBySource[Source] - 1;
+                if (left == 0)
+                {
+                    route.waitingBySource.Remove(Source);
+                }
+                else
+                {
+                    route.waitingBySource[Source] = left;
+                }
             }
         }
     }
