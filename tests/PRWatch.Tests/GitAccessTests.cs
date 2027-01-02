@@ -30,7 +30,7 @@ public sealed class GitAccessTests : IDisposable
         Directory.Delete(folder, recursive: true);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Variables_AreTheFixedOnes_InOrder_ForTheFirstExecutableGhInAnAbsoluteFolder()
     {
         string later = Path.Combine(folder, "later");
@@ -47,7 +47,7 @@ public sealed class GitAccessTests : IDisposable
             variables.OrderBy(item => item.Key, StringComparer.Ordinal));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("none")]
     [InlineData("it's")]
     public void Variables_WithoutGh_OrWithAQuoteInItsPath_AreNull(string name)
@@ -62,7 +62,7 @@ public sealed class GitAccessTests : IDisposable
         Assert.Null(GitAccess.Variables(path));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("git@github.com:o/r.git", "https://github.com/o/r.git")]
     [InlineData("ssh://git@github.com/o/r.git", "https://github.com/o/r.git")]
     [InlineData("https://github.com/o/r.git", "https://github.com/o/r.git")]
@@ -78,7 +78,7 @@ public sealed class GitAccessTests : IDisposable
         Assert.Equal(expected, output.Trim());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("credential.helper")]
     [InlineData("credential.https://github.com.helper")]
     public async Task RealGit_AsksOnlyGhForGitHub_NeverAHelperOfTheRepository(string key)
@@ -94,7 +94,7 @@ public sealed class GitAccessTests : IDisposable
         Assert.False(File.Exists(Log("other")));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("https", "example.com")]
     [InlineData("https", "gist.github.com")]
     [InlineData("https", "github.com.example.com")]

@@ -52,7 +52,7 @@ public sealed class PathsCommandTests : IDisposable
 
     /// <summary>AC-3: a saved path is in use after the running worker's next look, and the login is checked
     /// again.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void ASavedPath_IsUsedByARunningWorker()
     {
         Write(Full());
@@ -81,7 +81,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Single(changes);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData("y", true)]
     [InlineData(" Y ", true)]
     [InlineData("yes", true)]
@@ -102,7 +102,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Equal(!saved, shown.Contains(PathsCommand.DeclinedText, StringComparison.Ordinal));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData]
     [InlineData("--TokenFile", "x")]
     [InlineData("--claude-root")]
@@ -124,7 +124,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.False(File.Exists(SettingsPath));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void NothingToChange_IsSaid_WithoutAQuestion()
     {
         Write(Full());
@@ -138,7 +138,7 @@ public sealed class PathsCommandTests : IDisposable
 
     // --- refusals (AC-9, AC-11, AC-12) ----------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData("--claude-root", "relative", PathsCommand.BadRootText)]
     [InlineData("--claude-root", "{folder}/link", PathsCommand.BadRootText)]
     [InlineData("--claude-root", "{folder}/data", PathsCommand.BadRootText)]
@@ -169,7 +169,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData("\u001b[2J", "?[2J")]
     [InlineData("\u202e", "?")]
     [InlineData("\u2028", "?")]
@@ -188,7 +188,7 @@ public sealed class PathsCommandTests : IDisposable
 
     /// <summary>A shell's completion ends a folder with a separator: that is the same folder, so nothing changes, and a
     /// new one is saved without it.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void ASeparatorAtTheEndOfAFolder_IsLeftOut()
     {
         JsonObject stored = Full();
@@ -209,7 +209,7 @@ public sealed class PathsCommandTests : IDisposable
     }
 
     /// <summary>AC-11.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void None_RemovesAPath_ButNotTheLastRootOrTheProgramWhileWatching()
     {
         JsonObject stored = Full();
@@ -235,7 +235,7 @@ public sealed class PathsCommandTests : IDisposable
     }
 
     /// <summary>AC-10.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void ANewFolder_StartsWithoutAutoMerge_AndDropsChoicesItDoesntOffer()
     {
         JsonObject stored = Full();
@@ -268,7 +268,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.True(SettingsRules.Same(expected, Read(SettingsFileKind.Valid)));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void ANewFolder_KeepsChoicesItOffers()
     {
         Write(Full());
@@ -283,7 +283,7 @@ public sealed class PathsCommandTests : IDisposable
     }
 
     /// <summary>AC-12: every stale path has to be in the call.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void AStaleFile_IsRepaired_OnlyWithAllItsStalePaths()
     {
         JsonObject stored = Full();
@@ -305,7 +305,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Equal(17, saved.PollMinutes);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPaths)]
     [InlineData("{not json")]
     [InlineData("[]")]
     [InlineData("{\"pollMinutes\":999}")]
@@ -321,7 +321,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Equal(content, File.ReadAllText(SettingsPath));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void ALinkedFile_IsLeft()
     {
         string outside = Path.Combine(folder, "outside.json");
@@ -335,7 +335,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.NotNull(new FileInfo(SettingsPath).LinkTarget);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void WithoutAFile_TheClaudeRootIsNeeded()
     {
         Assert.Equal(1, Run("y", "--claude-program", claude));
@@ -359,7 +359,7 @@ public sealed class PathsCommandTests : IDisposable
 
     /// <summary>AC-13: what the page saves during the question stays, and the paths stay in the worker's next save, which
     /// comes before its look.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void ChangesOfBothSides_Survive()
     {
         JsonObject stored = Full();
@@ -387,7 +387,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Equal(other, store.Current.Roots.Claude.Path);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void AnOldPathThatChangedMeanwhile_SavesNothing()
     {
         Write(Full());
@@ -401,7 +401,7 @@ public sealed class PathsCommandTests : IDisposable
     }
 
     /// <summary>AC-13: neither side writes while another process holds the lock; both give up after 5 s.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task AHeldLock_StopsBothSides()
     {
         Write(Full());
@@ -423,7 +423,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(SettingsPath));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public async Task AFreedLock_LetsTheWaitingSaveThrough()
     {
         Write(Full());
@@ -439,7 +439,7 @@ public sealed class PathsCommandTests : IDisposable
         Assert.Equal(21, Read(SettingsFileKind.Valid).PollMinutes);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void ALinkedLockFile_IsNotFollowed()
     {
         Write(Full());

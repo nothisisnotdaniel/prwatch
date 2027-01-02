@@ -14,7 +14,7 @@ public sealed class WatcherRootTests
 
     // --- AC-4: one poll per root, keys per kind -----------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_WithBothRoots_RunsOnePollPerRootInItsFolder_AndKeepsFactory3OfEachRootApart()
     {
         using WatcherRig rig = new();
@@ -52,7 +52,7 @@ public sealed class WatcherRootTests
         Assert.False(rig.Status.Current.Runs.ContainsKey("game/factory-3"));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_WithOnlyTheClaudeRoot_NeverRunsTheGameFake()
     {
         using WatcherRig rig = new();
@@ -65,7 +65,7 @@ public sealed class WatcherRootTests
 
     // --- AC-5: one failing root ---------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("exit")]
     [InlineData("invalid-json")]
     public async Task Poll_AFailingGameRoot_IsShownInRootErrors_TheClaudeRootGoesOn_AndAGoodPollClearsIt(string how)
@@ -110,7 +110,7 @@ public sealed class WatcherRootTests
     /// <summary>AC-8 (job 882): a root that never polled well and fails gets no <c>rootPolls</c> entry, and a second
     /// failed poll changes neither its <c>rootErrors</c> entry's code nor <c>rootPolls</c>; the other root's time is
     /// set.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("exit")]
     [InlineData("invalid-json")]
     [InlineData("invalid-root")]
@@ -141,7 +141,7 @@ public sealed class WatcherRootTests
 
     /// <summary>AC-9 (job 882): after the game path is removed from the settings, the next poll leaves no
     /// <c>rootPolls</c> or <c>rootErrors</c> entry for it.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_AfterTheGameRootIsRemoved_LeavesNoRootPollsEntryForIt()
     {
         using WatcherRig rig = new();
@@ -161,7 +161,7 @@ public sealed class WatcherRootTests
         Assert.Equal(rig.Clock.GetUtcNow(), status.RootPolls["claude"]);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_AFailingClaudeRoot_StartsNothingOfIt_ButTheGameRootIsPolled()
     {
         using WatcherRig rig = new();
@@ -183,7 +183,7 @@ public sealed class WatcherRootTests
 
     // --- job 574, AC-7: a due game PR starts as a claude PR does ------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_ADueGamePr_IsChecked_Picked_AndStarted_UnderItsOwnKey()
     {
         using WatcherRig rig = new();
@@ -201,7 +201,7 @@ public sealed class WatcherRootTests
         Assert.False(status.Runs.ContainsKey("claude/Kessa-2"));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("review")]
     [InlineData("merge")]
     [InlineData("cancel")]
@@ -220,7 +220,7 @@ public sealed class WatcherRootTests
 
     // --- AC-9: the base rule per kind ----------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("game", "Gamma", "develop", false)]
     [InlineData("game", "Gamma", "main", false)]
     [InlineData("game", "factory", "develop", false)]
@@ -254,7 +254,7 @@ public sealed class WatcherRootTests
         Assert.Equal(refused, stored.BaseRefused);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("develop", true)]
     [InlineData("main", true)]
     [InlineData("Develop", false)]
@@ -268,7 +268,7 @@ public sealed class WatcherRootTests
 
     // --- AC-10: shared brake and login, pick order ---------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("needs-login")]
     [InlineData("brake")]
     public async Task Poll_ALoginOrBrakeState_BlocksTheStartsOfBothRoots(string condition)
@@ -296,7 +296,7 @@ public sealed class WatcherRootTests
         Assert.Empty(rig.Check.Calls);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void Choose_GoesThroughTheRootsInTableOrder_ThenThePrOrder()
     {
         DateTimeOffset now = FakeClock.DefaultNow;
@@ -313,7 +313,7 @@ public sealed class WatcherRootTests
             settings, new HashSet<string>(StringComparer.Ordinal), now));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void Choose_AnActiveJobBlocksOnlyThatProjectOfItsOwnRoot()
     {
         DateTimeOffset now = FakeClock.DefaultNow;
@@ -326,7 +326,7 @@ public sealed class WatcherRootTests
 
     // --- AC-7: PrRules.MayAutoMerge per kind ---------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("claude", null, true)]
     [InlineData("claude", true, true)]
     [InlineData("claude", false, false)]
@@ -340,7 +340,7 @@ public sealed class WatcherRootTests
         Assert.Equal(expected, PrRules.MayAutoMerge(kind, ci));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{}", null)]
     [InlineData("{\"ci\":true}", true)]
     [InlineData("{\"ci\":false}", false)]
@@ -353,7 +353,7 @@ public sealed class WatcherRootTests
         Assert.Equal(expected, PrRules.ReadCi(document.RootElement));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(null, null)]
     [InlineData("true", true)]
     [InlineData("false", false)]

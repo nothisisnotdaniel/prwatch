@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Security.Cryptography;
 
 namespace PRWatch.Page;
 
@@ -8,6 +9,19 @@ internal sealed record KnownWorker
     public required string Key { get; init; }
 
     public required string Name { get; init; }
+
+    /// <summary>What a request names this worker by: the SHA-256 of the public key's bytes, 64 lower-case hex digits. A
+    /// method, so that it doesn't get into the file.</summary>
+    public string GetId()
+    {
+        return IdOf(Key);
+    }
+
+    /// <summary>The <see cref="GetId"/> of the worker with the public key <paramref name="key"/>.</summary>
+    public static string IdOf(string key)
+    {
+        return Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(key)));
+    }
 }
 
 /// <summary>The paired workers. The page ends here: behind it is a file.</summary>

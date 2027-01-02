@@ -406,6 +406,11 @@ internal sealed record StatusError(string Code, DateTimeOffset At)
 
     public const string PythonMissing = "python_missing";
 
+    /// <summary>Only on Windows, like <see cref="GhMissing"/>: there no poll starts without them.</summary>
+    public const string GitMissing = "git_missing";
+
+    public const string GhMissing = "gh_missing";
+
     public const string PollTimeout = "poll_timeout";
 
     public const string PollFailed = "poll_failed";
@@ -424,7 +429,8 @@ internal sealed record StatusError(string Code, DateTimeOffset At)
     public static readonly string[] RunCodes = [ClaudeNotFound, ModelUnknown, RunFailed];
 
     /// <summary>The codes a successful poll clears.</summary>
-    public static readonly string[] PollCodes = [PythonMissing, PollTimeout, PollFailed, PollOutputInvalid];
+    public static readonly string[] PollCodes =
+        [PythonMissing, GitMissing, GhMissing, PollTimeout, PollFailed, PollOutputInvalid];
 }
 
 /// <summary>The JSON form of the status and settings: camelCase names, nulls written, times as UTC ISO-8601

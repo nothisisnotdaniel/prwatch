@@ -1,0 +1,338 @@
+# values
+challenge bytes: 32
+largest device body: 8192
+largest message of the handshake: 4096
+largest message on one machine: 8388608
+largest settings change: 16384
+largest tap: 4096
+number header: PRWatch-Link
+route for another machine: /worker
+route on one machine: /api/worker
+
+# codes
+device actions: register, start, tap
+device errors: already_registered, challenge_expired, devices_unreadable, face_id_no_device, invalid_registration, machine_id_unusable, name_taken, no_address, not_on_windows, save_failed, too_many_devices
+handshake errors: bad_proof, code_ended, code_expired, name_taken, no_pairing, not_saved, pairing_busy, too_many, too_many_workers, unknown_key, workers_unknown
+link errors: worker_no_answer, worker_not_running
+offered actions: cancel, consent, merge, review
+purposes: confirm, pair, work
+roots: claude, game
+settings errors: devices_unreadable, face_id_expired, face_id_no_device, face_id_refused, face_id_required, invalid_settings, machine_id_unusable, no_address, paths_only_on_machine, remote_settings, save_failed
+states: accepted, code, confirm, paired, refused, waiting
+tap actions: cancel, merge, review
+tap errors: base_refused, devices_unreadable, face_id_expired, face_id_no_device, face_id_refused, face_id_required, invalid_request, key_invalid, key_not_private, machine_id_unusable, no_address, not_on_windows, not_yet, root_not_ready, stale_request, tap_clock, tap_expired, tap_replaced, tap_used, unknown_pr, used_taps_unusable, write_failed
+
+# bodies
+settings on Windows: ghPath, gitPath, pythonPath
+settings root: autoMergeTrusted, autoReviewTrusted, path, projects, reviewerMode
+settings signed: change, faceId
+settings: brakeFiveHourPercent, brakeFiveHourUsd, brakeRunsPerHour, brakeSevenDayPercent, brakeSevenDayUsd, claudePath, enabled, maxBudgetUsd, pollMinutes, quietMinutes, roots
+tap cancel: faceId, headSha, number, project, root
+tap faceId: authenticatorData, challenge, clientDataJson, credentialId, signature
+tap merge: faceId, headSha, number, project, root, waiting
+tap review: consent, faceId, headSha, number, project, root, waiting
+tap waiting: id, tappedAt
+
+# signed
+consent: aa73625ab7ecd623c4dfcb64ec648c14a9ada9dcbfdcc597eea3743b3266addd
+settings: 60be9cf3cae2bf423a34dbc7659d6c23df082f5850fd9dfa094e8a6a9b188a1c
+tap: 35fd891a3b5674449ce294474aff08ff10710342ae8841c70805bc8d874163fc
+waiting consent: e7b2c5a13d309d860e470cabb484a1521656371161bef4f5d7081fe1dfcee360
+waiting tap: 9384e5f23ad4edeed03218d4cb991e99bdad1e2c56bd51cdd9fbade7c9aad4bf
+worker: PRWatch worker link 1\nwork\nmac.example.ts.net:443\nchallenge\nkey\nname\n7
+
+# samples
+ask: {"id":1,"request":null,"settings":null,"device":null}
+change refused: {"id":3,"state":null,"request":null,"settings":{"saved":null,"roots":null,"error":"invalid_settings","fields":["pollMinutes"]},"device":null}
+change saved: {"id":3,"state":null,"request":null,"settings":{"saved":{"enabled":true,"roots":{"claude":{"path":"/roots/claude","projects":["Alpha"],"reviewerMode":"cheap","autoReviewTrusted":false,"autoMergeTrusted":true},"game":{"path":"/roots/spiele-\u00E4","projects":["Gamma"],"reviewerMode":"cheap","autoReviewTrusted":false,"autoMergeTrusted":true}},"pollMinutes":7,"quietMinutes":11,"maxBudgetUsd":3.3,"brakeFiveHourPercent":61,"brakeSevenDayPercent":81,"brakeFiveHourUsd":6.7,"brakeSevenDayUsd":26.1,"brakeRunsPerHour":4,"claudePath":"/bin/claude","pythonPath":"/bin/python","gitPath":"/bin/git","ghPath":"/bin/gh"},"roots":{"claude":{"projects":["Alpha","\u00C4rger"],"modes":["quality","cheap"],"defaultMode":"quality","reviewerModels":{"quality":"sonnet","cheap":null}},"game":{"projects":["Gamma"],"modes":["cheap"],"defaultMode":"cheap","reviewerModels":{"cheap":"haiku"}}},"error":null,"fields":[]},"device":null}
+change: {"id":3,"request":null,"settings":{"body":"e4DArwD/fQ==","allOff":true},"device":null}
+device challenge: {"id":4,"state":null,"request":null,"settings":null,"device":{"challenge":{"challenge":"AAEC","address":"https://mac.example.ts.net:8443","host":"mac.example.ts.net","machine":"studio","registered":["AwQF"]},"tap":null,"requestExpiresAt":"2026-12-30T08:09:10+00:00","error":null}}
+device: {"id":4,"request":null,"settings":null,"device":{"action":"register","body":"e4DArwD/fQ=="}}
+handshake challenge: {"challenge":"AAEC"}
+handshake news: {"state":"code","code":"00000001","name":"studio","error":"bad_proof"}
+handshake proof: {"purpose":"pair","key":"key","name":"studio","signature":"signature"}
+handshake reply: {"code":"00000001","yes":true}
+state: {"id":1,"state":{"status":{"lastPoll":"2026-11-26T09:05:00.1234567+00:00","rootPolls":{"Zeta":"2026-11-26T09:07:00.1234567+00:00","alpha":"2026-11-26T09:06:00.1234567+00:00","\u00C9mile":"2026-11-26T09:08:00.1234567+00:00"},"runs":{"game/Gamma-7":{"root":"game","headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","startedAt":"2026-11-26T09:15:00.1234567+00:00","request":"review","endedAt":"2026-11-26T09:16:00.1234567+00:00","exitCode":3,"result":"error","costUsd":0.7,"isError":true,"modelUsage":{"sonnet":{"outputTokens":5,"Zeta":1.25,"inputTokens":1000000000000000},"Haiku":{"inputTokens":2},"alpha":{"b":2,"a":0.1}},"failed":true,"retried":true,"reason":"kaputt: \u2028 na\u00EFve"},"game/Zeta-1":{"root":"game","headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","startedAt":"2026-11-26T09:15:00.1234567+00:00","request":"review","endedAt":"2026-11-26T09:16:00.1234567+00:00","exitCode":3,"result":"error","costUsd":0.7,"isError":true,"modelUsage":{"sonnet":{"outputTokens":5,"Zeta":1.25,"inputTokens":1000000000000000},"Haiku":{"inputTokens":2},"alpha":{"b":2,"a":0.1}},"failed":true,"retried":true,"reason":"kaputt: \u2028 na\u00EFve"},"game/alpha-2":{"root":"game","headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","startedAt":"2026-11-26T09:15:00.1234567+00:00","request":"review","endedAt":"2026-11-26T09:16:00.1234567+00:00","exitCode":3,"result":"error","costUsd":0.7,"isError":true,"modelUsage":{"sonnet":{"outputTokens":5,"Zeta":1.25,"inputTokens":1000000000000000},"Haiku":{"inputTokens":2},"alpha":{"b":2,"a":0.1}},"failed":true,"retried":true,"reason":"kaputt: \u2028 na\u00EFve"}},"taps":{"game/Zeta-1":{"root":"game","action":"cancel","headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-11-26T09:17:00.1234567+00:00","expiresAt":"2026-11-26T09:18:00.1234567+00:00","taken":true},"game/alpha-2":{"root":"game","action":"cancel","headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-11-26T09:17:00.1234567+00:00","expiresAt":"2026-11-26T09:18:00.1234567+00:00","taken":true}},"prs":[{"root":"game","project":"Gamma","number":7,"title":"Gr\u00F6\u00DFe \u003Cb\u003E\u0022pr\u00FCfen\u0022\u003C/b\u003E \u65E5\u672C \uD83D\uDE97","author":"\u00E9mile","url":"https://github.com/x/Gamma/pull/7","headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headSeenAt":"2026-11-26T09:14:00.1234567+00:00","trusted":true,"request":"merge","requestUnused":true,"requestExpired":"merge","waiting":"timeout","waitingOn":"studio","round":{"k":2,"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","current":true,"clean":true,"tests":"pass","mergeable":true,"commented":true,"reuse":{"reused":true,"reasons":["ge\u00E4ndert"]},"nitsOnly":true,"lowNitsOnly":true,"nits":3},"baseRefused":true,"stage":"review","job":"12-thing","release":true,"rework":{"job":"12-thing","command":"/factory rework 12-thing --from-pr"},"ci":true}],"skipped":[{"root":"game","project":"Kessa","reason":"no_remote"}],"pick":{"root":"game","project":"Gamma","number":7,"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"2026-11-26T09:09:00.1234567+00:00"},"brake":{"holding":true,"reason":"rate_limited","until":"2026-11-26T17:20:00.1234567+00:00"},"login":{"state":"ok","credentialExpiresAt":"2026-11-26T19:00:00.1234567+00:00","expiresSoon":true},"planUsage":{"fiveHour":{"utilization":0.123456789012345,"resetsAt":"2026-11-26T10:40:00.1234567+00:00"},"sevenDay":{"utilization":0.3333333333333333,"resetsAt":"2026-11-27T01:40:00.1234567+00:00"},"limited":true,"at":"2026-11-26T09:10:00.1234567+00:00"},"updateLock":"run","lastError":{"code":"run_failed","at":"2026-11-26T09:11:00.1234567+00:00"},"rootErrors":{"Zeta":{"code":"poll_timeout","at":"2026-11-26T09:13:00.1234567+00:00"},"alpha":{"code":"poll_failed","at":"2026-11-26T09:12:00.1234567+00:00"}}},"settings":{"enabled":true,"roots":{"claude":{"path":"/roots/claude","projects":["Alpha"],"reviewerMode":"cheap","autoReviewTrusted":false,"autoMergeTrusted":true},"game":{"path":"/roots/spiele-\u00E4","projects":["Gamma"],"reviewerMode":"cheap","autoReviewTrusted":false,"autoMergeTrusted":true}},"pollMinutes":7,"quietMinutes":11,"maxBudgetUsd":3.3,"brakeFiveHourPercent":61,"brakeSevenDayPercent":81,"brakeFiveHourUsd":6.7,"brakeSevenDayUsd":26.1,"brakeRunsPerHour":4,"claudePath":"/bin/claude","pythonPath":"/bin/python","gitPath":"/bin/git","ghPath":"/bin/gh"},"ledger":[{"startedAt":"2026-11-26T09:01:00.1234567+00:00","endedAt":"2026-11-26T09:02:00.1234567+00:00","costUsd":0.30000000000000004},{"startedAt":"2026-11-26T09:03:00.1234567+00:00","endedAt":"2026-11-26T09:04:00.1234567+00:00","costUsd":1.5}],"roots":{"claude":{"projects":["Alpha","\u00C4rger"],"modes":["quality","cheap"],"defaultMode":"quality","reviewerModels":{"quality":"sonnet","cheap":null}},"game":{"projects":["Gamma"],"modes":["cheap"],"defaultMode":"cheap","reviewerModels":{"cheap":"haiku"}}},"reviewsUnavailable":true,"devices":{"address":"https://mac.example.ts.net:8443","unreadable":true,"devices":[{"name":"iPhone","registeredAt":"2026-11-26T09:05:00.1234567+00:00","current":true}],"requestExpiresAt":"2026-11-26T09:06:00.1234567+00:00"},"faceId":true,"waitingSetup":{"address":"https://mac.example.ts.net:8443","machine":"00112233-4455-6677-8899-aabbccddeeff","credentials":["AwQF"]}},"request":null,"settings":null,"device":null}
+tap accepted: {"id":2,"state":null,"request":{"accepted":{"root":"game","action":"review","project":"Gamma","number":7,"headSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","consent":true},"error":null},"settings":null,"device":null}
+tap challenge: {"id":4,"state":null,"request":null,"settings":null,"device":{"challenge":null,"tap":{"challenge":"AAEC","address":"https://mac.example.ts.net:8443","machine":"00112233-4455-6677-8899-aabbccddeeff","credentials":["AwQF"]},"requestExpiresAt":null,"error":null}}
+tap refused: {"id":2,"state":null,"request":{"accepted":null,"error":"stale_request"},"settings":null,"device":null}
+tap: {"id":2,"request":{"action":"merge","body":"e4DArwD/fQ=="},"settings":null,"device":null}
+
+# types
+Boolean
+  None
+BrakeStatus
+  holding: Boolean
+  reason: String?
+  until: DateTimeOffset?
+Byte
+  None
+Byte[]
+  None
+DateTimeOffset
+  None
+DeviceAnswer
+  challenge: DeviceChallenge?
+  error: String?
+  requestExpiresAt: DateTimeOffset?
+  tap: TapChallenge?
+DeviceChallenge
+  address: String required
+  challenge: String required
+  host: String required
+  machine: String required
+  registered: IReadOnlyList<String> required
+DeviceCommand
+  action: String required
+  body: Byte[] required
+DeviceInfo
+  current: Boolean required
+  name: String required
+  registeredAt: DateTimeOffset required
+DeviceRegistration
+  algorithm: Int32 required
+  authenticatorData: String required
+  clientDataJson: String required
+  credentialId: String required
+  name: String required
+  publicKey: String required
+DeviceState
+  address: String?
+  devices: IReadOnlyList<DeviceInfo> required
+  requestExpiresAt: DateTimeOffset?
+  unreadable: Boolean required
+Double
+  None
+FactoryInfo
+  defaultMode: String? required
+  modes: IReadOnlyList<String> required
+  projects: IReadOnlyList<String> required
+  reviewerModels: IReadOnlyDictionary<String, String> required
+Guid
+  None
+IReadOnlyDictionary<String, Double>
+  Dictionary
+IReadOnlyDictionary<String, IReadOnlyDictionary<String, Double>>
+  Dictionary
+IReadOnlyDictionary<String, String>
+  Dictionary
+IReadOnlyList<DeviceInfo>
+  Enumerable
+IReadOnlyList<LedgerEntry>
+  Enumerable
+IReadOnlyList<PrStatus>
+  Enumerable
+IReadOnlyList<SkipStatus>
+  Enumerable
+IReadOnlyList<String>
+  Enumerable
+ImmutableSortedDictionary<String, DateTimeOffset>
+  None
+ImmutableSortedDictionary<String, RunStatus>
+  None
+ImmutableSortedDictionary<String, StatusError>
+  None
+ImmutableSortedDictionary<String, TapStatus>
+  None
+Int32
+  None
+Int64
+  None
+LedgerEntry
+  costUsd: Double?
+  endedAt: DateTimeOffset?
+  startedAt: DateTimeOffset required
+LinkAnswer
+  device: DeviceAnswer?
+  id: Int64 required
+  request: RequestAnswer?
+  settings: SettingsAnswer?
+  state: WorkerState?
+LinkCall
+  device: DeviceCommand?
+  id: Int64 required
+  request: RequestCommand?
+  settings: SettingsCommand?
+LoginStatus
+  credentialExpiresAt: DateTimeOffset?
+  expiresSoon: Boolean
+  state: String
+PickStatus
+  at: DateTimeOffset required
+  headSha: String required
+  number: Int32 required
+  project: String required
+  root: String
+PlanUsage
+  at: DateTimeOffset?
+  fiveHour: UsageWindow?
+  limited: Boolean
+  sevenDay: UsageWindow?
+PrRequest
+  action: String required
+  consent: Boolean required
+  headSha: String required
+  number: Int32 required
+  project: String required
+  root: String required
+PrStatus
+  author: String required
+  baseRefused: Boolean
+  ci: Boolean?
+  headSeenAt: DateTimeOffset required
+  headSha: String required
+  job: String?
+  number: Int32 required
+  project: String required
+  release: Boolean
+  request: String?
+  requestExpired: String?
+  requestUnused: Boolean
+  rework: ReworkStatus?
+  root: String
+  round: RoundStatus?
+  stage: String?
+  title: String required
+  trusted: Boolean required
+  url: String?
+  waiting: String?
+  waitingOn: String?
+RemoteChallenge
+  challenge: String required
+RemoteNews
+  code: String?
+  error: String?
+  name: String?
+  state: String required
+RemoteProof
+  key: String required
+  name: String required
+  purpose: String required
+  signature: String required
+RemoteReply
+  code: String required
+  yes: Boolean required
+RequestAnswer
+  accepted: PrRequest?
+  error: String?
+RequestCommand
+  action: String required
+  body: Byte[] required
+ReuseStatus
+  reasons: IReadOnlyList<String>
+  reused: Boolean required
+ReworkStatus
+  command: String required
+  job: String required
+RootInfos
+  claude: FactoryInfo required
+  game: FactoryInfo required
+RootSettings
+  autoMergeTrusted: Boolean
+  autoReviewTrusted: Boolean
+  path: String?
+  projects: IReadOnlyList<String>?
+  reviewerMode: String?
+RootsSettings
+  claude: RootSettings
+  game: RootSettings
+RoundStatus
+  clean: Boolean required
+  commented: Boolean
+  current: Boolean required
+  headSha: String required
+  k: Int32 required
+  lowNitsOnly: Boolean
+  mergeable: Boolean?
+  nits: Int32?
+  nitsOnly: Boolean
+  reuse: ReuseStatus?
+  tests: String?
+RunStatus
+  costUsd: Double?
+  endedAt: DateTimeOffset?
+  exitCode: Int32?
+  failed: Boolean?
+  headSha: String?
+  isError: Boolean?
+  modelUsage: IReadOnlyDictionary<String, IReadOnlyDictionary<String, Double>>?
+  reason: String?
+  request: String?
+  result: String?
+  retried: Boolean
+  root: String
+  startedAt: DateTimeOffset?
+Settings
+  brakeFiveHourPercent: Int32
+  brakeFiveHourUsd: Double
+  brakeRunsPerHour: Int32
+  brakeSevenDayPercent: Int32
+  brakeSevenDayUsd: Double
+  claudePath: String?
+  enabled: Boolean
+  ghPath: String?
+  gitPath: String?
+  maxBudgetUsd: Double
+  pollMinutes: Int32
+  pythonPath: String?
+  quietMinutes: Int32
+  roots: RootsSettings
+SettingsAnswer
+  error: String?
+  fields: IReadOnlyList<String>
+  roots: RootInfos?
+  saved: Settings?
+SettingsCommand
+  allOff: Boolean
+  body: Byte[] required
+SkipStatus
+  project: String required
+  reason: String required
+  root: String
+Status
+  brake: BrakeStatus
+  lastError: StatusError?
+  lastPoll: DateTimeOffset?
+  login: LoginStatus
+  pick: PickStatus?
+  planUsage: PlanUsage?
+  prs: IReadOnlyList<PrStatus>
+  rootErrors: ImmutableSortedDictionary<String, StatusError>
+  rootPolls: ImmutableSortedDictionary<String, DateTimeOffset>
+  runs: ImmutableSortedDictionary<String, RunStatus>
+  skipped: IReadOnlyList<SkipStatus>
+  taps: ImmutableSortedDictionary<String, TapStatus>
+  updateLock: String?
+StatusError
+  at: DateTimeOffset required
+  code: String required
+String
+  None
+TapChallenge
+  address: String required
+  challenge: String required
+  credentials: IReadOnlyList<String> required
+  machine: Guid required
+TapStatus
+  action: String required
+  at: DateTimeOffset required
+  expiresAt: DateTimeOffset?
+  headSha: String required
+  root: String
+  taken: Boolean
+UsageWindow
+  resetsAt: DateTimeOffset?
+  utilization: Double?
+WaitingSetup
+  address: String required
+  credentials: IReadOnlyList<String> required
+  machine: Guid required
+WorkerState
+  devices: DeviceState? required
+  faceId: Boolean required
+  ledger: IReadOnlyList<LedgerEntry> required
+  reviewsUnavailable: Boolean required
+  roots: RootInfos required
+  settings: Settings required
+  status: Status required
+  waitingSetup: WaitingSetup? required

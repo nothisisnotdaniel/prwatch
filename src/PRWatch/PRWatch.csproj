@@ -27,9 +27,10 @@
 
   <ItemGroup>
     <!-- The worker is referenced plainly, so that a build and a publish put it beside the page server. The page server's
-         code uses none of its types (PageBoundaryTests). -->
+         code uses none of its types (PageBoundaryTests). Only the Linux container is published without it, with
+         -p:PageOnly=true on both the restore and the publish (docs/container.md). -->
     <ProjectReference Include="..\PRWatch.Link\PRWatch.Link.csproj" />
-    <ProjectReference Include="..\PRWatch.Worker\PRWatch.Worker.csproj" />
+    <ProjectReference Include="..\PRWatch.Worker\PRWatch.Worker.csproj" Condition="'$(PageOnly)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup>

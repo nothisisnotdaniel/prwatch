@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PRWatch.Link;
 using PRWatch.Page;
 
 namespace PRWatch.Tests;
@@ -14,6 +16,7 @@ namespace PRWatch.Tests;
 /// write of <c>factory/prs/&lt;repo&gt;-&lt;n&gt;/request.json</c>. Each test has its own temp folder, factory root,
 /// fake <c>job.py</c>, fake runner and clock.</summary>
 [Collection("RequestWriter")]
+[UnsupportedOSPlatform("windows")]
 public sealed partial class RequestTests
 {
     private const string Sha = WatcherRig.ShaA;
@@ -30,7 +33,7 @@ public sealed partial class RequestTests
 
     // --- AC-1: a valid request -------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("review", "Alpha", true)]
     [InlineData("review", "Alpha", false)]
     [InlineData("merge", "Alpha", false)]
@@ -57,7 +60,7 @@ public sealed partial class RequestTests
         AssertRequestFile(file, action, Sha, action == "review" && consent);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task Valid_ReplacesAnExistingFile_AndMakesIt0600(string action)
     {
@@ -81,9 +84,57 @@ public sealed partial class RequestTests
         Assert.Equal(["request.json"], Directory.GetFiles(folder).Select(Path.GetFileName));
     }
 
+    /// <summary>Job 1118: a registered device refuses each tap without Face ID; job 1129, AC-8: and each settings
+    /// change, which saves nothing.</summary>
+    [NotWindowsFact(SkipReasons.Taps)]
+    public async Task ARegisteredDevice_RefusesPlainTaps_AndPlainSettingsChanges()
+    {
+        List<string> without = await TapsAndSettings(registered: false);
+        List<string> with = await TapsAndSettings(registered: true);
+
+        Assert.Equal(8, without.Count);
+        Assert.All(without.Where((_, index) => index % 2 == 0),
+            answer => Assert.StartsWith("OK ", answer, StringComparison.Ordinal));
+        Assert.Contains("\"pollMinutes\":7", without[6], StringComparison.Ordinal);
+        foreach (int tap in new[] { 0, 2, 4, 6 })
+        {
+            Assert.Equal(["Conflict {\"error\":\"no_address\"}", "no file"], with[tap..(tap + 2)]);
+        }
+    }
+
+    /// <summary>The answer to each tap and to a settings change, each followed by the file it wrote.</summary>
+    private static async Task<List<string>> TapsAndSettings(bool registered)
+    {
+        using Rig rig = await Rig.Start();
+        rig.SeedPr("Alpha", 7, Sha);
+        string data = rig.Factory.DataFolder;
+        if (registered)
+        {
+            Assert.True(new DeviceFiles(data, rig.Factory.Clock).SaveList(
+                [new PasskeySample(CodeSample.Challenge).Device(rig.Factory.Clock.GetUtcNow())]));
+        }
+
+        List<string> seen = [];
+        foreach (string action in new[] { "review", "merge", "cancel" })
+        {
+            using HttpResponseMessage tap = await rig.Post(action, Body(action, "Alpha", 7, Sha, true));
+            seen.Add(tap.StatusCode + " " + await tap.Content.ReadAsStringAsync());
+            string file = Path.Combine(rig.Root, "factory", "prs", "Alpha-7", "request.json");
+            seen.Add(File.Exists(file) ? File.ReadAllText(file) : "no file");
+        }
+
+        using HttpResponseMessage change = await rig.Client.PostAsync(PrWatchApp.SettingsRoute,
+            new StringContent("{\"pollMinutes\":7}", Encoding.UTF8, "application/json"));
+        seen.Add(change.StatusCode + " " + await change.Content.ReadAsStringAsync());
+        string settings = Path.Combine(data, SettingsStore.FileName);
+        seen.Add(File.Exists(settings) ? File.ReadAllText(settings) : "no file");
+        return [.. seen.Select(text => text.Replace(rig.Root, "<root>", StringComparison.Ordinal)
+            .Replace(rig.Factory.TempFolder, "<temp>", StringComparison.Ordinal))];
+    }
+
     // --- AC-2: invalid bodies --------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("review", "big")]
     [InlineData("review", "[]")]
     [InlineData("review", "\"text\"")]
@@ -127,7 +178,7 @@ public sealed partial class RequestTests
         string consent = action == "review" ? ",\"consent\":true" : "";
         string body = rule switch
         {
-            "big" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + new string(' ', 1100) + "}",
+            "big" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + new string(' ', RequestCommand.MaxBodyBytes) + "}",
             "[]" or "\"text\"" or "{not json" or "" => rule,
             "extra-key" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + ",\"x\":1}",
             "duplicate-key" => "{\"root\":\"claude\",\"project\":\"Alpha\",\"project\":\"Alpha\",\"number\":1,\"headSha\":" + sha + consent + "}",
@@ -165,7 +216,7 @@ public sealed partial class RequestTests
         Assert.Empty(rig.Status.Current.Taps);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task WithoutAValidFactoryRoot_Is400InvalidRequest(string action)
     {
@@ -181,7 +232,7 @@ public sealed partial class RequestTests
 
     // --- AC-3: unknown and stale -----------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("review", "Alpha", 2, Sha, HttpStatusCode.NotFound, "unknown_pr")]
     [InlineData("merge", "Beta", 1, Sha, HttpStatusCode.NotFound, "unknown_pr")]
     [InlineData("cancel", "factory", 1, Sha, HttpStatusCode.NotFound, "unknown_pr")]
@@ -204,18 +255,13 @@ public sealed partial class RequestTests
 
     // --- AC-4: links and the write ---------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("factory")]
     [InlineData("prs")]
     [InlineData("folder")]
     [InlineData("file")]
     public async Task ASymlinkOnThePath_Is500WriteFailed_AndLeavesItsTargetAlone(string place)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
         string outside = Path.Combine(folder, "outside");
         Directory.CreateDirectory(outside);
@@ -273,7 +319,7 @@ public sealed partial class RequestTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task MissingFolders_AreCreatedAs0700_WithNoTempFileLeft()
     {
         using Rig rig = await Rig.Start();
@@ -293,11 +339,11 @@ public sealed partial class RequestTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task AFailingWrite_Is500WriteFailed()
     {
         // chmod cannot stop root from writing, so the failure is only made for a normal user.
-        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        if (Environment.UserName == "root")
         {
             return;
         }
@@ -321,7 +367,7 @@ public sealed partial class RequestTests
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("a/../../x")]
     [InlineData("../Alpha")]
     [InlineData("Alpha/sub")]
@@ -346,14 +392,9 @@ public sealed partial class RequestTests
 
     // --- Job 448: writes relative to no-follow folder handles ----------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public void Write_OverAnExisting0644File_LeavesIt0600_WithTheBytes()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -377,16 +418,11 @@ public sealed partial class RequestTests
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("folder")]
     [InlineData("prs")]
     public async Task AFolderSwappedForALinkMidWrite_WritesOnlyIntoTheOriginalFolder(string place)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
         string outside = Path.Combine(folder, "outside");
         Directory.CreateDirectory(outside);
@@ -429,14 +465,9 @@ public sealed partial class RequestTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task AFileLinkedInBeforeTheRename_IsReplaced_AndItsTargetIsUnchanged()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
         string outside = Path.Combine(folder, "outside");
         Directory.CreateDirectory(outside);
@@ -473,7 +504,7 @@ public sealed partial class RequestTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task AFailureAfterTheTempFile_Is500WriteFailed_AndLeavesNoTempFile()
     {
         using Rig rig = await Rig.Start();
@@ -505,7 +536,7 @@ public sealed partial class RequestTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public void Write_OnAnUnsupportedPlatform_ReturnsFalse_AndWritesNothing()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-request-" + Guid.NewGuid().ToString("N"));
@@ -530,7 +561,7 @@ public sealed partial class RequestTests
 
     // --- AC-5: status, PollSoon, no untrusted text -----------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task Success_SetsTheRequestInTheStatus_AtOnce(string action)
     {
@@ -551,7 +582,7 @@ public sealed partial class RequestTests
 
     // --- job 449: one run per tap -----------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task Success_StoresTheTap_WithTheClocksTime_AndTheLatestTapWins(string action)
     {
@@ -586,7 +617,7 @@ public sealed partial class RequestTests
         Assert.Equal(second, stored.GetProperty("at").GetDateTimeOffset());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task Success_WhileEnabled_PollsOnceAtOnce()
     {
         using Rig rig = await Rig.Start(enabled: true);
@@ -603,7 +634,7 @@ public sealed partial class RequestTests
         Assert.Equal(2, FakeJobPy.Calls(rig.CallsFile).Count);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task Responses_AndTheLog_NeverHoldTheTitleOrAuthor()
     {
         using Rig rig = await Rig.Start();
@@ -630,7 +661,7 @@ public sealed partial class RequestTests
 
     // --- AC-7: the token -------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task WithoutTheToken_Is401_AndWritesNothing_AndGetIsNoWrite(string action)
     {
@@ -655,7 +686,7 @@ public sealed partial class RequestTests
 
     /// <summary>Job 600: also for a stored refused <c>factory</c> PR (a PR into <c>feature</c>; the base's name is
     /// never kept, only <c>BaseRefused</c>).</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("review", "Alpha")]
     [InlineData("merge", "Alpha")]
     [InlineData("cancel", "Alpha")]
@@ -688,7 +719,7 @@ public sealed partial class RequestTests
 
     // --- job 560: a release PR merges only on a Merge tap for the head the user saw --------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task ReleaseMerge_WithTheShownHead_WritesAMergeRequestForThatHead()
     {
         using Rig rig = await Rig.Start();
@@ -702,7 +733,7 @@ public sealed partial class RequestTests
         Assert.Equal("merge", Assert.Single(rig.Status.Current.Prs).Request);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task ReleaseMerge_WithAnotherHead_Is409StaleRequest_AndWritesNothing()
     {
         using Rig rig = await Rig.Start();
@@ -718,7 +749,7 @@ public sealed partial class RequestTests
         Assert.Null(Assert.Single(rig.Status.Current.Prs).Request);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task ReleaseMerge_TappedForHeadA_AfterAPushToB_OffersNoMerge_UntilACleanRoundForB_AndStartsNoRun()
     {
         JsonObject Release(string head, JsonObject? round, string? request)
@@ -783,7 +814,7 @@ public sealed partial class RequestTests
 
     // --- job 576: a polled low-nit round of a trusted claude PR merges on its own --------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData(true, true, "[]")]
     [InlineData(false, false, "[\"merge\"]")]
     public async Task Get_AfterAPoll_ALowNitRound_ShowsLowNitsOnlyAndMergesAlone_AndOffersNoMerge(bool low,
@@ -813,7 +844,7 @@ public sealed partial class RequestTests
 
     // --- job 572: a nit-only round's Merge tap writes the same merge request as a clean one -------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task NitOnlyMerge_WithTheShownHead_WritesTheSameMergeRequestAsACleanRound(bool nitsOnly)
@@ -850,7 +881,7 @@ public sealed partial class RequestTests
 
     // --- job 573, AC-6: requests stay within their root -------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task ClaudeRequest_WritesOnlyUnderTheClaudeRoot_AndTapsOnlyTheClaudePr(string action)
     {
@@ -871,7 +902,7 @@ public sealed partial class RequestTests
         Assert.Null(Assert.Single(status.Prs, pr => pr.Root == RootKinds.Game).Request);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task ClaudeRequest_ForAPrOnlyTheGameRootLists_IsUnknown_AndWritesNothing()
     {
         using Rig rig = await Rig.Start();
@@ -886,7 +917,7 @@ public sealed partial class RequestTests
         Assert.Empty(rig.Status.Current.Taps);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task ClaudeRequest_ForAProjectOnlyTheGameRootHas_IsAnInvalidRequest()
     {
         using Rig rig = await Rig.Start();
@@ -903,7 +934,7 @@ public sealed partial class RequestTests
 
     // --- job 574, AC-7 and AC-8: a game PR's taps work as a claude PR's ---------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("review", true)]
     [InlineData("review", false)]
     [InlineData("merge", false)]
@@ -926,7 +957,7 @@ public sealed partial class RequestTests
         Assert.Equal(action, Assert.Single(status.Prs).Request);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public void PrsView_AGamePr_GetsTheSameTapsAndWaitingAsAClaudePr()
     {
         PrStatus pr = new()

@@ -10,6 +10,7 @@ namespace PRWatch.Tests;
 /// AC-1 and AC-6): byte copies of the pinned package's files outside the <c>roomkit:app</c> block, and the real
 /// updater ending <c>busy</c> while PRWatch holds the update lock. The updater runs only on macOS, in its own temp
 /// <c>HOME</c>, with fake <c>launchctl</c>, <c>lsof</c> and <c>curl</c> first on its <c>PATH</c>.</summary>
+[SupportedOSPlatform("macos")]
 public sealed partial class ScriptTests
 {
     private const string BlockBegin = "# roomkit:app-begin\n";
@@ -19,6 +20,10 @@ public sealed partial class ScriptTests
     private const string PathsBegin = "# prwatch:paths-begin\n";
 
     private const string PathsEnd = "# prwatch:paths-end\n\n";
+
+    private const string WorkerBegin = "    # prwatch:worker-begin\n";
+
+    private const string WorkerEnd = "    # prwatch:worker-end\n";
 
     private static readonly TimeSpan ScriptTimeout = TimeSpan.FromSeconds(30);
 
@@ -46,7 +51,7 @@ public sealed partial class ScriptTests
 
     // --- AC-1: byte copies outside the app block -----------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacScripts)]
     [InlineData("launch-agent.sh")]
     [InlineData("updater.sh")]
     public void Script_IsThePinnedPackagesCopy_OutsideTheAppBlock_WithPRWatchsValues(string name)
@@ -55,8 +60,10 @@ public sealed partial class ScriptTests
         string package = Path.Combine(PackageFolder(), "scripts", name);
         byte[] theirs = File.ReadAllBytes(package);
 
-        // PRWatch's own command is a second block, which only this file has (docs/settings-paths.md).
-        byte[] roomKits = name == "launch-agent.sh" ? Cut(ours, PathsBegin, PathsEnd).Outside : ours;
+        // The check of the worker's signature is a block in both (docs/signing.md). PRWatch's own command is one more,
+        // which only launch-agent.sh has (docs/settings-paths.md).
+        byte[] roomKits = Cut(ours, WorkerBegin, WorkerEnd).Outside;
+        roomKits = name == "launch-agent.sh" ? Cut(roomKits, PathsBegin, PathsEnd).Outside : roomKits;
         (byte[] ourRest, string ourBlock) = Cut(roomKits);
         (byte[] theirRest, _) = Cut(theirs);
         Assert.Equal(theirRest, ourRest);
@@ -67,20 +74,35 @@ public sealed partial class ScriptTests
         }
     }
 
+    // --- job 1103, AC-9: the worker's signature -------------------------------------------------
+
+    [NotWindowsFact(SkipReasons.MacScripts)]
+    public void WorkerBlock_IsTheSameInBothScripts_AtTheEndOfVerifySignature()
+    {
+        List<string> blocks = [];
+        foreach (string name in new[] { "launch-agent.sh", "updater.sh" })
+        {
+            byte[] file = File.ReadAllBytes(RepoFiles.PathOf("scripts/" + name));
+            string text = Encoding.Latin1.GetString(file);
+            string function = text[text.IndexOf("\nverify_signature() {\n", StringComparison.Ordinal)..];
+            function = function[..(function.IndexOf("\n}\n", StringComparison.Ordinal) + 1)];
+            Assert.EndsWith(WorkerEnd, function, StringComparison.Ordinal);
+            Assert.Contains("    done\n" + WorkerBegin, function, StringComparison.Ordinal);
+            blocks.Add(Cut(file, WorkerBegin, WorkerEnd).Inside);
+        }
+
+        Assert.Equal(blocks[0], blocks[1]);
+    }
+
     // --- job 1083, AC-3 and AC-15: launch-agent.sh paths ------------------------------------------
 
     /// <summary>Each option reaches the installed worker as one argument, and its exit code comes back; per install
     /// kind.</summary>
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Paths_HandsEachOptionOn_ToTheInstalledWorker(bool release)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -115,7 +137,34 @@ public sealed partial class ScriptTests
         }
     }
 
-    [Theory]
+    /// <summary>Job 1113: the words of <c>devices</c> reach the worker the same way, also none.</summary>
+    [MacTheory(SkipReasons.MacScripts)]
+    [InlineData]
+    [InlineData("confirm")]
+    [InlineData("remove", "a b$(touch x);*")]
+    [InlineData("address", "https://mac.example.ts.net:8443")]
+    public async Task Devices_HandsItsWordsOn_ToTheInstalledWorker(params string[] words)
+    {
+        string folder = NewFolder();
+        try
+        {
+            Install install = Arrange(folder, withSettings: false);
+            string log = Path.Combine(folder, "arguments");
+            WriteTool(Path.Combine(install.Support, "server", "PRWatch.Worker"),
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s|' \"$a\"; done > '" + log + "'\nexit 7\n");
+
+            (int code, _, string error) = await RunLaunchAgent(install, ["devices", .. words]);
+
+            Assert.Equal(("", 7), (error, code));
+            Assert.Equal("devices|" + string.Concat(words.Select(word => word + "|")), File.ReadAllText(log));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("nothing installed")]
     [InlineData("older release")]
     [InlineData("linked worker folder")]
@@ -123,11 +172,6 @@ public sealed partial class ScriptTests
     [InlineData("no options")]
     public async Task Paths_WithoutAUsableInstall_StartsNothing(string how)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -174,9 +218,10 @@ public sealed partial class ScriptTests
         }
     }
 
-    /// <summary>The other commands don't enter the block: it is one <c>if</c> on the word <c>paths</c>, after a longer
-    /// usage text, right before RoomKit's own choice of the command; and it has no <c>eval</c>.</summary>
-    [Fact]
+    /// <summary>The other commands don't enter the block: it is one <c>if</c> on the words <c>paths</c> and
+    /// <c>devices</c>, after a longer usage text, right before RoomKit's own choice of the command; and it has no
+    /// <c>eval</c>.</summary>
+    [NotWindowsFact(SkipReasons.MacScripts)]
     public void PathsBlock_IsOnlyForItsOwnCommand()
     {
         string text = Encoding.Latin1.GetString(File.ReadAllBytes(RepoFiles.PathOf("scripts/launch-agent.sh")));
@@ -188,7 +233,8 @@ public sealed partial class ScriptTests
         Assert.DoesNotContain("eval", block, StringComparison.Ordinal);
         string[] outer = [.. block.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Where(line => line[0] is not (' ' or '#'))];
-        Assert.Equal(["USAGE=\"$USAGE", "if [ \"${1:-}\" = paths ]; then", "fi"], outer);
+        Assert.Equal(
+            ["USAGE=\"$USAGE", "if [ \"${1:-}\" = paths ] || [ \"${1:-}\" = devices ]; then", "fi"], outer);
     }
 
     /// <summary>Runs <c>/bin/sh launch-agent.sh</c> with only <c>HOME</c> and <c>PATH</c> set, both the test's
@@ -233,14 +279,9 @@ public sealed partial class ScriptTests
 
     // --- AC-6: the real updater while PRWatch holds the lock -----------------------------------
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public async Task Updater_WhilePRWatchHoldsTheLock_EndsBusy_WithoutANetworkCall()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -261,14 +302,9 @@ public sealed partial class ScriptTests
         }
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public async Task Updater_WithoutTheSettingsFile_EndsOff()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -294,7 +330,7 @@ public sealed partial class ScriptTests
     /// <c>{"autoUpdate":B,"channel":"C","updateInterval":N}</c> and one line break (0600); no test may post to
     /// its route, so the form is a literal. The real updater accepts it: on, it gets as far as the lock (busy, no
     /// curl call).</summary>
-    [Theory]
+    [MacTheory(SkipReasons.MacScripts)]
     [InlineData("stable", 30)]
     [InlineData("stable", 60)]
     [InlineData("stable", 120)]
@@ -307,11 +343,6 @@ public sealed partial class ScriptTests
     [InlineData("develop", 720)]
     public async Task Updater_AcceptsRoomKitsWrittenSettings_AndEndsBusy(string channel, int interval)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {
@@ -332,14 +363,9 @@ public sealed partial class ScriptTests
         }
     }
 
-    [Fact]
+    [MacFact(SkipReasons.MacScripts)]
     public async Task Updater_WithRoomKitsWrittenSettingsSwitchedOff_EndsOff()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         string folder = NewFolder();
         try
         {

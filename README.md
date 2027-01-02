@@ -9,13 +9,23 @@ the reviews and listens on no port. They stop together, and a worker that ends o
 the page says that the review worker isn't running. See `docs/worker-link.md`.
 
 The page and the worker can also run on two machines, paired once by a matching code (`PRWatch.Worker connect
-https://<host>`). Don't set an address for real use before #134: until then whoever controls the page server can send
-the worker taps. Of the settings it can only switch PRWatch off (until #135). Also, while no worker is known, any machine
-that reaches the page server can pair first. See `docs/remote-worker.md`.
+https://<host>`). Every Merge, Consent, Review and Cancel through such a page needs Face ID on a device that the
+worker's machine trusts, and so does every change of the settings; before the first device the page can only switch
+PRWatch off. "Turn all off" needs only the page's token (until #157). While no worker is known, any machine that reaches
+the page server can pair first. See `docs/remote-worker.md`. Up to 20 machines can be paired
+with one page, which shows each with its own switch, settings and pull requests. See `docs/several-workers.md`.
 
 The page shows the factory roots and the `claude` program but can't change them. Change them on the worker's machine, for
 example with `scripts/launch-agent.sh paths --claude-root <folder>`; it shows the old and new value and asks first. An
 installed version from before this command doesn't know it, so update PRWatch first. See `docs/settings-paths.md`.
+
+In Settings, "Face ID" registers a device (its passkey) on a machine. First tell that machine the page's Tailscale
+address with `scripts/launch-agent.sh devices address <address>`. After registering, `devices confirm` there shows a
+code to compare and asks before it trusts the device. `devices` lists and `devices remove <name>` removes. Do this only
+on a page server you trust. From the first device on, every Merge, Consent, Review and Cancel of that machine and every
+change of its settings, switching it off included, asks for Face ID or Touch ID, so open the page at its Tailscale
+address then: the one at `127.0.0.1` can't tap or change settings any more. There is
+no way back to the token alone. See `docs/face-id-devices.md`.
 
 Before each review PRWatch checks with `git ls-remote` that the PR's head can be fetched, and with `gh api` (a request
 for the logged-in user) that the GitHub CLI's login works; until both pass, the PR's row shows that it waits, and the
@@ -39,6 +49,10 @@ Measured on 2026-11-29 with the screen locked, from an interactive session's she
 failed without it. Nothing is shown yet about a whole review while the screen is locked, or about a locked keychain.
 
 Build and test from this folder with `dotnet test` (after the RoomKit setup below).
+
+On Windows x64 PRWatch builds from source and shows the open pull requests of a Claude factory on the same PC; reviews and
+actions don't work there yet. See [docs/windows.md](docs/windows.md) for how to build and start it, including the token
+for RoomKit.
 
 ## RoomKit
 
@@ -85,8 +99,9 @@ is built.
 
 The version is pinned exactly in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), and the same in
 `src/PRWatch.Worker/PRWatch.Worker.csproj`. A version bump changes both and `roomkit.sha256` in the same commit, and
-refreshes `scripts/launch-agent.sh` and `scripts/updater.sh` from the new package. Two blocks are PRWatch's and must be
-kept: the one between `# roomkit:app-begin` and `# roomkit:app-end`, and in `launch-agent.sh` also the one between
+refreshes `scripts/launch-agent.sh` and `scripts/updater.sh` from the new package. Three blocks are PRWatch's and must
+be kept: the one between `# roomkit:app-begin` and `# roomkit:app-end`, the one between `# prwatch:worker-begin` and
+`# prwatch:worker-end` at the end of `verify_signature`, and in `launch-agent.sh` also the one between
 `# prwatch:paths-begin` and `# prwatch:paths-end`, right before the first `case ${1:-}`.
 
 ## Releases and prereleases
@@ -97,4 +112,7 @@ highest release and `N` the number of the Release run; a push that changes only 
 makes none. The stable update channel ignores prereleases. After a release `vX.Y.Z` the prereleases at or below it are
 deleted with their tags (pruning); if that fails, the release still counts.
 
-Prereleases are built like releases: ad-hoc signed, with `SHA256SUMS` and a build-provenance attestation for the tarball.
+Prereleases are built like releases, with `SHA256SUMS` and a build-provenance attestation for each file. Both also hold the
+page as an arm64 Linux container ([docs/container.md](docs/container.md)). The Mac programs of both are ad-hoc
+signed until `signing-cert.sha1` is committed, then signed with the certificate `PRWatch Release`
+([docs/signing.md](docs/signing.md)).

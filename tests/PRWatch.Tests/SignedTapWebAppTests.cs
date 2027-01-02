@@ -17,20 +17,16 @@ public sealed partial class UpdatesWebAppTests
         Dictionary<string, string> texts =
             JsonSerializer.Deserialize<Dictionary<string, string>>(await RunNode(script))!;
 
-        string[] signed =
-            [texts[RequestErrors.RemoteTap], texts[RequestErrors.KeyNotPrivate], texts[RequestErrors.KeyInvalid]];
+        string[] signed = [texts[RequestErrors.KeyNotPrivate], texts[RequestErrors.KeyInvalid]];
         Assert.Equal(texts.Count, texts.Values.Distinct().Count());
         Assert.All(signed, text => Assert.StartsWith("Not sent: ", text, StringComparison.Ordinal));
-        // The only paths are those of the commands to run, never the key's own.
+        // The only path is that of the command to run, never the key's own.
         const string NewKey = "run `python3 factory/tools/job.py pr key` in the Game Factory";
-        const string Disconnect = "`./PRWatch.Worker disconnect`";
         Assert.All(signed, text => Assert.DoesNotContain(
-            "/", text.Replace(NewKey, "", StringComparison.Ordinal).Replace(Disconnect, "", StringComparison.Ordinal),
-            StringComparison.Ordinal));
-        Assert.Contains("another machine", signed[0], StringComparison.Ordinal);
-        Assert.Contains(Disconnect, signed[0], StringComparison.Ordinal);
-        Assert.Contains("mode 600 for the key file and 700 for its folder", signed[1], StringComparison.Ordinal);
-        Assert.Contains(NewKey, signed[2], StringComparison.Ordinal);
+            "/", text.Replace(NewKey, "", StringComparison.Ordinal), StringComparison.Ordinal));
+        Assert.Contains("mode 600 for the key file and 700 for its folder", signed[0], StringComparison.Ordinal);
+        Assert.Contains(NewKey, signed[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("remote_tap", app, StringComparison.Ordinal);
     }
 
     /// <summary>AC-16: a failed review says what happens next once the tap has expired, as without a request.</summary>
@@ -59,7 +55,7 @@ public sealed partial class UpdatesWebAppTests
         string app = await Fetch("/app.js");
         string row = WebAppTests.Body(app, "function prRow(pr)");
         int from = row.IndexOf("if (showsWaiting(pr))", StringComparison.Ordinal);
-        int to = row.IndexOf("const actions =", StringComparison.Ordinal);
+        int to = row.IndexOf("const kept =", StringComparison.Ordinal);
         string script = Declarations(app, "const ExpiredTaps =", "function textFor(map, code, fallback)")
             + "const Fallback = 'fallback', RequestUnused = 'unused', Requests = {}, Waitings = {}, Texts = {};\n"
             + "const waitingText = pr => pr.waiting;\n"

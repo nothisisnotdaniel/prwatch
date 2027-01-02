@@ -1,13 +1,14 @@
-# Builds PRWatch for macOS on Apple silicon from one release commit, in six jobs (a macOS-only subset of
-# ControlRoom's release.yml):
+# Builds PRWatch for macOS on Apple silicon, and its page as a Linux arm64 container, from one release commit, in eight
+# jobs (the macOS ones are a subset of ControlRoom's release.yml):
 # - version checks the event and works out the release version and commit.
 # - macos-tests needs version: it restores (RoomKit from GitHub Packages), checks the RoomKit package, builds with
 #   -warnaserror and runs every test on the release commit (the normal build, version "dev").
 # - macos needs version and macos-tests: it publishes the self-contained osx-arm64 build with the release
-#   version (-p:ContinuousIntegrationBuild=true, so the output does not depend on the build folder), smoke-checks
-#   both programs in it, PRWatch and PRWatch.Worker (their version, and that each refuses the development values
-#   --Port and --ToolPath with exit code 2), packs the tarball, reports its SHA-256 as the job output
-#   tarball_sha256 and uploads only the tarball as an artifact.
+#   version (-p:ContinuousIntegrationBuild=true, so the output does not depend on the build folder), signs it with
+#   the release certificate once signing-cert.sha1 is committed (docs/signing.md), smoke-checks both programs in it,
+#   PRWatch and PRWatch.Worker (their version, and that each refuses the development values --Port and --ToolPath
+#   with exit code 2), packs the tarball, reports its SHA-256 as the job output tarball_sha256 and uploads only the
+#   tarball as an artifact.
 # - verify needs version and macos and has only read permissions. On its own runner it checks out the same
 #   release commit and repeats macos's Restore, RoomKit check, Publish, Smoke check and Pack steps byte for byte.
 #   It downloads macos's artifact, checks that downloaded/ holds exactly the tarball, reports its own SHA-256 of
@@ -16,18 +17,33 @@
 #   PRWatch.staticwebassets.endpoints.json only the Last-Modified header values, which come from file times, may
 #   differ; no member of either tarball, file or directory, may have a setuid, setgid, sticky, group- or
 #   other-write bit). It fails, and nothing is released, unless the downloaded tarball holds what verify built itself.
-# - release needs version, macos and verify. It downloads the artifact, checks that dist/ holds exactly the
-#   tarball and that its hash is both the one macos reported and the one verify computed, then sums, attests and
-#   publishes it. Only this job may attest (id-token and attestations: write), and only it and prune have
-#   contents: write; it builds nothing itself and has no checkout (gh names the repository through GH_REPO). So
-#   the attested bytes no longer rest only on a hash from the job that built them: a compromised macos job cannot
-#   get bytes attested that verify did not rebuild.
+#   It can't sign, so with signing-cert.sha1 the signed files may differ in their signature and nowhere else
+#   (--signed), and then .github/scripts/verify-signature.sh checks the signatures of the downloaded build.
+# - linux needs version and macos-tests: on an arm64 Linux runner it publishes only the page (-p:PageOnly=true, without
+#   the worker and without .NET's own files), builds the container from container/Dockerfile and packs it into one file
+#   (.github/scripts/build-container.sh, docs/container.md), reports the file's SHA-256 as the job output
+#   container_sha256 and uploads only the file as an artifact.
+# - linux-verify needs version and linux. On its own runner it repeats linux's steps up to the packed file byte for
+#   byte, downloads linux's artifact, hashes it itself (job output container_sha256) and compares the two images with
+#   .github/scripts/container-image.py: same platform, config and base layers, and one layer above them that passes
+#   compare-release.py. Only then .github/scripts/check-container.sh starts the downloaded file as an ordinary user with
+#   a read-only file system, and its health check must answer with the release's version.
+# - release needs version, macos, verify, linux and linux-verify, so if the container fails, nothing is released. It
+#   downloads both artifacts, checks that dist/ holds exactly the tarball and the container file and that each one's
+#   hash is both the one its build job reported and the one its verify job computed, then sums, attests and publishes
+#   them. Only this job may attest (id-token and attestations: write), and only it and prune have contents: write; it
+#   builds nothing itself and has no checkout (gh names the repository through GH_REPO). So the attested bytes no
+#   longer rest only on a hash from the job that built them: a compromised macos or linux job cannot get bytes
+#   attested that its verify job did not rebuild.
 # - prune needs version and release: after a proper release vX.Y.Z it deletes every -develop prerelease at or below
 #   X.Y.Z with its tag (.github/scripts/old-prereleases.sh). It is a job of its own because it checks out the
 #   release commit, which release must not. A failed prune only warns (continue-on-error); the release counts.
 # - The limit that remains: verify shares the runner image, the .NET SDK and the pinned RoomKit package with
-#   macos, so a fault in any of them is in both builds; and the Last-Modified strings in endpoints.json are
-#   checked only for their HTTP-date form, not for their values.
+#   macos (and linux-verify with linux, which also share the container's pinned base image: it is trusted by its digest,
+#   not rebuilt), so a fault in any of them is in both builds; and the Last-Modified strings in endpoints.json are
+#   checked only for their HTTP-date form, not for their values. verify can't rebuild the signature either: it checks
+#   the certificate, the identifiers, the designated requirements and the hardened runtime, but the entitlements in
+#   the signature rest on the macos job.
 # - A push to develop makes a prerelease vX.Y.(Z+1)-develop.<run number>, one patch above the highest release tag
 #   (.github/scripts/develop-version.sh), on the pushed commit, through the same jobs. A push that changes only
 #   backlog.md or backlog/ is skipped (paths-ignore), so it makes no prerelease. The stable channel of
@@ -37,14 +53,17 @@
 #   fork PRs are skipped by the version job's if:, and its first step checks the same again.
 # - The release holds prwatch-<version>-osx-arm64.tar.gz (one top folder prwatch-<version>-osx-arm64/ with the
 #   self-contained publish output, both programs and wwwroot/ included, plus updater.sh once scripts/updater.sh
-#   exists) and SHA256SUMS, plus a build-provenance attestation for the tarball (check it with:
-#   gh attestation verify <tarball> --repo nothisisnotdaniel/prwatch --source-ref refs/heads/main; a prerelease's
+#   exists), prwatch-<version>-linux-arm64.tar.gz (the container, for `docker load`) and SHA256SUMS with a line for
+#   each, plus a build-provenance attestation for both files (check one with:
+#   gh attestation verify <file> --repo nothisisnotdaniel/prwatch --source-ref refs/heads/main; a prerelease's
 #   source ref is refs/heads/develop, so without --source-ref the check accepts a prerelease too).
-# - The builds are only ad-hoc signed (no signing certificate yet).
-# macos-tests, macos and verify have only contents: read and packages: read; the GITHUB_TOKEN reaches dotnet only
-# on their Restore steps (NuGetPackageSourceCredentials_github), and gh only on "Check the RoomKit package", which
-# pins the restored package's bytes (roomkit.sha256) and checks its attestation from roomkit's release.yml on main
-# before any build imports the package.
+# - The macOS builds are signed with one self-signed certificate (no Developer ID, no notarization) once
+#   signing-cert.sha1 is committed at the repo root; until then they are only ad-hoc signed. Its two secrets reach
+#   only macos's Sign step. The setup is in docs/signing.md.
+# The five jobs that build have only contents: read and packages: read; the GITHUB_TOKEN reaches dotnet only
+# on their Restore steps (NuGetPackageSourceCredentials_github), and gh only on "Check the RoomKit package". That step
+# runs .github/scripts/check-roomkit.sh, as CI does: it pins the restored package's bytes (roomkit.sha256) and checks
+# its attestation from roomkit's release.yml on main before any build imports the package.
 # Refs, the run number, PR fields, job outputs and the token reach the shell only through environment variables
 # (GITHUB_REF, GITHUB_SHA, GITHUB_RUN_NUMBER and env: blocks), never through ${{ }} inside a run: script.
 # Actions are pinned to full commit SHAs (the tag each one had is in the trailing comment), so a moved tag cannot
@@ -210,34 +229,7 @@ jobs:
       - name: Check the RoomKit package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
-          if [ -z "$version" ]; then
-            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
-            exit 1
-          fi
-          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
-          if [ ! -f "$package" ] || [ -L "$package" ]; then
-            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
-            exit 1
-          fi
-          actual=$(shasum -a 256 "$package" | awk '{ print $1 }')
-          pinned=""
-          if [ -f roomkit.sha256 ]; then
-            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
-          fi
-          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
-            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
-            exit 1
-          fi
-          # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
-          # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
-          # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
-          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
-            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-roomkit.sh shasum
 
       - name: Build
         run: dotnet build -warnaserror --no-restore
@@ -278,34 +270,7 @@ jobs:
       - name: Check the RoomKit package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
-          if [ -z "$version" ]; then
-            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
-            exit 1
-          fi
-          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
-          if [ ! -f "$package" ] || [ -L "$package" ]; then
-            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
-            exit 1
-          fi
-          actual=$(shasum -a 256 "$package" | awk '{ print $1 }')
-          pinned=""
-          if [ -f roomkit.sha256 ]; then
-            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
-          fi
-          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
-            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
-            exit 1
-          fi
-          # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
-          # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
-          # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
-          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
-            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-roomkit.sh shasum
 
       # MSBuild reads every environment variable as a property, ignoring case, so a name like VERSION would
       # become $(Version) here. That is why the names are RELEASE_VERSION and RELEASE_TARGET.
@@ -314,6 +279,75 @@ jobs:
       # steps must change together.
       - name: Publish
         run: dotnet publish src/PRWatch -c Release -r osx-arm64 --self-contained --no-restore -p:Version="$RELEASE_VERSION" -p:ContinuousIntegrationBuild=true -o "$RUNNER_TEMP/publish"
+
+      # Signing with the one self-signed certificate, so every build has the same designated requirement and macOS
+      # keeps a permission the user granted once. It is off until signing-cert.sha1 (the certificate's SHA-1
+      # fingerprint) is committed at the repo root: then both secrets must be set and the build must sign and verify.
+      # Missing means ad-hoc signed as before (only a warning); an invalid file fails (signing-cert.sh). The secrets
+      # reach only this step, through env:. The p12 is decoded into $RUNNER_TEMP (0600) and deleted within the step;
+      # the key lives in a temporary keychain with a random password. signing-keychain.sh puts that keychain on the
+      # user search list (codesign looks only there) and checks that it holds the pinned identity, so a wrong or
+      # key-less p12 fails with its own error. "Remove signing keychain" takes it off the list and deletes it.
+      - name: Sign
+        env:
+          SIGNING_CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if ! SHA1="$(sh .github/scripts/signing-cert.sh signing-cert.sha1)"; then
+            echo "signing-cert.sha1 is invalid; signing can't be turned off by a broken file" >&2
+            exit 1
+          fi
+          if [ -z "$SHA1" ]; then
+            echo "::warning::signing-cert.sha1 is missing, so this build is only ad-hoc signed"
+            exit 0
+          fi
+          if [ -z "$SIGNING_CERT_P12" ] || [ -z "$SIGNING_CERT_PASSWORD" ]; then
+            echo "signing-cert.sha1 is committed, but the SIGNING_CERT_P12 or SIGNING_CERT_PASSWORD secret is empty" >&2
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          P12="$RUNNER_TEMP/signing.p12"
+          PUBLISH="$RUNNER_TEMP/publish"
+          trap 'rm -f "$P12"' EXIT
+          umask 077
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+          printf '%s' "$SIGNING_CERT_P12" | base64 --decode > "$P12"
+          chmod 600 "$P12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # codesign finds an identity only in a keychain on the user search list, even with --keychain.
+          sh .github/scripts/signing-keychain.sh add "$KEYCHAIN"
+          security import "$P12" -k "$KEYCHAIN" -f pkcs12 -P "$SIGNING_CERT_PASSWORD" -T /usr/bin/codesign > /dev/null
+          rm -f "$P12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          if ! sh .github/scripts/signing-keychain.sh check "$KEYCHAIN" "$SHA1"; then
+            echo "The SIGNING_CERT_P12 secret holds no code-signing identity with the fingerprint in signing-cert.sha1 ($SHA1)" >&2
+            exit 1
+          fi
+          # The native libraries and createdump first, the two programs last.
+          for FILE in "$PUBLISH"/*.dylib "$PUBLISH/createdump"; do
+            if [ ! -e "$FILE" ]; then
+              continue
+            fi
+            codesign --force --options runtime --timestamp=none --keychain "$KEYCHAIN" --sign "$SHA1" "$FILE"
+          done
+          for PROGRAM in PRWatch.Worker PRWatch; do
+            codesign --force --options runtime --timestamp=none --keychain "$KEYCHAIN" --sign "$SHA1" --identifier "$PROGRAM" --entitlements .github/signing/entitlements.plist -r="designated => identifier \"$PROGRAM\" and certificate leaf = H\"$SHA1\"" "$PUBLISH/$PROGRAM"
+          done
+
+      - name: Verify signature
+        run: sh .github/scripts/verify-signature.sh "$RUNNER_TEMP/publish"
+
+      # Runs even when an earlier step failed, so the private key never outlives the run's temporary keychain.
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/signing.p12"
+          if [ -e "$RUNNER_TEMP/signing.keychain-db" ]; then
+            sh .github/scripts/signing-keychain.sh remove "$RUNNER_TEMP/signing.keychain-db" || echo "::warning::Could not take the signing keychain off the keychain search list"
+            security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
+          fi
 
       - name: Smoke check the published app
         run: |
@@ -423,34 +457,7 @@ jobs:
       - name: Check the RoomKit package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          version=$(sed -n 's/.*<PackageReference Include="RoomKit" Version="\[\([0-9][0-9.]*\)\]".*/\1/p' src/PRWatch/PRWatch.csproj)
-          if [ -z "$version" ]; then
-            echo "No pinned RoomKit version in src/PRWatch/PRWatch.csproj." >&2
-            exit 1
-          fi
-          package="${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg"
-          if [ ! -f "$package" ] || [ -L "$package" ]; then
-            echo "RoomKit.$version.nupkg is not in the restored packages." >&2
-            exit 1
-          fi
-          actual=$(shasum -a 256 "$package" | awk '{ print $1 }')
-          pinned=""
-          if [ -f roomkit.sha256 ]; then
-            pinned=$(awk -v name="RoomKit.$version.nupkg" 'NR == 1 && NF == 2 && $2 == name { hash = $1 } END { if (NR == 1) print hash }' roomkit.sha256)
-          fi
-          if [ -z "$pinned" ] || [ "$pinned" != "$actual" ]; then
-            echo "RoomKit.$version.nupkg does not match roomkit.sha256." >&2
-            exit 1
-          fi
-          # Every attestation must come from roomkit's release.yml on main, run by a merged pull request on a
-          # GitHub-hosted runner; true only then. A pull_request run with refs/heads/main is a closed PR running
-          # main's own release.yml, so "merged" rests on that workflow's merged == true gate in roomkit.
-          if ! verified=$(gh attestation verify "$package" --repo nothisisnotdaniel/roomkit --cert-identity https://github.com/nothisisnotdaniel/roomkit/.github/workflows/release.yml@refs/heads/main --cert-oidc-issuer https://token.actions.githubusercontent.com --source-ref refs/heads/main --deny-self-hosted-runners --format json --jq 'length > 0 and all(.[]; .verificationResult.signature.certificate | .githubWorkflowTrigger == "pull_request" and .sourceRepositoryRef == "refs/heads/main" and .runnerEnvironment == "github-hosted")') || [ "$verified" != "true" ]; then
-            echo "RoomKit.$version.nupkg has no valid roomkit release attestation." >&2
-            exit 1
-          fi
+        run: bash .github/scripts/check-roomkit.sh shasum
 
       # MSBuild reads every environment variable as a property, ignoring case, so a name like VERSION would
       # become $(Version) here. That is why the names are RELEASE_VERSION and RELEASE_TARGET.
@@ -562,14 +569,180 @@ jobs:
           echo "tarball_sha256=$ACTUAL" >> "$GITHUB_OUTPUT"
 
       # Member by member: the tarball verify packed against the one macos uploaded. It reads both archives and
-      # extracts nothing.
+      # extracts nothing. With signing-cert.sha1 macos signed its build, so the signed files may differ in their
+      # signature (--signed); without it every byte must be the same.
       - name: Compare the tarballs
-        run: python3 -I .github/scripts/compare-release.py "dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" "downloaded/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz"
+        run: |
+          if ! SHA1="$(sh .github/scripts/signing-cert.sh signing-cert.sha1)"; then
+            echo "signing-cert.sha1 is invalid" >&2
+            exit 1
+          fi
+          python3 -I .github/scripts/compare-release.py ${SHA1:+--signed} "dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" "downloaded/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz"
+
+      # Extracted only now: the comparison refused links, unsafe names and modes, and any file verify did not build.
+      - name: Verify the downloaded signature
+        run: |
+          mkdir "$RUNNER_TEMP/downloaded"
+          tar -xzf "downloaded/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" -C "$RUNNER_TEMP/downloaded"
+          sh .github/scripts/verify-signature.sh "$RUNNER_TEMP/downloaded/prwatch-$RELEASE_VERSION-osx-arm64"
+
+  linux:
+    # The page as a Linux arm64 container (docs/container.md). Only Restore and the RoomKit check get a token.
+    needs: [version, macos-tests]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      container_sha256: ${{ steps.hash.outputs.container_sha256 }}
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.release_version }}
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.release_target }}
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        env:
+          NuGetPackageSourceCredentials_github: Username=github;Password=${{ secrets.GITHUB_TOKEN }}
+        run: dotnet restore src/PRWatch -r linux-arm64 -p:PageOnly=true
+
+      - name: Check the RoomKit package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/check-roomkit.sh shasum
+
+      # Without the worker (PageOnly) and without .NET's own files, which come from the container's base image. The
+      # macos job says why the version comes in as RELEASE_VERSION.
+      - name: Publish
+        run: dotnet publish src/PRWatch -c Release -r linux-arm64 --no-self-contained --no-restore -p:PageOnly=true -p:Version="$RELEASE_VERSION" -p:ContinuousIntegrationBuild=true -o "$RUNNER_TEMP/publish"
+
+      - name: Build the container
+        run: sh .github/scripts/build-container.sh "$RUNNER_TEMP/publish" "$RELEASE_VERSION" dist
+
+      # As in the macos job: the release job checks its download against this hash.
+      - name: Hash the container file
+        id: hash
+        run: |
+          set -o pipefail
+          CONTAINER_SHA256="$(shasum -a 256 "dist/prwatch-$RELEASE_VERSION-linux-arm64.tar.gz" | cut -d ' ' -f 1)"
+          echo "container_sha256=$CONTAINER_SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Save the container file
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-release
+          path: dist/prwatch-${{ env.RELEASE_VERSION }}-linux-arm64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  linux-verify:
+    # Builds the container again on its own runner with linux's steps, byte for byte, compares the two files, and only
+    # then starts the downloaded one. Read permissions only.
+    needs: [version, linux]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      container_sha256: ${{ steps.check.outputs.container_sha256 }}
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.release_version }}
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.release_target }}
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        env:
+          NuGetPackageSourceCredentials_github: Username=github;Password=${{ secrets.GITHUB_TOKEN }}
+        run: dotnet restore src/PRWatch -r linux-arm64 -p:PageOnly=true
+
+      - name: Check the RoomKit package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/check-roomkit.sh shasum
+
+      # Without the worker (PageOnly) and without .NET's own files, which come from the container's base image. The
+      # macos job says why the version comes in as RELEASE_VERSION.
+      - name: Publish
+        run: dotnet publish src/PRWatch -c Release -r linux-arm64 --no-self-contained --no-restore -p:PageOnly=true -p:Version="$RELEASE_VERSION" -p:ContinuousIntegrationBuild=true -o "$RUNNER_TEMP/publish"
+
+      - name: Build the container
+        run: sh .github/scripts/build-container.sh "$RUNNER_TEMP/publish" "$RELEASE_VERSION" dist
+
+      - name: Collect the build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-release
+          path: downloaded
+
+      # Exactly the container file in downloaded/, a regular file, hashed here and not taken from linux.
+      - name: Check and hash the downloaded container file
+        id: check
+        run: |
+          CONTAINER="prwatch-$RELEASE_VERSION-linux-arm64.tar.gz"
+          if [ ! -f "downloaded/$CONTAINER" ] || [ -L "downloaded/$CONTAINER" ]; then
+            echo "The downloaded artifact has no file $CONTAINER" >&2
+            exit 1
+          fi
+          for entry in downloaded/* downloaded/.[!.]* downloaded/..?*; do
+            if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
+              continue
+            fi
+            if [ "${entry#downloaded/}" != "$CONTAINER" ]; then
+              echo "The downloaded artifact holds an unexpected file: ${entry#downloaded/}" >&2
+              exit 1
+            fi
+          done
+          # No pipe, so a failed shasum fails the step itself.
+          if ! ACTUAL="$(shasum -a 256 "downloaded/$CONTAINER")"; then
+            echo "Could not hash downloaded/$CONTAINER" >&2
+            exit 1
+          fi
+          ACTUAL="${ACTUAL%% *}"
+          case "$ACTUAL" in
+            '' | *[!0-9a-f]*)
+              echo "The hash of downloaded/$CONTAINER is not 64 lower-case hex characters" >&2
+              exit 1
+              ;;
+          esac
+          if [ "${#ACTUAL}" -ne 64 ]; then
+            echo "The hash of downloaded/$CONTAINER is not 64 lower-case hex characters" >&2
+            exit 1
+          fi
+          echo "container_sha256=$ACTUAL" >> "$GITHUB_OUTPUT"
+
+      # Platform, config and base layers must be the same, and the one layer above the base member by member. It reads
+      # both files, extracts nothing and runs nothing from them.
+      - name: Compare the containers
+        run: python3 -I .github/scripts/container-image.py compare "$RELEASE_VERSION" "dist/prwatch-$RELEASE_VERSION-linux-arm64.tar.gz" "downloaded/prwatch-$RELEASE_VERSION-linux-arm64.tar.gz"
+
+      # The downloaded file, the one that is released, and only after the comparison passed.
+      - name: Start the downloaded container
+        run: sh .github/scripts/check-container.sh "downloaded/prwatch-$RELEASE_VERSION-linux-arm64.tar.gz" "$RELEASE_VERSION"
 
   release:
-    needs: [version, macos, verify]
-    # Builds nothing: it checks, sums, attests and publishes the tarball the macos job made and verify matched. It
-    # has no checkout, so no repository files sit on the runner of the one job that can attest.
+    needs: [version, macos, verify, linux, linux-verify]
+    # Builds nothing: it checks, sums, attests and publishes the tarball the macos job made and verify matched, and the
+    # container file the linux job made and linux-verify matched and started. It has no checkout, so no repository files
+    # sit on the runner of the one job that can attest, and it only hashes the two files: it never unpacks or runs them.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -586,73 +759,84 @@ jobs:
           name: macos-release
           path: dist
 
-      # Exactly the tarball, byte-identical to what macos hashed before the upload and to what verify hashed after
-      # its own download. Both hashes come from job outputs, a separate channel from the artifact store, and reach
-      # the shell only through env:; each must be 64 lower-case hex characters before it is compared.
+      - name: Collect the container artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-release
+          path: dist
+
+      # Exactly the two files, each byte-identical to what its build job hashed before the upload and to what its verify
+      # job hashed after its own download. The hashes come from job outputs, a separate channel from the artifact store,
+      # and reach the shell only through env:; each must be 64 lower-case hex characters before it is compared.
       - name: Check the downloaded files
         env:
           TARBALL_SHA256: ${{ needs.macos.outputs.tarball_sha256 }}
           VERIFIED_SHA256: ${{ needs.verify.outputs.tarball_sha256 }}
+          CONTAINER_SHA256: ${{ needs.linux.outputs.container_sha256 }}
+          CONTAINER_VERIFIED_SHA256: ${{ needs.linux-verify.outputs.container_sha256 }}
         run: |
           TARBALL="prwatch-$RELEASE_VERSION-osx-arm64.tar.gz"
-          if [ ! -f "dist/$TARBALL" ] || [ -L "dist/$TARBALL" ]; then
-            echo "The downloaded artifact has no file $TARBALL" >&2
-            exit 1
-          fi
+          CONTAINER="prwatch-$RELEASE_VERSION-linux-arm64.tar.gz"
           for entry in dist/* dist/.[!.]* dist/..?*; do
             if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
               continue
             fi
-            if [ "${entry#dist/}" != "$TARBALL" ]; then
-              echo "The downloaded artifact holds an unexpected file: ${entry#dist/}" >&2
+            if [ "${entry#dist/}" != "$TARBALL" ] && [ "${entry#dist/}" != "$CONTAINER" ]; then
+              echo "The downloaded artifacts hold an unexpected file: ${entry#dist/}" >&2
               exit 1
             fi
           done
-          case "$TARBALL_SHA256" in
-            '' | *[!0-9a-f]*)
-              echo "The reported hash of $TARBALL is not 64 lower-case hex characters" >&2
+          # check_hash <reported|verified> <file> <hash>
+          check_hash() {
+            case "$3" in
+              '' | *[!0-9a-f]*)
+                echo "The $1 hash of $2 is not 64 lower-case hex characters" >&2
+                exit 1
+                ;;
+            esac
+            if [ "${#3}" -ne 64 ]; then
+              echo "The $1 hash of $2 is not 64 lower-case hex characters" >&2
               exit 1
-              ;;
-          esac
-          if [ "${#TARBALL_SHA256}" -ne 64 ]; then
-            echo "The reported hash of $TARBALL is not 64 lower-case hex characters" >&2
-            exit 1
-          fi
-          case "$VERIFIED_SHA256" in
-            '' | *[!0-9a-f]*)
-              echo "The verified hash of $TARBALL is not 64 lower-case hex characters" >&2
+            fi
+          }
+          # check_file <file> <hash its build job reported> <hash its verify job computed>
+          check_file() {
+            if [ ! -f "dist/$1" ] || [ -L "dist/$1" ]; then
+              echo "The downloaded artifacts have no file $1" >&2
               exit 1
-              ;;
-          esac
-          if [ "${#VERIFIED_SHA256}" -ne 64 ]; then
-            echo "The verified hash of $TARBALL is not 64 lower-case hex characters" >&2
-            exit 1
-          fi
-          # No pipe, so a failed shasum fails the step itself.
-          if ! ACTUAL="$(shasum -a 256 "dist/$TARBALL")"; then
-            echo "Could not hash dist/$TARBALL" >&2
-            exit 1
-          fi
-          ACTUAL="${ACTUAL%% *}"
-          if [ "$ACTUAL" != "$TARBALL_SHA256" ]; then
-            echo "dist/$TARBALL does not match the hash its build job reported" >&2
-            exit 1
-          fi
-          if [ "$ACTUAL" != "$VERIFIED_SHA256" ]; then
-            echo "dist/$TARBALL does not match the hash the verify job computed" >&2
-            exit 1
-          fi
+            fi
+            check_hash reported "$1" "$2"
+            check_hash verified "$1" "$3"
+            # No pipe, so a failed shasum fails the step itself.
+            if ! ACTUAL="$(shasum -a 256 "dist/$1")"; then
+              echo "Could not hash dist/$1" >&2
+              exit 1
+            fi
+            ACTUAL="${ACTUAL%% *}"
+            if [ "$ACTUAL" != "$2" ]; then
+              echo "dist/$1 does not match the hash its build job reported" >&2
+              exit 1
+            fi
+            if [ "$ACTUAL" != "$3" ]; then
+              echo "dist/$1 does not match the hash the verify job computed" >&2
+              exit 1
+            fi
+          }
+          check_file "$TARBALL" "$TARBALL_SHA256" "$VERIFIED_SHA256"
+          check_file "$CONTAINER" "$CONTAINER_SHA256" "$CONTAINER_VERIFIED_SHA256"
 
       - name: Checksums
         run: |
           cd dist
-          shasum -a 256 "prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" > SHA256SUMS
+          shasum -a 256 "prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" "prwatch-$RELEASE_VERSION-linux-arm64.tar.gz" > SHA256SUMS
           cat SHA256SUMS
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/prwatch-${{ env.RELEASE_VERSION }}-osx-arm64.tar.gz
+          subject-path: |
+            dist/prwatch-${{ env.RELEASE_VERSION }}-osx-arm64.tar.gz
+            dist/prwatch-${{ env.RELEASE_VERSION }}-linux-arm64.tar.gz
 
       - name: Create GitHub release
         env:
@@ -665,7 +849,7 @@ jobs:
           case "$RELEASE_VERSION" in
             *-*) PRERELEASE="--prerelease" ;;
           esac
-          gh release create "v$RELEASE_VERSION" "dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" dist/SHA256SUMS --title "PRWatch $RELEASE_VERSION" --generate-notes --target "$RELEASE_TARGET" $PRERELEASE
+          gh release create "v$RELEASE_VERSION" "dist/prwatch-$RELEASE_VERSION-osx-arm64.tar.gz" "dist/prwatch-$RELEASE_VERSION-linux-arm64.tar.gz" dist/SHA256SUMS --title "PRWatch $RELEASE_VERSION" --generate-notes --target "$RELEASE_TARGET" $PRERELEASE
 
   prune:
     # Housekeeping after a proper release: deletes the -develop prereleases (and their tags) at or below the release.

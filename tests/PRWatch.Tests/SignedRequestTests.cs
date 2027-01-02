@@ -36,7 +36,7 @@ public sealed partial class RequestTests
     };
 
     /// <summary>AC-1.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public void Mac_OfTheContractsExample_IsTheContractsMac()
     {
         PrRequest request = new(
@@ -50,7 +50,7 @@ public sealed partial class RequestTests
 
     /// <summary>AC-2 and AC-8: the six keys, the shown head, the tap's time (the stored tap has the same clock read), a
     /// new nonce per tap, mode <c>0600</c> and no temp file left.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("merge", false, "\n")]
     [InlineData("review", true, "")]
     [InlineData("review", true, "\r\n")]
@@ -80,7 +80,7 @@ public sealed partial class RequestTests
 
     /// <summary>AC-3, AC-9 and AC-10: without a key, and for the taps that need none whatever the key is, the three
     /// keys.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("merge", false, "no folder")]
     [InlineData("review", true, "no folder")]
     [InlineData("merge", false, "no key")]
@@ -106,7 +106,7 @@ public sealed partial class RequestTests
     }
 
     /// <summary>AC-9: a <c>claude</c> root's files stay as they are, with a good or a bad key beside it.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("merge", false, "good")]
     [InlineData("review", true, "good")]
     [InlineData("review", false, "good")]
@@ -128,7 +128,7 @@ public sealed partial class RequestTests
 
     /// <summary>AC-4, AC-11 and AC-12: a key that can't be used refuses the tap with its own code and changes
     /// nothing.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(BadKeys))]
     public async Task GameMergeOrConsent_WithAKeyThatCantBeUsed_IsRefused_AndNothingChanges(string key, string code)
     {
@@ -166,7 +166,7 @@ public sealed partial class RequestTests
     }
 
     /// <summary>AC-11: another account's key or folder, and any permission for group or others, on the pure check.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public void KeyEntry_IsJudgedByKindOwnerAndMode()
     {
         const int Folder = 0x4000;
@@ -201,7 +201,7 @@ public sealed partial class RequestTests
     }
 
     /// <summary>AC-10: the key is found beside a root that is set with a slash at its end.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task KeyFolder_IsBesideTheRoot_AlsoWithASlashAtItsEnd()
     {
         using Rig rig = await Rig.Start();
@@ -223,7 +223,7 @@ public sealed partial class RequestTests
     /// <summary>AC-5: after a refused and a signed tap, a poll and the run it starts, neither the key nor the file's mac
     /// and nonce are in the log, PRWatch's own files, an answer of the page or a child's arguments, environment or
     /// input.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task KeyMacAndNonce_AreInNoLogFileAnswerOrProcess()
     {
         using PrWatchFactory factory = new();

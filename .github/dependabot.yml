@@ -1,0 +1,14 @@
+# One pull request a month at most, for a newer Linux base of the container (docs/container.md). A new major .NET is a
+# change of its own, together with the projects' target framework.
+version: 2
+updates:
+  - package-ecosystem: "docker"
+    directory: "/container"
+    target-branch: "develop"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"

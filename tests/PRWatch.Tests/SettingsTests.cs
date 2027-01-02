@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,6 +10,7 @@ namespace PRWatch.Tests;
 /// <summary><c>GET</c>/<c>POST /api/settings</c> and <c>prwatch-settings.json</c>: defaults, merge and save,
 /// validation, the token gate, unreadable files, symlinks and RoomKit's own <c>settings.json</c>. Each test has its
 /// own host, temp folder and temp factory root.</summary>
+[UnsupportedOSPlatform("windows")]
 public sealed class SettingsTests
 {
     private const string Route = "/api/settings";
@@ -16,7 +18,7 @@ public sealed class SettingsTests
     // RoomKit's update route: GET shows the stored autoUpdate (its settings route takes only POST, never used here).
     private const string UpdateRoute = "/api/update";
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_WithoutFile_ReturnsTheDefaults_AndWritesNothing()
     {
         using PrWatchFactory factory = NewHost(out string root, out _);
@@ -30,7 +32,7 @@ public sealed class SettingsTests
         Assert.False(File.Exists(SettingsFile(factory)));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_WithoutFactoryRoot_HasNullRoot_AndEmptyDerivedValues()
     {
         using PrWatchFactory factory = new();
@@ -43,7 +45,7 @@ public sealed class SettingsTests
         Assert.False(File.Exists(SettingsFile(factory)));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Get_WithAnInvalidConfiguredRoot_HasEmptyDerivedValues()
     {
         using PrWatchFactory factory = new();
@@ -61,7 +63,7 @@ public sealed class SettingsTests
         Assert.Equal(0, claude.GetProperty("knownModes").GetArrayLength());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Post_MergesSavesAndKeeps_AcrossAFreshHost()
     {
         using PrWatchFactory factory = NewHost(out string root, out _);
@@ -83,7 +85,7 @@ public sealed class SettingsTests
         AssertJson(expected, await again.GetStringAsync(Route));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Post_EveryField_IsSaved_AndModeAndModelFollowTheMode()
     {
         using PrWatchFactory factory = NewHost(out string root, out string claude);
@@ -124,7 +126,7 @@ public sealed class SettingsTests
         AssertJson(expected, await client.GetStringAsync(Route));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Post_FactoryAlone_IsSaved_AndFactoryStaysAKnownProject()
     {
         using PrWatchFactory factory = NewHost(out _, out _);
@@ -139,7 +141,7 @@ public sealed class SettingsTests
         Assert.Contains("factory", claude.GetProperty("knownProjects").EnumerateArray().Select(item => item.GetString()));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Post_NullsResetToAllProjectsAndTheDefaultMode()
     {
         using PrWatchFactory factory = NewHost(out string root, out _);
@@ -212,7 +214,7 @@ public sealed class SettingsTests
         { "", [] },
     };
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [MemberData(nameof(InvalidBodies))]
     public async Task Post_Invalid_Is400WithTheFieldNames_AndLeavesTheFile(string template, string[] fields)
     {
@@ -243,7 +245,7 @@ public sealed class SettingsTests
     }
 
     /// <summary>Job 1083, AC-1: over HTTP a path is refused with a code of its own.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{\"claudePath\":\"{claude}\"}")]
     [InlineData("{\"pollMinutes\":9,\"roots\":{\"game\":{\"path\":\"{game}\"}}}")]
     public async Task Post_WithAPath_Is409_AndSavesNothing(string template)
@@ -259,7 +261,7 @@ public sealed class SettingsTests
         AssertJson(Defaults(root), await client.GetStringAsync(Route));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Post_LargerThan16KB_Is400WithNoFields()
     {
         using PrWatchFactory factory = NewHost(out _, out _);
@@ -273,7 +275,7 @@ public sealed class SettingsTests
         Assert.False(File.Exists(SettingsFile(factory)));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Post_Exactly16KB_IsRead()
     {
         using PrWatchFactory factory = NewHost(out _, out _);
@@ -286,7 +288,7 @@ public sealed class SettingsTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Routes_WithoutToken_Are401_AndPutIs405()
     {
         using PrWatchFactory factory = NewHost(out _, out _);
@@ -307,7 +309,7 @@ public sealed class SettingsTests
         Assert.False(File.Exists(SettingsFile(factory)));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{not json")]
     [InlineData("{\"pollMinutes\":\"x\",\"enabled\":true}")]
     [InlineData("{\"pollMinutes\":999,\"enabled\":true}")]
@@ -336,7 +338,7 @@ public sealed class SettingsTests
         Assert.False(saved.RootElement.GetProperty("enabled").GetBoolean());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ValidFile_IsLoadedAtStart_WithoutAnError()
     {
         using PrWatchFactory factory = NewHost(out _, out _);
@@ -352,7 +354,7 @@ public sealed class SettingsTests
         Assert.Equal(JsonValueKind.Null, status.RootElement.GetProperty("lastError").ValueKind);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task SymlinkedSettingsFile_IsNotWrittenThrough_AndPostIs500()
     {
         using PrWatchFactory factory = NewHost(out string root, out _);
@@ -374,7 +376,7 @@ public sealed class SettingsTests
         Assert.Equal(5, now.RootElement.GetProperty("pollMinutes").GetInt32());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task RoomKitSettings_TokenAndFactoryRoot_StayUntouched()
     {
         using PrWatchFactory factory = NewHost(out string root, out string claude);
@@ -428,14 +430,9 @@ public sealed class SettingsTests
                 .Order(StringComparer.Ordinal));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task SettingsAndStatusFiles_AreCreatedAs0600()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // Unix file modes only; CI runs on macOS.
-        }
-
         using PrWatchFactory factory = NewHost(out _, out _);
         using HttpClient client = await Start(factory);
 
@@ -454,7 +451,7 @@ public sealed class SettingsTests
 
     /// <summary>AC-1: a file of the old one-root shape loads as <c>roots.claude</c> with exactly its five values and
     /// every shared field, and is saved back in the new shape as <c>0600</c>.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task OldShapeFile_LoadsAsTheClaudeRoot_AndIsSavedBackInTheNewShape()
     {
         using PrWatchFactory factory = NewHost(out string root, out string claude);
@@ -515,14 +512,9 @@ public sealed class SettingsTests
 
     /// <summary>AC-1: when the migrated file cannot be saved, the migrated settings are used and the old file is
     /// left as it was.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void OldShapeFile_WhenTheSaveFails_IsUsedInMemory_AndLeftAsItWas()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return; // Unix file modes only; CI runs on macOS.
-        }
-
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-migrate-" + Guid.NewGuid().ToString("N"));
         string data = Directory.CreateDirectory(Path.Combine(folder, "data")).FullName;
         try
@@ -553,7 +545,7 @@ public sealed class SettingsTests
 
     /// <summary>AC-3: a newly added game root starts with auto-merge off (on only in a later request), and a change
     /// of one root never changes the other.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task AddedGameRoot_HasAutoMergeOff_UntilALaterRequest_AndLeavesTheClaudeRoot()
     {
         using PrWatchFactory factory = NewHost(out string root, out string claude);
@@ -590,7 +582,7 @@ public sealed class SettingsTests
     }
 
     /// <summary>AC-3: watching needs the claude path and at least one root; the game root alone is enough.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Enabled_WithOnlyTheGameRoot_IsSaved()
     {
         using PrWatchFactory factory = NewHost(out string root, out string claude);
@@ -609,7 +601,7 @@ public sealed class SettingsTests
     // --- job 601: runs per hour 1-60 ----------------------------------------------------------------------------
 
     /// <summary>AC-6: a fresh settings file has 3 runs per hour; 60 is accepted and saved.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task BrakeRunsPerHour_DefaultsTo3_And60IsAcceptedAndSaved()
     {
         using PrWatchFactory factory = NewHost(out _, out _);
@@ -636,7 +628,7 @@ public sealed class SettingsTests
 
     /// <summary>A stale file: a switch-off changes only <c>enabled</c> in it, any other change is refused with the path's
     /// field, and it leaves the file as it is.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("root", "roots.claude.path", true)]
     [InlineData("root", "roots.claude.path", false)]
     [InlineData("claude", "claudePath", true)]
@@ -679,7 +671,7 @@ public sealed class SettingsTests
 
     /// <summary>AC-7: projects and a reviewer mode that are gone make the file unusable, and still a switch-off is saved with
     /// the values in memory.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void SwitchOff_IsSaved_AlsoWhenAStoredProjectAndModeAreGone()
     {
         using Kinds kinds = new();
@@ -700,7 +692,7 @@ public sealed class SettingsTests
     }
 
     /// <summary>A missing file: the settings in memory are written with the change.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(true)]
     [InlineData(false)]
     public void MissingFile_GetsTheSettingsInMemory(bool startsOnIt)
@@ -726,7 +718,7 @@ public sealed class SettingsTests
 
     /// <summary>An unusable file is replaced by a valid change, with the values in memory; <c>paths</c> then works on
     /// it.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{not json", true)]
     [InlineData("{not json", false)]
     [InlineData("{\"pollMinutes\":999}", true)]
@@ -753,7 +745,7 @@ public sealed class SettingsTests
         Assert.Equal(other, kinds.Read().Roots.Claude.Path);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(true, SwitchOff)]
     [InlineData(false, SwitchOff)]
     [InlineData(true, Nine)]
@@ -791,7 +783,7 @@ public sealed class SettingsTests
     }
 
     /// <summary>AC-17: the volume of a stale path is mounted: the next look takes the file up, without a save.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void StaleFileThatBecomesValid_IsUsedAfterTheNextLook()
     {
         using Kinds kinds = new();
@@ -817,7 +809,7 @@ public sealed class SettingsTests
     }
 
     /// <summary>AC-14: a valid file of either shape loads with its values; looking at it again raises nothing.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(true)]
     [InlineData(false)]
     public void AValidFile_KeepsItsValues_AndRaisesNoChange(bool oldShape)
@@ -852,7 +844,7 @@ public sealed class SettingsTests
 
     /// <summary>The store's second guard behind <see cref="WorkerLink"/>: a change that adds a root can't turn its
     /// auto-merge on.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void AChangeThatAddsARoot_CantTurnItsAutoMergeOn()
     {
         using Kinds kinds = new();

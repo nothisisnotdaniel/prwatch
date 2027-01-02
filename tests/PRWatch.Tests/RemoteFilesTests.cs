@@ -24,7 +24,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>AC-7.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("https://page.tailnet.ts.net", "page.tailnet.ts.net:443", "https://page.tailnet.ts.net")]
     [InlineData("https://Page.Tailnet.ts.net:443", "page.tailnet.ts.net:443", "https://page.tailnet.ts.net")]
     [InlineData("https://page.tailnet.ts.net:8443", "page.tailnet.ts.net:8443", "https://page.tailnet.ts.net:8443")]
@@ -39,7 +39,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>AC-7.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("page.tailnet.ts.net")]
@@ -68,7 +68,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>The default name of <c>connect</c>.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("studio", "studio")]
     [InlineData("Daniël's Mac.local", "Danils Mac.local")]
     [InlineData("<b>\n\u202e", "b")]
@@ -82,7 +82,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>AC-7: truly no entry means this machine's page server, whatever the folder is.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("good")]
     [InlineData("missing")]
     [InlineData("group-readable data folder")]
@@ -101,7 +101,7 @@ public sealed class RemoteFilesTests : IDisposable
         Assert.Same(PageTarget.Loopback, files.ReadTarget());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public void ASavedAddress_IsRead_AndRemoved()
     {
         PageAddress address = PageAddress.Read("https://page.tailnet.ts.net:8443")!;
@@ -114,8 +114,18 @@ public sealed class RemoteFilesTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(folder));
     }
 
+    /// <summary>Job 1113: the address for Face ID doesn't change where the worker connects to.</summary>
+    [NotWindowsFact(SkipReasons.Remote)]
+    public void TheAddressForFaceId_IsNoTarget()
+    {
+        Assert.True(new DeviceFiles(folder, TimeProvider.System).SaveAddress(
+            PageAddress.Read("https://page.tailnet.ts.net:8443")!));
+
+        Assert.Same(PageTarget.Loopback, files.ReadTarget());
+    }
+
     /// <summary>AC-7: never a fall back to loopback.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [MemberData(nameof(BadEntries))]
     public void AnAddressThatCantBeRead_MeansNoConnection(string how)
     {
@@ -128,7 +138,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>AC-7.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [InlineData("")]
     [InlineData("null")]
     [InlineData("{}")]
@@ -144,7 +154,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>AC-8.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public void TheKey_IsMadeOnce_ForTheUserAlone()
     {
         Assert.Null(files.ReadKey());
@@ -161,7 +171,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>AC-8: refused, and never replaced by a new one.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Remote)]
     [MemberData(nameof(BadEntries))]
     public void AKeyThatCantBeUsed_IsRefused(string how)
     {
@@ -174,7 +184,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>AC-8: a public key alone, or one on another curve.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public void AFileWithoutAPrivateKeyOnP256_IsRefused()
     {
         using ECDsa other = ECDsa.Create(ECCurve.NamedCurves.nistP384);
@@ -187,7 +197,7 @@ public sealed class RemoteFilesTests : IDisposable
     }
 
     /// <summary>AC-8.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.Remote)]
     public void AMissingDataFolder_IsMadeForTheUserAlone()
     {
         string missing = Path.Combine(folder, "new", "PRWatch");

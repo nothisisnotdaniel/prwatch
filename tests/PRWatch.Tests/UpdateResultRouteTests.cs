@@ -28,14 +28,9 @@ public sealed class UpdateResultRouteTests
 
     private static readonly DateTimeOffset Now = FakeClock.DefaultNow;
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task GoodUpdatedFile_IsOk_WithTheRunAsIso()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory => WritePrivate(factory, ResultFile, GoodUpdated + "\n"));
 
         AssertJson(
@@ -44,14 +39,9 @@ public sealed class UpdateResultRouteTests
             body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task GoodFailedFile_IsOk_WithItsReason()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory => WritePrivate(factory, ResultFile, GoodFailed));
 
         AssertJson(
@@ -61,7 +51,7 @@ public sealed class UpdateResultRouteTests
             body);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Updates)]
     [InlineData("check")]
     [InlineData("no_answer")]
     [InlineData("swap")]
@@ -69,11 +59,6 @@ public sealed class UpdateResultRouteTests
     [InlineData("rollback_failed")]
     public async Task EveryFixedReason_IsOk(string reason)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string text = "{\"run\":\"20261125T091500Z\",\"result\":\"update_failed\",\"version\":\"1.2.3\",\"reason\":\""
             + reason + "\"}";
         string body = await GetWith(factory => WritePrivate(factory, ResultFile, text));
@@ -83,20 +68,15 @@ public sealed class UpdateResultRouteTests
         Assert.Equal(reason, (string?)answer["reason"]);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task NoFile_IsMissing_AndAllButStateNull()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(_ => { });
 
         AssertJson(Empty("missing", null), body);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Updates)]
     [InlineData("unknown-reason")]
     [InlineData("extra-key")]
     [InlineData("duplicate-key")]
@@ -112,11 +92,6 @@ public sealed class UpdateResultRouteTests
     [InlineData("reason-on-updated")]
     public async Task FileOutsideTheSchema_IsRefused_WithoutItsText(string kind)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         byte[] bytes = kind switch
         {
             "unknown-reason" => Utf8(GoodFailed.Replace("no_answer", "secret_reason", StringComparison.Ordinal)),
@@ -142,14 +117,9 @@ public sealed class UpdateResultRouteTests
         Assert.DoesNotContain("secret", body, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task FileWithMode0644_IsRefused()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory =>
         {
             string path = WritePrivate(factory, ResultFile, GoodUpdated);
@@ -159,14 +129,9 @@ public sealed class UpdateResultRouteTests
         AssertJson(Empty("refused", null), body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task FileWithMode0400_IsRefused()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory =>
         {
             string path = WritePrivate(factory, ResultFile, GoodUpdated);
@@ -176,14 +141,9 @@ public sealed class UpdateResultRouteTests
         AssertJson(Empty("refused", null), body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task FileOver4KiB_IsRefused()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string padded = GoodUpdated + new string(' ', 4097 - GoodUpdated.Length);
         Assert.Equal(4097, Encoding.UTF8.GetByteCount(padded));
 
@@ -192,14 +152,9 @@ public sealed class UpdateResultRouteTests
         AssertJson(Empty("refused", null), body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task FileOfExactly4KiB_IsOk()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string padded = GoodUpdated + new string(' ', 4096 - GoodUpdated.Length);
 
         string body = await GetWith(factory => WritePrivate(factory, ResultFile, padded));
@@ -207,14 +162,9 @@ public sealed class UpdateResultRouteTests
         Assert.Equal("ok", (string?)JsonNode.Parse(body)!["state"]);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task SymlinkToAGoodFile_IsRefused()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory =>
         {
             string target = Path.Combine(factory.TempFolder, "elsewhere.json");
@@ -226,28 +176,18 @@ public sealed class UpdateResultRouteTests
         AssertJson(Empty("refused", null), body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task FolderInPlaceOfTheFile_IsRefused()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory =>
             Directory.CreateDirectory(Path.Combine(factory.DataFolder, ResultFile)));
 
         AssertJson(Empty("refused", null), body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task DataFolderWithMode0755_IsFolderNotPrivate()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         using PrWatchFactory factory = new();
         factory.CreateDataFolder();
         WritePrivate(factory, ResultFile, GoodUpdated);
@@ -286,14 +226,9 @@ public sealed class UpdateResultRouteTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public void BadFileInA0700Folder_StaysRefused()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-update-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -314,14 +249,9 @@ public sealed class UpdateResultRouteTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public void DataFolderThatIsASymlink_IsRefused_AndOneWithLooseMode_IsFolderNotPrivate()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-update-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -349,14 +279,9 @@ public sealed class UpdateResultRouteTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task GoodLastCheck_IsItsTimeAsIso()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory =>
         {
             WritePrivate(factory, ResultFile, GoodUpdated);
@@ -369,20 +294,15 @@ public sealed class UpdateResultRouteTests
             body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task LastCheckAtNow_IsShown_AndWithAMissingResult_Too()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory => WritePrivate(factory, StampFile, Seconds(Now) + "\n"));
 
         AssertJson(Empty("missing", "2026-11-26T10:00:00Z"), body);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Updates)]
     [InlineData("future")]
     [InlineData("no-line-break")]
     [InlineData("two-line-breaks")]
@@ -395,11 +315,6 @@ public sealed class UpdateResultRouteTests
     [InlineData("symlink")]
     public async Task BadLastCheck_IsNull(string kind)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         string body = await GetWith(factory =>
         {
             switch (kind)
@@ -446,14 +361,9 @@ public sealed class UpdateResultRouteTests
         AssertJson(Empty("missing", null), body);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Updates)]
     public async Task Route_NeedsTheToken_IsNoStore_AndTakesNoPost()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         using PrWatchFactory factory = new();
         factory.CreateDataFolder();
         string path = WritePrivate(factory, ResultFile, GoodUpdated);

@@ -42,6 +42,8 @@ internal sealed class Watcher : BackgroundService
     /// constructor.</summary>
     private readonly Func<DirectoryInfo, IEnumerable<DirectoryInfo>> listJobs;
 
+    private readonly HostSystem system;
+
     private readonly SemaphoreSlim wake = new(0, 1);
 
     /// <summary>Held while a request file is written and its tap recorded, and while an expired one is checked and
@@ -60,11 +62,18 @@ internal sealed class Watcher : BackgroundService
 
     private long notedSequence;
 
+    /// <summary>The polls and the waiting taps received, counted in the order in which they began.</summary>
+    private long orderSequence;
+
+    /// <summary>By root kind the last good poll: the root it polled and when it began, by
+    /// <see cref="orderSequence"/>. Only in memory, so after a restart a waiting tap needs a new poll.</summary>
+    private readonly Dictionary<string, GoodPoll> goodPolls = new(StringComparer.Ordinal);
+
     private int pollNow;
 
     public Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
-        IReviewTag tag, IReviewRunner runner, UsageLedger ledger, TimeProvider time)
-        : this(settings, status, poll, check, tag, runner, ledger, time, null)
+        IReviewTag tag, IReviewRunner runner, UsageLedger ledger, TimeProvider time, HostSystem? system = null)
+        : this(settings, status, poll, check, tag, runner, ledger, time, null, system)
     {
     }
 
@@ -73,7 +82,7 @@ internal sealed class Watcher : BackgroundService
     /// as the public constructor does.</summary>
     internal Watcher(SettingsStore settings, StatusStore status, PollRunner poll, IRepositoryCheck check,
         IReviewTag tag, IReviewRunner runner, UsageLedger ledger, TimeProvider time,
-        Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs)
+        Func<DirectoryInfo, IEnumerable<DirectoryInfo>>? listJobs, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(status);
@@ -91,6 +100,7 @@ internal sealed class Watcher : BackgroundService
         this.runner = runner;
         this.ledger = ledger;
         this.time = time;
+        this.system = system ?? HostSystem.Current;
         this.listJobs = listJobs ?? (jobs => jobs.EnumerateDirectories());
         settings.Changed += OnSettingsChanged;
     }
@@ -98,11 +108,13 @@ internal sealed class Watcher : BackgroundService
     /// <summary>Polls every root of the settings that has a path, in <see cref="RootKinds"/> order, each once with
     /// its own cwd (<see cref="PollRootAsync"/>), then checks and hands on at most one PR of the roots polled well
     /// (<see cref="StartNextAsync"/>). With no root at all the poll fails (<c>poll_failed</c>). PRs, skips, runs,
-    /// taps and errors of a kind without a path are dropped.</summary>
+    /// taps and errors of a kind without a path are dropped. On Windows a Game Factory root counts as none, and nothing
+    /// is checked, claimed or started (<see cref="HostSystem"/>).</summary>
     public async Task PollOnceAsync(CancellationToken cancellationToken)
     {
         Settings current = settings.Current;
-        List<string> kinds = [.. RootKinds.Names.Where(kind => current.Root(kind).Path is not null)];
+        List<string> kinds = [.. RootKinds.Names.Where(
+            kind => system.Watches(kind) && current.Root(kind).Path is not null)];
         status.Update(previous => DropUnconfigured(previous, kinds));
         if (kinds.Count == 0)
         {
@@ -121,7 +133,7 @@ internal sealed class Watcher : BackgroundService
             }
         }
 
-        if (polled.Count > 0)
+        if (polled.Count > 0 && system.HasReviews)
         {
             await StartNextAsync(polled, cancellationToken);
         }
@@ -146,6 +158,7 @@ internal sealed class Watcher : BackgroundService
         }
 
         long pollStart = NotedSequence();
+        long began = NextInOrder();
         using PollOutcome outcome = await poll.RunAsync(root, cancellationToken);
         if (outcome.Output is null)
         {
@@ -230,6 +243,11 @@ internal sealed class Watcher : BackgroundService
             };
             return next;
         });
+        lock (notedGate)
+        {
+            goodPolls[kind] = new GoodPoll(root, began);
+        }
+
         RemoveExpiredRequests(kind, root);
         return true;
     }
@@ -646,6 +664,27 @@ internal sealed class Watcher : BackgroundService
             notedSequence++;
             noted[PrRules.RunKey(request.Root, request.Project, request.Number)] =
                 new NotedRequest(request.Action, request.HeadSha, notedSequence);
+        }
+    }
+
+    /// <summary>A number above that of every poll that has begun: the moment when a waiting tap was
+    /// received.</summary>
+    public long NextInOrder()
+    {
+        lock (notedGate)
+        {
+            orderSequence++;
+            return orderSequence;
+        }
+    }
+
+    /// <summary>True when the last good poll of <paramref name="kind"/>, at the folder <paramref name="root"/>, began
+    /// after <paramref name="moment"/> (<see cref="NextInOrder"/>), so that its result, the status, is newer.</summary>
+    public bool HasPolledSince(string kind, string root, long moment)
+    {
+        lock (notedGate)
+        {
+            return goodPolls.TryGetValue(kind, out GoodPoll? last) && last.Root == root && last.Began > moment;
         }
     }
 
@@ -1250,3 +1289,6 @@ internal sealed class Watcher : BackgroundService
 /// <summary>A request noted by <see cref="Watcher.NoteRequest"/>: its action, the head it named and its sequence
 /// number.</summary>
 internal sealed record NotedRequest(string Action, string HeadSha, long Sequence);
+
+/// <summary>A good poll: the root's folder and its place in the order of <see cref="Watcher.NextInOrder"/>.</summary>
+internal sealed record GoodPoll(string Root, long Began);

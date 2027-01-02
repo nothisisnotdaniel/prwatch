@@ -62,7 +62,7 @@ public sealed class GitHubCallsTests : IDisposable
         Directory.Delete(folder, recursive: true);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task EachCall_HasItsFixedArguments()
     {
         for (int call = 1; call <= 10; call++)
@@ -97,7 +97,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.Equal(expected.Select(item => "api|--include|--hostname|github.com|--method|" + item), Argvs());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Remove_HasItsFixedArguments_AndRunsInTheRepoWithOnlyTheFixedEnvironment()
     {
         Answer("[]");
@@ -119,7 +119,7 @@ public sealed class GitHubCallsTests : IDisposable
         FakeGit.AssertEnvironment(call.GetProperty("env"), environment);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Answers_AreRead()
     {
         Answer("{\"name\":\"" + Label + "\",\"description\":null,\"color\":\"ededed\"}");
@@ -141,7 +141,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.Equal("me", await calls.ReadLoginAsync(place, default));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task ALabelThatIsNotThere_IsAnAnswer_AndNothingElseIs()
     {
         for (int i = 0; i < 4; i++)
@@ -155,7 +155,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.Null(await calls.ReadPullAsync(place, 1, default));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Pages_AreReadToTheLast_WithTheTimeOfTheFirst()
     {
         Answer("[{\"name\":\"a\",\"description\":\"\"}]", more: true);
@@ -168,7 +168,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.EndsWith("&page=2", Argvs()[1], StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(false)]
     [InlineData(true)]
     public async Task TooManyPages_OrOneThatFails_GiveNoList(bool fails)
@@ -183,7 +183,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.Equal(fails ? 2 : GitHubCalls.MaxPages, Argvs().Count);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("")]
     [InlineData("gh: no network\n")]
     [InlineData("HTTP/2.0 200 OK\r\nDate: Thu, 26 Nov 2026 09:58:57 GMT\r\n")]
@@ -200,7 +200,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.Single(Argvs());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(200, 1)]
     [InlineData(500, 0)]
     [InlineData(500, 1)]
@@ -214,7 +214,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.False(await calls.AddLabelAsync(place, 1, Label, default));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task OutputPastItsLimit_GivesNothing()
     {
         string body = "{\"login\":\"me\"}";
@@ -225,7 +225,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.NotNull(await calls.ReadCommentsAsync(place, 1, default));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ACallThatHangs_IsKilled_AtItsTimeLimitOrWhenTheWorkerStops(bool timeout)
@@ -252,7 +252,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.False(WatcherRig.IsRunning(pid));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("no-gh")]
     [InlineData("no-repo")]
     public async Task WithoutGhOrTheRepoFolder_NothingRuns(string what)
@@ -269,7 +269,7 @@ public sealed class GitHubCallsTests : IDisposable
         Assert.Empty(FakeGit.Calls(bin, "gh"));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task ANumberThatIsNoPrNumber_IsRefused()
     {
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => calls.ReadPullAsync(place, 0, default));
@@ -277,7 +277,7 @@ public sealed class GitHubCallsTests : IDisposable
     }
 
     /// <summary>AC-12: whatever reads GitHub's text has nothing to log it with.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("GitHubCalls")]
     [InlineData("ReviewTag")]
     [InlineData("EarlierRounds")]

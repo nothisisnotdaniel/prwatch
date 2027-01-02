@@ -39,7 +39,8 @@ public sealed class PageOnlyTests
 
         Assert.Contains("PRWatch", page, StringComparison.Ordinal);
         Assert.Equal(JsonSerializer.Serialize(state.Status, PrWatchJson.Options), status);
-        Assert.Equal(PrsView.Build(state.Status, state.Settings).ToJsonString(), prs);
+        Assert.Equal(PrsView.Build(state.Status, state.Settings, state.ReviewsUnavailable, state.FaceId, state.FaceId)
+            .ToJsonString(), prs);
         Assert.Equal("Gamma", (string?)JsonNode.Parse(prs)!["prs"]![0]!["project"]);
         JsonNode game = JsonNode.Parse(settings)!["roots"]!["game"]!;
         Assert.Equal("cheap", (string?)game["effectiveMode"]);
@@ -71,6 +72,43 @@ public sealed class PageOnlyTests
         RequestCommand sent = Assert.Single(rig.Worker.Requests);
         Assert.Equal(action, sent.Action);
         Assert.Equal(LinkSamples.RawBody, sent.Body);
+        Assert.Empty(rig.Worker.Changes);
+        rig.AssertNoWorker();
+    }
+
+    /// <summary>Job 1090, AC-8: on one machine there is no other worker to name, whatever the query holds.</summary>
+    [Theory]
+    [InlineData("?worker=")]
+    [InlineData("?worker=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    [InlineData("?worker=a&worker=b")]
+    public async Task ARequestThatNamesAWorker_Is404_AndReachesNone(string query)
+    {
+        using Rig rig = new();
+        List<HttpResponseMessage> responses = [];
+        foreach (string route in new[]
+        {
+            PrWatchApp.StatusRoute, PrWatchApp.PrsRoute, PrWatchApp.LimitsRoute, PrWatchApp.SettingsRoute,
+        })
+        {
+            responses.Add(await rig.Client.GetAsync(route + query));
+        }
+
+        foreach (string route in new[]
+        {
+            PrWatchApp.ReviewRoute, PrWatchApp.MergeRoute, PrWatchApp.CancelRoute, PrWatchApp.SettingsRoute,
+        })
+        {
+            responses.Add(await rig.Post(route + query, LinkSamples.RawBody));
+        }
+
+        foreach (HttpResponseMessage response in responses)
+        {
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("{\"error\":\"unknown_worker\"}", await response.Content.ReadAsStringAsync());
+            response.Dispose();
+        }
+
+        Assert.Empty(rig.Worker.Requests);
         Assert.Empty(rig.Worker.Changes);
         rig.AssertNoWorker();
     }
@@ -123,6 +161,13 @@ public sealed class PageOnlyTests
     [InlineData("save_failed", 500, "{\"error\":\"save_failed\"}")]
     [InlineData("paths_only_on_machine", 409, "{\"error\":\"paths_only_on_machine\"}")]
     [InlineData("remote_settings", 409, "{\"error\":\"remote_settings\"}")]
+    [InlineData("devices_unreadable", 409, "{\"error\":\"devices_unreadable\"}")]
+    [InlineData("no_address", 409, "{\"error\":\"no_address\"}")]
+    [InlineData("face_id_no_device", 409, "{\"error\":\"face_id_no_device\"}")]
+    [InlineData("machine_id_unusable", 409, "{\"error\":\"machine_id_unusable\"}")]
+    [InlineData("face_id_required", 409, "{\"error\":\"face_id_required\"}")]
+    [InlineData("face_id_expired", 409, "{\"error\":\"face_id_expired\"}")]
+    [InlineData("face_id_refused", 409, "{\"error\":\"face_id_refused\"}")]
     public async Task RefusedSettingsChange_GivesItsCode(string code, int httpStatus, string body)
     {
         Assert.Contains(code, SettingsErrors.All);
@@ -142,9 +187,9 @@ public sealed class PageOnlyTests
     }
 
     [Theory]
-    [InlineData(PrWatchApp.ReviewRoute, 1024, "{\"error\":\"invalid_request\"}")]
-    [InlineData(PrWatchApp.MergeRoute, 1024, "{\"error\":\"invalid_request\"}")]
-    [InlineData(PrWatchApp.CancelRoute, 1024, "{\"error\":\"invalid_request\"}")]
+    [InlineData(PrWatchApp.ReviewRoute, RequestCommand.MaxBodyBytes, "{\"error\":\"invalid_request\"}")]
+    [InlineData(PrWatchApp.MergeRoute, RequestCommand.MaxBodyBytes, "{\"error\":\"invalid_request\"}")]
+    [InlineData(PrWatchApp.CancelRoute, RequestCommand.MaxBodyBytes, "{\"error\":\"invalid_request\"}")]
     [InlineData(PrWatchApp.SettingsRoute, 16 * 1024, "{\"error\":\"invalid_settings\",\"fields\":[]}")]
     public async Task BodyOverTheCap_Is400_WithoutACommand(string route, int cap, string error)
     {
@@ -262,6 +307,11 @@ public sealed class PageOnlyTests
         {
             Requests.Add(command);
             return Task.FromResult(Request!);
+        }
+
+        public Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+        {
+            return Task.FromResult(new DeviceAnswer { Error = DeviceErrors.SaveFailed });
         }
 
         public Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)

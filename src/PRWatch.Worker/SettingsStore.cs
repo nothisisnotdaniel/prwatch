@@ -47,18 +47,22 @@ internal sealed class SettingsStore : IDisposable
 
     private readonly TimeProvider time;
 
+    private readonly HostSystem system;
+
     private Settings current;
 
     private ITimer? looking;
 
-    public SettingsStore(string folder, string? configuredFactoryRoot, StatusStore status, TimeProvider time)
+    public SettingsStore(string folder, string? configuredFactoryRoot, StatusStore status, TimeProvider time,
+        HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(time);
         this.status = status;
         this.time = time;
-        file = new SettingsFile(folder, time);
+        this.system = system ?? HostSystem.Current;
+        file = new SettingsFile(folder, time, this.system);
         SettingsRead read = file.Read();
         if (read is { Kind: SettingsFileKind.Valid, OldShape: true })
         {
@@ -129,7 +133,7 @@ internal sealed class SettingsStore : IDisposable
             {
                 return new SettingsChange(null, read.StalePaths, SaveFailed: false);
             }
-            else if (SettingsRules.Merge(basis, body, out IReadOnlyList<string> fields) is { } merged)
+            else if (SettingsRules.Merge(basis, body, out IReadOnlyList<string> fields, system) is { } merged)
             {
                 next = merged;
             }
@@ -145,7 +149,7 @@ internal sealed class SettingsStore : IDisposable
 
             Use(next);
             // A switch-off is saved unchecked, so the file may still have a fault.
-            if (!stale && (!switchOff || SettingsRules.Check(next).Count == 0))
+            if (!stale && (!switchOff || SettingsRules.Check(next, system).Count == 0))
             {
                 status.ForgetError(StatusError.SettingsUnreadable);
             }

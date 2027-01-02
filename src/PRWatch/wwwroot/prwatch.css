@@ -24,19 +24,18 @@
   }
 }
 
-/* A worker on another machine: its connection line and a waiting pairing. */
+/* Workers on other machines: the connection line and a waiting pairing. Screen readers need these live regions on the
+   page before their first text, so nothing hides them: without a text they have no height. */
 .connection {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--card);
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-.connection[hidden],
-.pairing[hidden] {
-  display: none;
+.connection-filled {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
 }
 
 .connection-line {
@@ -44,14 +43,28 @@
   font-size: 0.95rem;
 }
 
-.connection-line.warn {
+.other-version {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.other-version:not(:empty) {
+  margin: 10px 0 0;
+}
+
+.connection-line:empty + .other-version:not(:empty) {
+  margin-top: 0;
+}
+
+.connection-line.warn,
+.other-version:not(:empty) {
   padding: 4px 8px;
   border-radius: 8px;
   background: var(--pr-warn-bg);
   color: var(--pr-warn-fg);
 }
 
-.pairing {
+.pairing:not(:empty) {
   margin-top: 10px;
 }
 
@@ -70,6 +83,65 @@
 .pairing-help {
   margin: 4px 0;
   font-size: 0.95rem;
+}
+
+/* Several machines: a block each, "Turn all off" above them and the list with Remove in Settings. */
+.all-off {
+  margin: 0 0 12px;
+}
+
+.note p {
+  margin: 8px 0 0;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.machine {
+  margin: 0 0 20px;
+  padding: 12px 0 0;
+  border-top: 2px solid var(--line);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.machine-name {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+}
+
+.machine .connection-line {
+  margin: 0 0 12px;
+}
+
+.paired {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.paired-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.paired-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.paired-machine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.paired-name {
+  overflow-wrap: anywhere;
 }
 
 /* The Limits panel: always visible above the PR list; every line wraps, nothing has a fixed width. */
@@ -129,6 +201,10 @@
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--card);
+}
+
+.status-bar.windows {
+  overflow-wrap: anywhere;
 }
 
 .status-line,
@@ -226,6 +302,7 @@ span.pr-link {
   color: var(--fg);
 }
 
+.no-reviews,
 .pr-meta,
 .pr-job,
 .pr-nits,
@@ -235,6 +312,7 @@ span.pr-link {
 .pr-waiting,
 .pr-reason,
 .pr-base,
+.pr-tap,
 .pr-sent {
   color: var(--muted);
   font-size: 0.9rem;
@@ -388,6 +466,29 @@ p.chip {
   color: var(--primary-fg);
 }
 
+.settings-form .primary:disabled {
+  opacity: 0.5;
+}
+
+/* What Save would change, above it: the old and the new value of each field. */
+.settings-changes {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.settings-changes-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.settings-changes-list {
+  margin: 4px 0 0;
+  padding: 0 0 0 20px;
+}
+
 .field {
   margin: 0 0 14px;
 }
@@ -477,6 +578,58 @@ p.chip {
 .root-settings legend {
   padding: 0 6px;
   font-weight: 600;
+}
+
+/* The Face ID block in Settings: the registered devices of each machine and the steps to register this one. */
+.devices {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.devices-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.devices-line {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.devices-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.devices-machine {
+  margin: 10px 0 0;
+}
+
+.devices-machine .paired-name {
+  margin: 0;
+}
+
+.devices-machine .action {
+  margin-top: 8px;
+}
+
+.devices-names {
+  margin: 4px 0;
+  padding: 0 0 0 20px;
+}
+
+.device-form {
+  margin: 12px 0 0;
+}
+
+.note .pairing-code {
+  font-size: 1.4rem;
 }
 
 /* The Updates block in Settings: its own card below the settings form; each control saves on change. */

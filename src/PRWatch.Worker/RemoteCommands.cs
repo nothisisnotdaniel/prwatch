@@ -22,6 +22,10 @@ internal sealed class RemoteCommands
         + "       confirm [--TokenFile <file>]\n"
         + "       disconnect [--TokenFile <file>]";
 
+    /// <summary>The answer to every one of the commands on Windows, which reads and writes nothing.</summary>
+    public const string NotOnWindowsText =
+        "On Windows the worker connects only to the page server on the same PC. Nothing was changed.";
+
     public const string BadAddressText =
         "The address must be https://<host> or https://<host>:<port>, with nothing after it.";
 
@@ -40,7 +44,11 @@ internal sealed class RemoteCommands
 
     public const string BadMessageText = "The page server sent something unexpected. The command stops here.";
 
-    public const string OtherVersionText = "The page server has another version of PRWatch. Update both first.";
+    public const string PageOlderText =
+        "The page server's PRWatch is too old for this worker. Update PRWatch on the page server's machine.";
+
+    public const string WorkerOlderText =
+        "This worker's PRWatch is too old for the page server. Update PRWatch on this machine.";
 
     public const string NoRouteText =
         "The page server takes no worker from another machine. Check that it was started with --RemoteWorkers true.";
@@ -51,6 +59,10 @@ internal sealed class RemoteCommands
     public const string AskText = "Is it the same name and code? [y/N] ";
 
     public const string DeclinedText = "Declined. Nothing was changed.";
+
+    /// <summary>A no on the new machine is its own cancel, which the page server makes it wait for.</summary>
+    public const string ConnectDeclinedText = "Declined. Nothing was changed. This machine can pair again in 1 minute "
+        + "at the earliest, or up to 24 hours after several cancels.";
 
     public const string ShowsOnPageText =
         "Open PRWatch's page and compare. It can take up to 30 seconds until the page shows them.";
@@ -88,11 +100,15 @@ internal sealed class RemoteCommands
             "The page server refused this worker's proof. The address must be the one the page server was started with.",
         [RemoteErrors.UnknownKey] = "The page server doesn't know this worker. Run the command 'connect' again.",
         [RemoteErrors.WorkersUnknown] = "The page server can't read its list of paired workers, so it pairs none.",
-        [RemoteErrors.WorkerConnected] = "Another worker is connected to the page server.",
+        [RemoteErrors.NameTaken] = "Another machine is paired under this name. Choose another name with --name, or remove "
+            + "the old machine on the page.",
+        [RemoteErrors.TooManyWorkers] =
+            "The page server has as many paired machines as it takes. Remove one on the page, then try again.",
         [RemoteErrors.PairingBusy] = "Another pairing is running. Try again when it is done.",
         [RemoteErrors.NoPairing] = "No worker waits for a confirmation.",
-        [RemoteErrors.CodeEnded] = "The pairing ended. Start again with the command 'connect'.",
-        [RemoteErrors.CodeExpired] = "The code is older than 10 minutes. Start again with the command 'connect'.",
+        [RemoteErrors.CodeEnded] = "The pairing ended. Start again with the command 'connect'. If the page server says "
+            + "another pairing is running, the new machine may have to wait up to 24 hours.",
+        [RemoteErrors.CodeExpired] = "The code ran out. The new machine can run 'connect' again in 1 hour.",
         [RemoteErrors.NotSaved] = "The page server couldn't save this worker. Nothing was changed.",
         [RemoteErrors.TooMany] = "The page server is busy. Try again in a moment.",
     };
@@ -119,21 +135,24 @@ internal sealed class RemoteCommands
 
     private readonly TextWriter output;
 
-    private readonly string version;
+    private readonly HostSystem system;
 
-    public RemoteCommands(TextReader input, TextWriter output, string version)
+    public RemoteCommands(TextReader input, TextWriter output, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
-        ArgumentNullException.ThrowIfNull(version);
         this.input = input;
         this.output = output;
-        this.version = version;
+        this.system = system ?? HostSystem.Current;
     }
 
+    /// <summary>Test-only: the link number that the commands send, sign and compare; always
+    /// <see cref="LinkProtocol.Number"/> in production.</summary>
+    internal int Number { get; init; } = LinkProtocol.Number;
+
     /// <summary>Test-only: opens the connection; always <see cref="RemoteDial.OpenAsync"/> in production.</summary>
-    internal Func<PageAddress, string, CancellationToken, Task<WebSocket>> Open { get; init; } =
-        (address, version, cancellationToken) => RemoteDial.OpenAsync(address, version, null, cancellationToken);
+    internal Func<PageAddress, int, CancellationToken, Task<WebSocket>> Open { get; init; } =
+        (address, number, cancellationToken) => RemoteDial.OpenAsync(address, number, null, cancellationToken);
 
     /// <summary>True when <paramref name="args"/> begin with one of the commands.</summary>
     public static bool IsCommand(IReadOnlyList<string> args)
@@ -149,6 +168,11 @@ internal sealed class RemoteCommands
         if (!IsCommand(args) || !TryRead(args, out string? address, out string? name, out string? tokenFile))
         {
             return Say(Usage, DevOptions.RefusedExitCode);
+        }
+
+        if (system.IsWindows)
+        {
+            return Say(NotOnWindowsText, 1);
         }
 
         RemoteFiles files = new(DataPaths.DataFolder(tokenFile));
@@ -247,7 +271,7 @@ internal sealed class RemoteCommands
 
             if (news is not { State: RemoteStates.Paired })
             {
-                return SayRefusal(news);
+                return SayRefusal(news, ConnectDeclinedText);
             }
 
             // Only now: a worker whose pairing failed keeps the page server that it had.
@@ -302,15 +326,15 @@ internal sealed class RemoteCommands
         {
             using CancellationTokenSource late = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             late.CancelAfter(PageConnection.ConnectTimeout);
-            using WebSocket socket = await Open(address, version, late.Token);
+            using WebSocket socket = await Open(address, Number, late.Token);
             opened = true;
-            RemoteNews? first = await RemoteDial.ProveAsync(socket, address, key, name, version, purpose, late.Token);
+            RemoteNews? first = await RemoteDial.ProveAsync(socket, address, key, name, Number, purpose, late.Token);
             late.CancelAfter(Timeout.InfiniteTimeSpan);
             return await talk(socket, first);
         }
-        catch (OtherVersionException)
+        catch (OtherNumberException exception)
         {
-            return Say(OtherVersionText, 1);
+            return Say(exception.Text, 1);
         }
         catch (PageRefusedException exception)
         {
@@ -351,12 +375,13 @@ internal sealed class RemoteCommands
         return Declined;
     }
 
-    private int SayRefusal(RemoteNews? news)
+    /// <summary>Says why the command ends; <paramref name="declined"/> after the user's own no.</summary>
+    private int SayRefusal(RemoteNews? news, string declined = DeclinedText)
     {
         return Say(news switch
         {
             null => EndedText,
-            _ when ReferenceEquals(news, Declined) => DeclinedText,
+            _ when ReferenceEquals(news, Declined) => declined,
             { State: RemoteStates.Refused } when RefusalText(news.Error) is { } text => text,
             _ => BadMessageText,
         }, 1);

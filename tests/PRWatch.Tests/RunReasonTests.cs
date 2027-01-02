@@ -8,7 +8,7 @@ namespace PRWatch.Tests;
 /// it.</summary>
 public sealed class RunReasonTests
 {
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(null, null)]
     [InlineData("", null)]
     [InlineData(" \n\t\u200b ", null)]
@@ -20,7 +20,7 @@ public sealed class RunReasonTests
         Assert.Equal(expected, RunReason.Sanitize(text));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("x ghp_PLANTED0 y", "x [redacted] y")]
     [InlineData("x gho_PLANTED0 y", "x [redacted] y")]
     [InlineData("x ghu_PLANTED0 y", "x [redacted] y")]
@@ -61,7 +61,7 @@ public sealed class RunReasonTests
         Assert.Equal(expected, RunReason.Sanitize(clean));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(280)]
     [InlineData(295)]
     [InlineData(299)]
@@ -73,7 +73,7 @@ public sealed class RunReasonTests
         Assert.True(clean.Length <= RunReason.MaxLength);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("a")]
     [InlineData("a ")]
     [InlineData("token=\" ")]
@@ -87,13 +87,13 @@ public sealed class RunReasonTests
         Assert.InRange(RunReason.Sanitize(text)!.Length, 1, RunReason.MaxLength);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Patterns_AreNonBacktracking()
     {
         Assert.All(RunReason.Patterns, pattern => Assert.True(pattern.Options.HasFlag(RegexOptions.NonBacktracking)));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("\"fetch failed ghp_PLANTED0\"", "fetch failed [redacted]")]
     [InlineData("7", null)]
     [InlineData("{\"a\":1}", null)]
@@ -118,7 +118,7 @@ public sealed class RunReasonTests
         Assert.True(run.Retried);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Load_KeepsThe20NewestReasons()
     {
         using WatcherRig rig = new();

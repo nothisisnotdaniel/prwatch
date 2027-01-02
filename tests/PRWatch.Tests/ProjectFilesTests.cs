@@ -157,7 +157,8 @@ public sealed class ProjectFilesTests
                 "    permissions:\n      contents: read\n      packages: read\n    timeout-minutes: 30\n",
             ci,
             StringComparison.Ordinal);
-        Assert.Equal(2, ci.Split('\n').Count(line => line.TrimStart().StartsWith("permissions:", StringComparison.Ordinal)));
+        // The workflow's own, one for each of the two test jobs (WindowsCiTests has the Windows one) and the container's.
+        Assert.Equal(4, ci.Split('\n').Count(line => line.TrimStart().StartsWith("permissions:", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -176,7 +177,7 @@ public sealed class ProjectFilesTests
             ci,
             StringComparison.Ordinal);
         Assert.Contains("    needs: changes\n    if: needs.changes.outputs.tests == 'true'\n", ci, StringComparison.Ordinal);
-        Assert.Equal(1, Count(ci, "needs:"));
+        Assert.Equal(3, Count(ci, "needs:"));
         Assert.Equal(1, Count(ci, "fetch-depth: 0"));
         Assert.Equal(1, Count(ci, "ci_changes.py\n"));
         Assert.DoesNotContain("paths", ci, StringComparison.Ordinal);
@@ -206,28 +207,32 @@ public sealed class ProjectFilesTests
             ci,
             [
                 "      - name: Restore\n        env:\n          " + Credential + "\n        run: dotnet restore\n",
-                "      - name: Check the RoomKit package\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n",
+                ReleaseWorkflowTests.RoomKitCheck,
                 "      - name: Build\n        run: dotnet build -warnaserror --no-restore\n",
                 "      - name: Test\n        run: " + ReleaseWorkflowTests.TestCommand + "\n",
             ]);
-        Assert.Equal(1, Count(ci, Credential));
-        Assert.Equal(1, Count(ci, "GH_TOKEN"));
-        Assert.Equal(1, Count(ci, "secrets."));
-        Assert.Equal(1, Count(ci, "github.token"));
-        Assert.Equal(1, Count(ci, "dotnet restore"));
-        Assert.Equal(3, Count(ci, "run: dotnet "));
+        // Once in each of the two test jobs and in the container job.
+        Assert.Equal(3, Count(ci, Credential));
+        Assert.Equal(3, Count(ci, "GH_TOKEN"));
+        Assert.Equal(3, Count(ci, "secrets."));
+        Assert.Equal(3, Count(ci, "github.token"));
+        Assert.Equal(3, Count(ci, "dotnet restore"));
+        Assert.Equal(9, Count(ci, "run: dotnet "));
     }
 
     [Fact]
-    public void Workflows_GiveTheRegistryTokenOnlyToTheFourRestoreSteps()
+    public void Workflows_GiveTheRegistryTokenOnlyToTheEightRestoreSteps()
     {
         string all = RepoFiles.Read(".github/workflows/ci.yml") + RepoFiles.Read(".github/workflows/release.yml");
 
-        Assert.Equal(4, Count(all, Credential));
-        Assert.Equal(4, Count(all, "NuGetPackageSourceCredentials_github: "));
-        Assert.Equal(4, Count(all, "secrets."));
-        Assert.Equal(4, Count(all, "      - name: Restore\n        env:\n          " + Credential + "\n        run: dotnet restore"));
-        Assert.Equal(4, Count(all, "      packages: read\n"));
+        Assert.Equal(8, Count(all, Credential));
+        Assert.Equal(8, Count(all, "NuGetPackageSourceCredentials_github: "));
+        // The other two secrets are the release certificate's (docs/signing.md), pinned in ReleaseWorkflowTests.
+        Assert.Equal(8, Count(all, "secrets.GITHUB_TOKEN"));
+        Assert.Equal(2, Count(all, "secrets.SIGNING_CERT_"));
+        Assert.Equal(10, Count(all, "secrets."));
+        Assert.Equal(8, Count(all, "      - name: Restore\n        env:\n          " + Credential + "\n        run: dotnet restore"));
+        Assert.Equal(8, Count(all, "      packages: read\n"));
         Assert.DoesNotContain("packages: write", all, StringComparison.Ordinal);
     }
 
@@ -328,12 +333,12 @@ public sealed class ProjectFilesTests
     [Fact]
     public void Ci_CheckStep_HashesTheRestoredFile_ComparesThePin_ThenVerifiesTheAttestation()
     {
-        string ci = RepoFiles.Read(".github/workflows/ci.yml");
+        string script = RepoFiles.Read(ReleaseWorkflowTests.RoomKitScript);
         string[] parts =
         [
             "echo \"No pinned RoomKit version in src/PRWatch/PRWatch.csproj.\" >&2",
             "package=\"${NUGET_PACKAGES:-$HOME/.nuget/packages}/roomkit/$version/roomkit.$version.nupkg\"",
-            "actual=$(shasum -a 256 \"$package\" | awk '{ print $1 }')",
+            "actual=$(\"$@\" \"$package\" | awk '{ print $1 }')",
             "' roomkit.sha256)",
             "echo \"RoomKit.$version.nupkg does not match roomkit.sha256.\" >&2",
             "gh attestation verify \"$package\" --repo nothisisnotdaniel/roomkit " +
@@ -342,20 +347,19 @@ public sealed class ProjectFilesTests
                 "--source-ref refs/heads/main --deny-self-hosted-runners --format json --jq '",
             "|| [ \"$verified\" != \"true\" ]; then",
             "echo \"RoomKit.$version.nupkg has no valid roomkit release attestation.\" >&2",
-            "run: dotnet build -warnaserror --no-restore",
         ];
 
         int last = -1;
         foreach (string part in parts)
         {
-            int at = ci.IndexOf(part, StringComparison.Ordinal);
+            int at = script.IndexOf(part, StringComparison.Ordinal);
             Assert.True(at > last, part);
-            Assert.Equal(at, ci.LastIndexOf(part, StringComparison.Ordinal));
+            Assert.Equal(at, script.LastIndexOf(part, StringComparison.Ordinal));
             last = at;
         }
 
-        Assert.Equal(1, Regex.Count(ci, @"gh attestation verify"));
-        Assert.DoesNotContain("--signer-workflow", ci, StringComparison.Ordinal);
+        Assert.Equal(1, Count(script, "gh attestation verify"));
+        Assert.DoesNotContain("--signer-workflow", script, StringComparison.Ordinal);
     }
 
     private const string Credential = "NuGetPackageSourceCredentials_github: Username=github;Password=${{ secrets.GITHUB_TOKEN }}";

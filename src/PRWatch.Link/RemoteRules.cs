@@ -128,12 +128,13 @@ internal static class RemoteKeys
         return Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
     }
 
-    /// <summary>What a worker signs. No part can hold a line break, so no two proofs share a text.</summary>
+    /// <summary>What a worker signs, with its link number (<see cref="LinkProtocol.Number"/>). No part can hold a line
+    /// break, so no two proofs share a text.</summary>
     public static byte[] Text(string purpose, string signedAddress, string challenge, string key, string name,
-        string version)
+        int number)
     {
         return Encoding.UTF8.GetBytes(
-            string.Join('\n', Context, purpose, signedAddress, challenge, key, name, version));
+            string.Join('\n', Context, purpose, signedAddress, challenge, key, name, LinkNumber.Text(number)));
     }
 
     public static string Sign(ECDsa key, byte[] text)
@@ -152,6 +153,22 @@ internal static class RemoteKeys
         return key is not null
             && Convert.TryFromBase64String(signature, bytes, out int length)
             && key.VerifyData(text, bytes.AsSpan(0, length), HashAlgorithmName.SHA256);
+    }
+
+    /// <summary>The same for a passkey's signature, which WebAuthn gives in the DER form.</summary>
+    public static bool IsSignedByDevice(string publicText, byte[] signature, byte[] text)
+    {
+        using ECDsa? key = ReadPublic(publicText);
+        try
+        {
+            return key is not null && key.VerifyData(
+                text, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        }
+        catch (CryptographicException)
+        {
+            // Not a signature.
+            return false;
+        }
     }
 
     /// <summary>True for a P-256 public key in exactly the form of <see cref="PublicText"/>.</summary>

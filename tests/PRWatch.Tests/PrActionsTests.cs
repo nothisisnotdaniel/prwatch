@@ -12,7 +12,7 @@ public sealed class PrActionsTests
     private static readonly DateTimeOffset Now = FakeClock.DefaultNow;
 
     // clean, run (none | ended), stage → expected taps
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData(true, "none", null, "review")]
     [InlineData(false, "none", null, "review")]
     [InlineData(true, "ended", null, "review")]
@@ -32,7 +32,7 @@ public sealed class PrActionsTests
     }
 
     // tests, clean, autoMergeTrusted → expected taps (as before job 1011)
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("pass", true, false, "merge")]
     [InlineData("pass", true, true, "")]
     [InlineData("pass", false, false, "")]
@@ -52,7 +52,7 @@ public sealed class PrActionsTests
         Assert.DoesNotContain(PrActions.Review, actions);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData(true)]
     [InlineData(false)]
     public void For_FailRoundWithARunGoing_GivesOnlyCancel(bool clean)
@@ -64,7 +64,7 @@ public sealed class PrActionsTests
         Assert.Equal("cancel", string.Join(",", actions));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData(true, null, "")]
     [InlineData(false, null, "")]
     [InlineData(true, "review", "cancel")]
@@ -78,7 +78,7 @@ public sealed class PrActionsTests
         Assert.Equal(expected, string.Join(",", actions));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData("review", null)]
     [InlineData("review", "review")]
     [InlineData("merge", null)]
@@ -90,7 +90,7 @@ public sealed class PrActionsTests
         Assert.Empty(PrActions.For(pr, SettingsOf(autoMergeTrusted: false), null));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [InlineData(null, "")]
     [InlineData("review", "cancel")]
     public void For_FailRoundOnARefusedBase_GivesOnlyCancel(string? stage, string expected)
@@ -100,7 +100,7 @@ public sealed class PrActionsTests
         Assert.Equal(expected, string.Join(",", PrActions.For(pr, SettingsOf(autoMergeTrusted: false), null)));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public void For_FailRoundOfARelease_OffersReviewAndNoMerge()
     {
         PrStatus pr = Pr(trusted: true, Round("fail", clean: true)) with { Release = true };
@@ -108,7 +108,7 @@ public sealed class PrActionsTests
         Assert.Equal("review", string.Join(",", PrActions.For(pr, SettingsOf(autoMergeTrusted: false), null)));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task Get_TrustedFinishedFailRound_ListsReviewOnACurrentRound()
     {
         using PrWatchFactory factory = new();

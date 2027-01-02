@@ -10,9 +10,10 @@ namespace PRWatch.Tests;
 
 /// <summary>The page side's boundary, checked in the compiled code (<c>docs/worker-link.md</c>): nothing reachable
 /// from <c>PRWatch.Page</c> or <c>PRWatch.Link</c> uses the worker's types, a process, a file or folder or native
-/// code. <see cref="IWorkerLink"/> is where the page ends. The two exceptions are <see cref="UpdateInfo"/>, which reads
-/// the updater's two files through <see cref="PrivateFileReader"/>, and <see cref="KnownWorkersFile"/>, which keeps the
-/// paired workers through <see cref="PrivateFolder"/>.</summary>
+/// code. <see cref="IWorkerLink"/> is where the page ends. The three exceptions are <see cref="UpdateInfo"/>, which
+/// reads the updater's two files through <see cref="PrivateFileReader"/>, and <see cref="KnownWorkersFile"/> and
+/// <see cref="WaitingTapsFile"/>, which keep the paired workers and the waiting taps through
+/// <see cref="PrivateFolder"/>.</summary>
 public sealed class PageBoundaryTests
 {
     /// <summary>The worker side: all that knows a factory root, starts a process or keeps PRWatch's files.</summary>
@@ -26,6 +27,9 @@ public sealed class PageBoundaryTests
         typeof(IReviewTag), typeof(ReviewTag), typeof(TagLabel), typeof(EarlierRounds), typeof(IGitHubCalls),
         typeof(GitHubCalls),
         typeof(RequestSigner), typeof(ITapLink), typeof(TapOrigin),
+        typeof(WindowsPrograms), typeof(StoredFile),
+        typeof(DeviceFiles), typeof(DeviceAddress), typeof(DeviceRequests), typeof(DevicesCommand),
+        typeof(TapChecks), typeof(MachineId), typeof(UsedTaps),
     ];
 
     /// <summary>The types of <c>System.IO</c> that hold no file: everything else there is refused.</summary>
@@ -48,6 +52,7 @@ public sealed class PageBoundaryTests
         Assert.Contains("PRWatch.PrRules.IsRequestUsed", reached);
         Assert.Contains("PRWatch.UpdateInfo.Read", reached);
         Assert.Contains("PRWatch.KnownWorkersFile.Read", reached);
+        Assert.Contains("PRWatch.WaitingTapsFile.Read", reached);
         Assert.Contains(reached, name => name.StartsWith("PRWatch.Page.PageRoutes+<SubmitRequest>", StringComparison.Ordinal)
             && name.EndsWith(".MoveNext", StringComparison.Ordinal));
         Assert.DoesNotContain(reached, name => name.StartsWith("PRWatch.PrivateFileReader", StringComparison.Ordinal));
@@ -85,7 +90,7 @@ public sealed class PageBoundaryTests
 
     /// <summary>What the page server's program may use beyond the page itself.</summary>
     private static readonly Type[] PageServerOnly =
-        [typeof(WorkerProcess), typeof(PrivateFileReader), typeof(PrivateFolder)];
+        [typeof(WorkerProcess), typeof(PrivateFileReader), typeof(PrivateFolder), typeof(WindowsFiles), typeof(WindowsJob)];
 
     [Fact]
     public void PageServersProgram_UsesNothingOfTheWorkersAssembly()
@@ -154,12 +159,13 @@ public sealed class PageBoundaryTests
     }
 
     /// <summary>Behind the link is the worker; <see cref="PrivateFileReader"/> is allowed to <see cref="UpdateInfo"/>
-    /// alone, <see cref="PrivateFolder"/> to <see cref="KnownWorkersFile"/>.</summary>
+    /// alone, <see cref="PrivateFolder"/> to <see cref="KnownWorkersFile"/> and
+    /// <see cref="WaitingTapsFile"/>.</summary>
     private static bool Stop(Type used, Type? user)
     {
         return used == typeof(IWorkerLink)
             || (used == typeof(PrivateFileReader) && user == typeof(UpdateInfo))
-            || (used == typeof(PrivateFolder) && user == typeof(KnownWorkersFile));
+            || (used == typeof(PrivateFolder) && (user == typeof(KnownWorkersFile) || user == typeof(WaitingTapsFile)));
     }
 
     private static string? Forbidden(MemberInfo member)

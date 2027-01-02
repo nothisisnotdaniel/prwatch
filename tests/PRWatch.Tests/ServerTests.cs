@@ -14,7 +14,7 @@ public sealed class ServerTests
 {
     private const string VersionRoute = "/api/version";
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Health_ReturnsDevVersion_NoStore_AndSecurityHeaders()
     {
         using PrWatchFactory factory = new();
@@ -29,7 +29,7 @@ public sealed class ServerTests
         Assert.Equal("nosniff", Header(response, "X-Content-Type-Options"));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Version_WithoutToken_Is401()
     {
         using PrWatchFactory factory = new();
@@ -41,7 +41,7 @@ public sealed class ServerTests
         Assert.Equal(RoomKitApp.UnauthorizedBody, await response.Content.ReadAsStringAsync());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Version_WithWrongToken_Is401()
     {
         using PrWatchFactory factory = new();
@@ -54,7 +54,7 @@ public sealed class ServerTests
         Assert.Equal(RoomKitApp.UnauthorizedBody, await response.Content.ReadAsStringAsync());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Version_WithTheTokenFromTheTokenFile_Is200()
     {
         using PrWatchFactory factory = new();
@@ -69,7 +69,27 @@ public sealed class ServerTests
         Assert.Contains("\"version\":\"dev\"", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
-    [Theory]
+    /// <summary>Job 1090, AC-7: without <c>--RemoteWorkers</c> the routes for several machines don't exist.</summary>
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
+    [InlineData(PrWatchApp.AllOffRoute)]
+    [InlineData(PrWatchApp.RemoveWorkerRoute)]
+    public async Task TheRoutesForSeveralMachines_DontExistOnOne(string route)
+    {
+        using PrWatchFactory factory = new();
+        using HttpClient client = factory.CreateTokenClient();
+        using StringContent body = new("{}", System.Text.Encoding.UTF8, "application/json");
+
+        using HttpResponseMessage response = await client.PostAsync(route, body);
+        using HttpResponseMessage nothing = await client.PostAsync("/api/no-such-route", body);
+
+        Assert.False(nothing.IsSuccessStatusCode);
+        Assert.Equal((nothing.StatusCode, await nothing.Content.ReadAsStringAsync()),
+            (response.StatusCode, await response.Content.ReadAsStringAsync()));
+        Assert.Equal("{\"remote\":false,\"olderWorkerAt\":null,\"olderPageAt\":null}",
+            await client.GetStringAsync(PrWatchApp.ConnectionRoute));
+    }
+
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("127.0.0.1:8100")]
     [InlineData("localhost:8100")]
     [InlineData("0.0.0.0:8101")]
@@ -85,7 +105,7 @@ public sealed class ServerTests
         Assert.Equal("{\"error\":\"bad_host\"}", await response.Content.ReadAsStringAsync());
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("127.0.0.1:8101")]
     [InlineData("localhost:8101")]
     public async Task OwnLoopbackHost_Passes(string host)
@@ -98,7 +118,7 @@ public sealed class ServerTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Harness_UsesItsOwnTempTokenFile_AndProduction()
     {
         using PrWatchFactory factory = new();
@@ -113,7 +133,7 @@ public sealed class ServerTests
         Assert.Equal("Production", factory.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task PostSettings_OfAnotherField_WithAnInvalidStoredFactoryRoot_Is400NamingFactoryRoot()
     {
         using PrWatchFactory factory = new();
@@ -137,7 +157,7 @@ public sealed class ServerTests
             error.RootElement.GetProperty("fields").EnumerateArray().Select(field => field.GetString()));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void Tests_NeverPostTheUpdateSettings()
     {
         // The update settings route would reach GitHub; no test may call it.
@@ -151,7 +171,7 @@ public sealed class ServerTests
 
     // --- job 552: GET /api/prs shows job, release, rework and round.reuse ------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Prs_AfterAPoll_ShowJobReleaseReworkAndReuse_AndCheckThemAgainAfterARestart()
     {
         const string Job = "123-demo-job";

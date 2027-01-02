@@ -19,14 +19,40 @@ internal sealed class PathsCommand
         + "             [--TokenFile <file>]\n"
         + "Give at least one of the first three, each once. 'none' removes the path.";
 
+    public const string WindowsUsage =
+        "Usage: paths [--claude-root <folder>|none] [--claude-program <file>|none]\n"
+        + "             [--python-program <file>|none] [--git-program <file>|none] [--gh-program <file>|none]\n"
+        + "             [--TokenFile <file>]\n"
+        + "Give at least one path, each once. 'none' removes the path; python, git and gh are then looked up in their "
+        + "usual folders.";
+
     public const string BadCharacterText = " has a control or invisible character. Nothing was changed.";
 
     public const string BadRootText =
         " must be the absolute path of a real folder, not a link, with factory/tools/job.py and factory/modes.json. "
         + "Nothing was changed.";
 
+    /// <summary><see cref="BadRootText"/> on Windows, where a network path is no root.</summary>
+    public const string BadWindowsRootText =
+        " must be the absolute path, with its drive, of a real folder, not a link, with factory/tools/job.py and "
+        + "factory/modes.json. Nothing was changed.";
+
     public const string BadProgramText =
         " must be the absolute path of a program that you may run. Nothing was changed.";
+
+    /// <summary>Follows the option and the allowed file names.</summary>
+    public const string BadWindowsProgramText =
+        ", with its drive, and a file of its own: neither it nor a folder on the way to it may be a link. Nothing was "
+        + "changed.";
+
+    /// <summary>Follows the option.</summary>
+    public const string ProgramInRootText =
+        " must be outside the factory roots, where a job can replace files. Nothing was changed.";
+
+    /// <summary>Follows the option of a program that was set before and lies in the new root.</summary>
+    public const string SetProgramInRootText =
+        " is set to a program inside that root, where a job can replace files. Give this option too, with another "
+        + "program or 'none'. Nothing was changed.";
 
     public const string LinkedText = "The settings file is a link, so it is neither read nor written. Nothing was changed.";
 
@@ -34,6 +60,11 @@ internal sealed class PathsCommand
         "The settings file has a fault that this command can't repair. Correct it (prwatch-settings.json in the data "
         + "folder, on a Mac usually ~/Library/Application Support/PRWatch), or save the settings on PRWatch's page to "
         + "replace it, then run the command again. Nothing was changed.";
+
+    public const string UnusableWindowsText =
+        "The settings file has a fault that this command can't repair, or another user owns it or may open it. Correct "
+        + "or remove it (prwatch-settings.json in the data folder, usually %LOCALAPPDATA%\\PRWatch), then run the command "
+        + "again. Nothing was changed.";
 
     public const string NoFileText =
         "There is no settings file yet, so give --claude-root too. Nothing was changed.";
@@ -44,6 +75,9 @@ internal sealed class PathsCommand
     public const string StillOnText =
         "Watching needs a factory root and the claude program. Switch watching off on PRWatch's page first. "
         + "Nothing was changed.";
+
+    public const string StillOnWindowsText =
+        "Watching needs the Claude factory root. Switch watching off on PRWatch's page first. Nothing was changed.";
 
     public const string SameText = "These paths are set already. Nothing was changed.";
 
@@ -86,9 +120,17 @@ internal sealed class PathsCommand
 
     public const string ProgramOption = "--claude-program";
 
+    public const string PythonOption = "--python-program";
+
+    public const string GitOption = "--git-program";
+
+    public const string GhOption = "--gh-program";
+
     private const string TokenFileOption = "--TokenFile";
 
     private static readonly string[] Options = [ClaudeRootOption, GameRootOption, ProgramOption, TokenFileOption];
+
+    private static readonly string[] WindowsOptions = [.. Options, PythonOption, GitOption, GhOption];
 
     private readonly TextReader input;
 
@@ -96,7 +138,11 @@ internal sealed class PathsCommand
 
     private readonly TimeProvider time;
 
-    public PathsCommand(TextReader input, TextWriter output, TimeProvider time)
+    private readonly HostSystem system;
+
+    private readonly string[] known;
+
+    public PathsCommand(TextReader input, TextWriter output, TimeProvider time, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -104,6 +150,8 @@ internal sealed class PathsCommand
         this.input = input;
         this.output = output;
         this.time = time;
+        this.system = system ?? HostSystem.Current;
+        known = this.system.IsWindows ? WindowsOptions : Options;
     }
 
     /// <summary>True when <paramref name="args"/> begin with the command.</summary>
@@ -119,10 +167,10 @@ internal sealed class PathsCommand
     {
         if (!IsCommand(args) || !TryRead(args, out Dictionary<string, string> given))
         {
-            return Say(Usage, DevOptions.RefusedExitCode);
+            return Say(system.IsWindows ? WindowsUsage : Usage, DevOptions.RefusedExitCode);
         }
 
-        string? refusal = Options.Where(given.ContainsKey).Select(option => Refusal(option, given[option]))
+        string? refusal = known.Where(given.ContainsKey).Select(option => Refusal(option, given[option]))
             .FirstOrDefault(text => text is not null);
         if (refusal is not null)
         {
@@ -130,7 +178,7 @@ internal sealed class PathsCommand
         }
 
         string folder = DataPaths.DataFolder(given.GetValueOrDefault(TokenFileOption));
-        SettingsFile file = new(folder, time);
+        SettingsFile file = new(folder, time, system);
         Plan shown = MakePlan(file.Read(), given);
         if (shown.Refusal is not null)
         {
@@ -182,21 +230,21 @@ internal sealed class PathsCommand
         }
 
         // The folders were checked before the question; they are checked once more with everything else.
-        return SettingsRules.Check(now.Values).Count == 0 && file.Save(now.Values)
+        return SettingsRules.Check(now.Values, system).Count == 0 && file.Save(now.Values)
             ? Say(SavedText, 0)
             : Say(NotSavedText, 1);
     }
 
     /// <summary>The options with their values; false for an option that isn't known, is repeated or has no value, and when
     /// no path is given.</summary>
-    private static bool TryRead(IReadOnlyList<string> args, out Dictionary<string, string> given)
+    private bool TryRead(IReadOnlyList<string> args, out Dictionary<string, string> given)
     {
         given = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int index = 1; index < args.Count; index++)
         {
             string arg = args[index];
-            string? option = Options.FirstOrDefault(known =>
-                arg == known || arg.StartsWith(known + "=", StringComparison.Ordinal));
+            string? option = known.FirstOrDefault(name =>
+                arg == name || arg.StartsWith(name + "=", StringComparison.Ordinal));
             if (option is null)
             {
                 return false;
@@ -244,7 +292,7 @@ internal sealed class PathsCommand
     }
 
     /// <summary>The fixed text for a path the worker wouldn't accept, or <c>null</c>.</summary>
-    private static string? Refusal(string option, string value)
+    private string? Refusal(string option, string value)
     {
         if (option == TokenFileOption || value == None)
         {
@@ -256,26 +304,39 @@ internal sealed class PathsCommand
             return option + BadCharacterText;
         }
 
+        if (option == GameRootOption && !system.Watches(RootKinds.Game))
+        {
+            return HostSystem.NoGameText;
+        }
+
+        if (WindowsPrograms.NamesOf(option) is { } names)
+        {
+            return WindowsPrograms.IsProgram(value, names)
+                ? null
+                : option + " must be the full path of " + string.Join(" or ", names) + BadWindowsProgramText;
+        }
+
         return option == ProgramOption
             ? SettingsRules.IsExecutable(value) ? null : option + BadProgramText
-            : SettingsRules.IsFactoryRoot(value) ? null : option + BadRootText;
+            : SettingsRules.IsFactoryRoot(value) ? null
+            : option + (system.IsWindows ? BadWindowsRootText : BadRootText);
     }
 
     /// <summary>What the given paths make of the file: the new values with the lines that say what changes, or the text of
     /// a refusal.</summary>
-    private static Plan MakePlan(SettingsRead read, Dictionary<string, string> given)
+    private Plan MakePlan(SettingsRead read, Dictionary<string, string> given)
     {
         switch (read.Kind)
         {
             case SettingsFileKind.Linked:
                 return Plan.Refused(LinkedText);
             case SettingsFileKind.Unusable:
-                return Plan.Refused(UnusableText);
+                return Plan.Refused(system.IsWindows ? UnusableWindowsText : UnusableText);
             case SettingsFileKind.Missing when !given.ContainsKey(ClaudeRootOption):
                 return Plan.Refused(NoFileText);
         }
 
-        foreach (string option in Options)
+        foreach (string option in known)
         {
             if (read.StalePaths.Contains(FieldOf(option), StringComparer.Ordinal) && !given.ContainsKey(option))
             {
@@ -324,10 +385,42 @@ internal sealed class PathsCommand
             }
         }
 
-        if (values.Enabled
-            && (values.ClaudePath is null || RootKinds.Names.All(kind => values.Root(kind).Path is null)))
+        foreach ((string option, string label) in new[]
         {
-            return Plan.Refused(StillOnText);
+            (PythonOption, "Python program"), (GitOption, "git program"), (GhOption, "gh program"),
+        })
+        {
+            if (!given.TryGetValue(option, out string? value))
+            {
+                continue;
+            }
+
+            string? path = value == None ? null : value;
+            string? before = WindowsPrograms.SetPath(values, option);
+            if (path != before)
+            {
+                old.Add(before);
+                lines.Add(Line(label, Shown(before), path));
+                values = WindowsPrograms.WithPath(values, option, path);
+            }
+        }
+
+        // A program that is set already counts too when a root moves.
+        foreach (string option in new[] { PythonOption, GitOption, GhOption })
+        {
+            if ((given.ContainsKey(option) || given.ContainsKey(ClaudeRootOption))
+                && WindowsPrograms.SetPath(values, option) is { } set
+                && WindowsPrograms.IsInRoot(set, values))
+            {
+                return Plan.Refused(option + (given.ContainsKey(option) ? ProgramInRootText : SetProgramInRootText));
+            }
+        }
+
+        if (values.Enabled
+            && ((system.HasReviews && values.ClaudePath is null)
+                || RootKinds.Names.Where(system.Watches).All(kind => values.Root(kind).Path is null)))
+        {
+            return Plan.Refused(system.IsWindows ? StillOnWindowsText : StillOnText);
         }
 
         return new Plan(values, [.. lines, .. notes], old, null);
@@ -390,12 +483,18 @@ internal sealed class PathsCommand
                 .Select(character => Misleads(character) ? "?" : character.ToString()));
     }
 
-    /// <summary>Makes a missing data folder (<c>0700</c>); one that is there stays as it is.</summary>
+    /// <summary>Makes a missing data folder (<c>0700</c>); one that is there stays as it is. On Windows one that isn't
+    /// private is refused.</summary>
     private static bool MakeFolder(string folder)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            return PrivateFolder.MakeOrCheck(folder);
+        }
+
         try
         {
-            if (!OperatingSystem.IsWindows() && !Directory.Exists(folder))
+            if (!Directory.Exists(folder))
             {
                 Directory.CreateDirectory(folder,
                     UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

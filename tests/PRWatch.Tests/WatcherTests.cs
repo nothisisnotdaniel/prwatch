@@ -22,7 +22,7 @@ public sealed class WatcherTests
 
     // --- AC-1: the process -----------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_RunsTheFirstPython3OnTheFixedPath_WithTheFixedArgvCwdStdinAndEnvironment()
     {
         Dictionary<string, string> variables = new(StringComparer.Ordinal)
@@ -57,7 +57,7 @@ public sealed class WatcherTests
         Assert.Null(rig.Status.Current.LastError);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_WithAReaderThatReturnsNothing_PassesOnOnlyThePath()
     {
         using WatcherRig rig = new(readVariable: name => name == "USER" ? null : "");
@@ -70,7 +70,7 @@ public sealed class WatcherTests
         Assert.Null(rig.Status.Current.LastError);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_WithoutAReader_PassesOnTheProcessHome()
     {
         using WatcherRig rig = new();
@@ -86,7 +86,7 @@ public sealed class WatcherTests
         Assert.Equal(PollRunner.FixedPath, env.GetProperty("PATH").GetString());
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_WithAPathWithoutPython3_RunsNothing_AndRecordsPythonMissing()
     {
         string empty = Path.Combine(Path.GetTempPath(), "prwatch-nopython-" + Guid.NewGuid().ToString("N"));
@@ -110,7 +110,7 @@ public sealed class WatcherTests
 
     // --- AC-2: failures --------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("exit", StatusError.PollFailed)]
     [InlineData("garbage", StatusError.PollOutputInvalid)]
     [InlineData("array", StatusError.PollOutputInvalid)]
@@ -163,7 +163,7 @@ public sealed class WatcherTests
         Assert.Equal(2, rig.Calls().Count);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_OverTheTimeout_IsKilledWithItsTree_AndGivesPollTimeout()
     {
         using WatcherRig rig = new(timeout: TimeSpan.FromSeconds(1));
@@ -180,7 +180,7 @@ public sealed class WatcherTests
         await WatcherRig.WaitFor(() => Task.FromResult(!WatcherRig.IsRunning(pid)), "the poll to exit");
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void PollTimeout_ComesFromTheConfig_WithADefaultOf120Seconds()
     {
         IConfiguration none = new ConfigurationBuilder().Build();
@@ -192,7 +192,7 @@ public sealed class WatcherTests
         Assert.Equal(TimeSpan.FromSeconds(1), PollRunner.FromConfiguration(one).Timeout);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Stderr_IsNeverStored()
     {
         using WatcherRig rig = new();
@@ -208,7 +208,7 @@ public sealed class WatcherTests
 
     // --- AC-3: stored PRs ------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_KeepsOnlyValidPrs_SortedAndCapped_WithCleanedText()
     {
         using WatcherRig rig = new();
@@ -277,7 +277,7 @@ public sealed class WatcherTests
         Assert.True(factory.Trusted);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_KeepsAtMost500Prs()
     {
         using WatcherRig rig = new();
@@ -289,7 +289,7 @@ public sealed class WatcherTests
         Assert.Equal(Enumerable.Range(1, 500), rig.Status.Current.Prs.Select(pr => pr.Number));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_ClearsPollErrors_ButKeepsOthers()
     {
         using WatcherRig rig = new();
@@ -306,7 +306,7 @@ public sealed class WatcherTests
         Assert.Equal(StatusError.SettingsUnreadable, rig.Status.Current.LastError?.Code);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_WithAnInvalidRoot_RunsNothing_AndRecordsPollFailed()
     {
         using WatcherRig rig = new();
@@ -320,7 +320,7 @@ public sealed class WatcherTests
 
     // --- AC-4: headSeenAt ------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task HeadSeenAt_IsTheFirstPollOfTheHead_KeptWhileTheHeadStays()
     {
         using WatcherRig rig = new();
@@ -343,7 +343,7 @@ public sealed class WatcherTests
         Assert.Equal(first.AddMinutes(6), rig.Status.Current.LastPoll);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task HeadSeenAt_SurvivesARestartOfTheHost()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-restart-" + Guid.NewGuid().ToString("N"));
@@ -379,7 +379,7 @@ public sealed class WatcherTests
 
     // --- AC-5: skipped ---------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Skipped_HoldsFixedCodes_AndJobActiveFromTheStateFiles()
     {
         using WatcherRig rig = new();
@@ -413,7 +413,7 @@ public sealed class WatcherTests
         Assert.DoesNotContain("something new", file, StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("spec", true)]
     [InlineData("build", true)]
     [InlineData("review", true)]
@@ -432,7 +432,7 @@ public sealed class WatcherTests
 
     // --- AC-6/7: the pick and the runner ---------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("trusted", true)]
     [InlineData("round-current", false)]
     [InlineData("round-stale", true)]
@@ -527,7 +527,7 @@ public sealed class WatcherTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Pick_TakesOnlyTheFirstEligiblePr_AndCallsTheRunnerOnce()
     {
         using WatcherRig rig = new();
@@ -544,7 +544,7 @@ public sealed class WatcherTests
         Assert.Equal(["claude/Alpha-5"], rig.Status.Current.Runs.Keys);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Runner_ReturningFalse_LeavesRunsAsTheyWere()
     {
         using WatcherRig rig = new();
@@ -560,7 +560,7 @@ public sealed class WatcherTests
         Assert.Null(rig.Status.Current.Pick);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Production_RegistersTheClaudeRunner_WhichStartsNothingWhileDisabled()
     {
         using PrWatchFactory factory = new();
@@ -576,7 +576,7 @@ public sealed class WatcherTests
 
     // --- job 425: requests in Choose ------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("none", "plain", true)]
     [InlineData("none", "round-current", false)]
     [InlineData("none", "untrusted", false)]
@@ -657,7 +657,7 @@ public sealed class WatcherTests
 
     // --- job 874: the brake hint changes no rule: a Merge tap still waits for the runs-per-hour brake ---
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void Choose_AMergeTapForTheHead_StillWaitsWhileTheRunsPerHourBrakeHolds()
     {
         DateTimeOffset now = FakeClock.DefaultNow;
@@ -691,7 +691,7 @@ public sealed class WatcherTests
 
     // state: what the runs and taps say about the PR's "review" request; condition: why the ordinary rules alone
     // would not pick it ("plain": trusted, auto-review on, no current round).
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("no-run", "plain", true)]
     [InlineData("no-run", "round-current", true)]
     [InlineData("no-run", "untrusted", true)]
@@ -794,7 +794,7 @@ public sealed class WatcherTests
         }
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void Choose_AUsedRequest_OnAPrTheOrdinaryRulesPick_HandsOnNoRequest()
     {
         // A used request always has a same-head run, which the ordinary rules skip, so a used request is never
@@ -823,7 +823,7 @@ public sealed class WatcherTests
         Assert.Equal(new ReviewPick("claude", "Alpha", 4, Sha, true, null), pick);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_ALeftoverRequestFile_StartsOneRunPerTap()
     {
         using WatcherRig rig = new();
@@ -865,7 +865,7 @@ public sealed class WatcherTests
         Assert.True(Assert.Single(rig.Status.Current.Prs).RequestUnused);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_ALeftoverRequestFile_StartsNoRunForANewHead_UntilTheUserTapsIt()
     {
         using WatcherRig rig = new();
@@ -896,7 +896,7 @@ public sealed class WatcherTests
             rig.Runner.Calls[1]);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_DropsTheTapsOfClosedPrs_ButKeepsThoseOfASkippedProject()
     {
         using WatcherRig rig = new();
@@ -917,7 +917,7 @@ public sealed class WatcherTests
         Assert.Equal(["claude/Alpha-1", "claude/Beta-3"], rig.Status.Current.Taps.Keys);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_AnUnusedRequest_ShowsRequestUnusedFalse_AndAPrWithoutARequestToo()
     {
         using WatcherRig rig = new();
@@ -932,7 +932,7 @@ public sealed class WatcherTests
         Assert.Equal([false, false], rig.Status.Current.Prs.Select(pr => pr.RequestUnused));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_AfterARestart_KeepsTheUsedRule_FromTheStoredRunAndTap()
     {
         using WatcherRig rig = new();
@@ -952,7 +952,7 @@ public sealed class WatcherTests
         Assert.True(Assert.Single(rig.Status.Current.Prs).RequestUnused);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_DropsTheTapsOfProjectsThatAreNotDiscovered()
     {
         using WatcherRig rig = new();
@@ -997,7 +997,7 @@ public sealed class WatcherTests
         Assert.False(rig.Runner.IsBusy);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task PollSoon_WakesTheLoopForOnePoll()
     {
         using PrWatchFactory factory = Host(out string root, out string calls, out string claude);
@@ -1014,7 +1014,7 @@ public sealed class WatcherTests
 
     // --- AC-8: the loop --------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Loop_WhenEnabledAtStart_PollsAtOnce_ThenEveryPollMinutes_ReadFresh()
     {
         using PrWatchFactory factory = Host(out string root, out string calls, out string claude);
@@ -1038,7 +1038,7 @@ public sealed class WatcherTests
         Assert.Equal(hash, TestFactoryRoot.Hash(root));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Loop_WhenTheClockPassesTheDeadlineBeforeTheTimerIsArmed_StillPollsAtOnce()
     {
         using PrWatchFactory factory = Host(out string root, out _, out string claude);
@@ -1058,7 +1058,7 @@ public sealed class WatcherTests
         Assert.Equal(1, Volatile.Read(ref moved));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Loop_WhenDisabled_RunsNothing_UntilEnabledThroughThePost()
     {
         using PrWatchFactory factory = Host(out string root, out string calls, out string claude);
@@ -1078,7 +1078,7 @@ public sealed class WatcherTests
         Assert.Equal(hash, TestFactoryRoot.Hash(root));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Loop_StoppingTheHost_KillsTheRunningPoll()
     {
         string folder = Path.Combine(Path.GetTempPath(), "prwatch-stop-" + Guid.NewGuid().ToString("N"));
@@ -1109,7 +1109,7 @@ public sealed class WatcherTests
 
     // --- Job 433: the projects setting filters the factory's own PRs -----------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ProjectsUnset_KeepsEveryProject_FactoryIncluded_AndPicksTheFirst()
     {
         using WatcherRig rig = new();
@@ -1124,7 +1124,7 @@ public sealed class WatcherTests
         Assert.Equal(("Alpha", 1), (pick.Project, pick.Number));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ProjectsUnset_PicksAFactoryPr_AndHandsItToTheRunner()
     {
         using WatcherRig rig = new();
@@ -1137,7 +1137,7 @@ public sealed class WatcherTests
         Assert.Equal("factory", rig.Status.Current.Pick?.Project);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(null)]
     [InlineData("review")]
     [InlineData("merge")]
@@ -1159,7 +1159,7 @@ public sealed class WatcherTests
         Assert.Equal([("Alpha", "no_remote")], status.Skipped.Select(skip => (skip.Project, skip.Reason)));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("[\"factory\"]")]
     [InlineData("[\"Alpha\",\"factory\"]")]
     public async Task ProjectsWithFactory_KeepsAndPicksFactoryPrs_AndLeavesOutOthers(string projects)
@@ -1176,7 +1176,7 @@ public sealed class WatcherTests
         Assert.Equal(("factory", 3), (pick.Project, pick.Number));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ProjectsWithoutFactory_KeepsItsStoredRuns()
     {
         using WatcherRig rig = new();
@@ -1190,7 +1190,7 @@ public sealed class WatcherTests
         Assert.Equal(["claude/Alpha-1", "claude/factory-1"], rig.Status.Current.Runs.Keys.Order(StringComparer.Ordinal));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void AllowedProjects_HasNoFactorySpecialCase()
     {
         string[] discovered = ["Alpha", "Beta", "factory"];
@@ -1200,7 +1200,7 @@ public sealed class WatcherTests
         Assert.Equal(["factory"], Watcher.AllowedProjects(discovered, ["factory"]));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("spec")]
     [InlineData("build")]
     [InlineData("review")]
@@ -1220,7 +1220,7 @@ public sealed class WatcherTests
         Assert.Empty(rig.Runner.Calls);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("done")]
     [InlineData("blocked")]
     public async Task ProjectsUnset_FactoryPrIsPickedWhenTheFactoryJobIsNotActive(string stage)
@@ -1236,7 +1236,7 @@ public sealed class WatcherTests
         Assert.Equal(("factory", 2, Sha), (pick.Project, pick.Number, pick.HeadSha));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ProjectsUnset_FactoryJobInBuildDoesNotHoldBackAnotherProject()
     {
         using WatcherRig rig = new();
@@ -1251,7 +1251,7 @@ public sealed class WatcherTests
         Assert.Equal(("Alpha", 1), (pick.Project, pick.Number));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ProjectsChangedBackToNull_WatchesAndPicksTheFactoryPrAgain()
     {
         using WatcherRig rig = new();
@@ -1269,7 +1269,7 @@ public sealed class WatcherTests
 
     // --- AC-9: loading status.json ---------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Load_KeepsOnlyValidRunKeys_AndAPollDropsUnknownProjects()
     {
         using WatcherRig rig = new(open: false);
@@ -1289,7 +1289,7 @@ public sealed class WatcherTests
         Assert.Equal(["claude/Alpha-1", "claude/factory-2"], rig.Status.Current.Runs.Keys);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("prs", "[{\"project\":\"Alpha\"}]")]
     [InlineData("prs", "{}")]
     [InlineData("skipped", "[{\"project\":\"Alpha\",\"reason\":\"gh is not installed\"}]")]
@@ -1312,7 +1312,7 @@ public sealed class WatcherTests
         Assert.Equal(["claude/Alpha-1"], status.Runs.Keys);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Load_KeepsValidPrsSkippedAndPick()
     {
         using WatcherRig rig = new();
@@ -1332,7 +1332,7 @@ public sealed class WatcherTests
 
     // --- token brake (item 5, AC-6) -------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Brake_RunsPerHourHolds_NoPickAndNoStart_UntilTheFirstPollAtUntil()
     {
         using WatcherRig rig = new();
@@ -1369,7 +1369,7 @@ public sealed class WatcherTests
         Assert.NotNull(rig.Status.Current.Pick);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Brake_IsWrittenOnEveryPoll_AndLiftsWhenTheStoredOneNoLongerHolds()
     {
         using WatcherRig rig = new();
@@ -1392,7 +1392,7 @@ public sealed class WatcherTests
 
     // --- job 426: stage, tests and mergeable ---------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("\"review\"", "review")]
     [InlineData("\"merged\"", "merged")]
     [InlineData("\"closed\"", "closed")]
@@ -1413,7 +1413,7 @@ public sealed class WatcherTests
         Assert.Equal(expected, Assert.Single(rig.Status.Current.Prs).Stage);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("\"pass\"", "pass", "true", true)]
     [InlineData("\"fail\"", "fail", "false", false)]
     [InlineData("\"none\"", "none", "null", null)]
@@ -1437,7 +1437,7 @@ public sealed class WatcherTests
         Assert.Equal(expectedMergeable, stored.Mergeable);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_RoundWithoutTestsOrMergeableKeys_StoresNull()
     {
         using WatcherRig rig = new();
@@ -1456,7 +1456,7 @@ public sealed class WatcherTests
         Assert.Null(stored.Round.Mergeable);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_StoredStageTestsAndMergeable_SurviveARestart()
     {
         using WatcherRig rig = new();
@@ -1477,7 +1477,7 @@ public sealed class WatcherTests
 
     private const string UuidJob = "552-pr-job-labels.331ca0a7492d496a9c7ae9616c6a52e9";
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("\"123-demo-job\"", "123-demo-job")]
     [InlineData("\"" + UuidJob + "\"", UuidJob)]
     [InlineData("\"100-a-b-c-d-e\"", "100-a-b-c-d-e")]
@@ -1521,7 +1521,7 @@ public sealed class WatcherTests
         Assert.Equal(PrRules.IsJobId(expected), expected is not null);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{\"reused\":true}", true, new string[0])]
     [InlineData("{\"reused\":true,\"reasons\":[\"x\"]}", true, new string[0])]
     [InlineData("{\"reused\":false,\"reasons\":[]}", false, new string[0])]
@@ -1546,7 +1546,7 @@ public sealed class WatcherTests
         Assert.Equal(reasons, reuse.Reasons);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_SanitizesAndCapsEachReuseReason()
     {
         using WatcherRig rig = new();
@@ -1571,7 +1571,7 @@ public sealed class WatcherTests
     // --- job 572: a polled round's nits and nitsOnly ----------------------------------------------------
 
     // clean, nits (JSON or <missing>), nitsOnly (JSON or <missing>) → stored NitsOnly, stored Nits
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(false, "1", "true", true, 1)]
     [InlineData(false, "4", "true", true, 4)]
     [InlineData(false, "20", "true", true, 20)]
@@ -1618,7 +1618,7 @@ public sealed class WatcherTests
         Assert.Equal(expectedOnly, PrRules.IsNitsOnly(stored));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_RoundBuilderNits_AreReadAsNitOnly()
     {
         using WatcherRig rig = new();
@@ -1635,7 +1635,7 @@ public sealed class WatcherTests
     // --- job 576: a polled round's lowNitsOnly --------------------------------------------------------
 
     // clean, nits, nitsOnly, lowNitsOnly (JSON or <missing>) → stored LowNitsOnly
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData(false, "2", "true", "true", true)]
     [InlineData(false, "1", "true", "true", true)]
     [InlineData(false, "20", "true", "true", true)]
@@ -1676,7 +1676,7 @@ public sealed class WatcherTests
         Assert.Equal(expected, PrRules.IsLowNitsOnly(stored));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_CurrentLowNitRound_OfATrustedPr_WithAutoMergeOn_StartsNoRun()
     {
         using WatcherRig rig = new();
@@ -1694,7 +1694,7 @@ public sealed class WatcherTests
         Assert.Null(rig.Status.Current.Pick);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Brake_RunsPerHour_StillHoldsADueTrustedPr_WithLowNitAutoMergeOn()
     {
         using WatcherRig rig = new();
@@ -1713,7 +1713,7 @@ public sealed class WatcherTests
         Assert.Null(rig.Status.Current.Pick);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("null")]
     [InlineData("<missing>")]
     [InlineData("true")]
@@ -1748,7 +1748,7 @@ public sealed class WatcherTests
         Assert.Null(stored.Reuse);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{\"job\":\"123-demo-job\",\"command\":\"/factory rework 123-demo-job --from-pr\"}", true)]
     [InlineData("{\"job\":\"" + UuidJob + "\",\"command\":\"/factory rework " + UuidJob + " --from-pr\"}", true)]
     [InlineData("null", false)]
@@ -1790,7 +1790,7 @@ public sealed class WatcherTests
         Assert.Equal("PR 1", stored.Title);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("true", true)]
     [InlineData("false", false)]
     [InlineData("null", false)]
@@ -1813,7 +1813,7 @@ public sealed class WatcherTests
         Assert.Equal(expected, Assert.Single(rig.Status.Current.Prs).Release);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_ReadsJobPy555sExactShapes()
     {
         using WatcherRig rig = new();
@@ -1863,7 +1863,7 @@ public sealed class WatcherTests
         Assert.Null(prs[2].Rework);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Pick_CarriesTheValidPolledJob_ToTheRunner()
     {
         using WatcherRig rig = new();
@@ -1876,7 +1876,7 @@ public sealed class WatcherTests
         Assert.Equal("123-demo-job", Assert.Single(rig.Runner.Calls).Job);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Pick_WithAnInvalidJob_CarriesNoJob()
     {
         using WatcherRig rig = new();
@@ -1891,7 +1891,7 @@ public sealed class WatcherTests
 
     /// <summary>The same polls with and without <c>job</c>, <c>release</c>, <c>rework</c> and <c>reuse</c> make the
     /// same picks and runs (only the pick's <c>Job</c> and <c>Release</c> differ).</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task NewFields_ChangeNoPickOrRun()
     {
         IReadOnlyList<ReviewPick> plain = await PicksOverPolls(withFields: false);
@@ -1904,7 +1904,7 @@ public sealed class WatcherTests
             pick => Assert.Equal("123-demo-job", pick.Job));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public void Choose_IsTheSameWithAndWithoutTheNewFields()
     {
         DateTimeOffset now = FakeClock.DefaultNow;
@@ -1947,7 +1947,7 @@ public sealed class WatcherTests
 
     // --- job 560: a release PR is reviewed and merges only on a tap -------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("Alpha", "main", null, false, true)]
     [InlineData("Alpha", "main", "false", false, true)]
     [InlineData("Alpha", "main", "true", false, true)]
@@ -1989,7 +1989,7 @@ public sealed class WatcherTests
 
     /// <summary>Job 600: a trusted <c>factory</c> PR into <c>develop</c> without a <c>release</c> field is no
     /// release and no refused base, and starts exactly one review run with the factory's review command.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_FactoryPrIntoDevelop_IsReviewed()
     {
         using WatcherRig rig = new();
@@ -2011,7 +2011,7 @@ public sealed class WatcherTests
         Assert.Equal("/factory pr --headless --project factory 7", ClaudeArgs.Prompt(pick.Project, pick.Number));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_TrustedReleasePr_IsStartedUnderTheQuietRoundAndAutoReviewRules()
     {
         using WatcherRig rig = new();
@@ -2040,7 +2040,7 @@ public sealed class WatcherTests
         Assert.Single(rig.Runner.Calls);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task Poll_TrustedReleasePr_WithAutoReviewOff_StartsNothing()
     {
         using WatcherRig rig = new();
@@ -2201,7 +2201,7 @@ public sealed class WatcherTests
 
     private const string PrRow = "{\"Alpha\":{\"merge\":\"pr\",\"note\":\"marker-598-planted\"}}";
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("spec")]
     [InlineData("build")]
     [InlineData("review")]
@@ -2228,7 +2228,7 @@ public sealed class WatcherTests
         Assert.DoesNotContain("marker-598", File.ReadAllText(rig.Status.Path), StringComparison.Ordinal);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("local")]
     [InlineData("no-row")]
     [InlineData("no-merge-key")]
@@ -2344,7 +2344,7 @@ public sealed class WatcherTests
         Assert.DoesNotContain(rig.Runner.Calls, call => call.Root == "game");
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("base-main", null)]
     [InlineData("release-true", null)]
     [InlineData("base-main", "review")]
@@ -2381,7 +2381,7 @@ public sealed class WatcherTests
         Assert.Equal(("Alpha", 1, true, request), (call.Project, call.Number, call.Release, call.Request));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task PrProject_TurnedLocalDuringTheCheck_DoesNotStart()
     {
         using WatcherRig rig = new();
@@ -2401,7 +2401,7 @@ public sealed class WatcherTests
         Assert.Null(rig.Status.Current.Pick);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task PrRow_OfTheClaudeRoot_DoesNotLiftTheSkipOfTheGameRoot()
     {
         using WatcherRig rig = new();

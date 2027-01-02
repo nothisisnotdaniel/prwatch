@@ -1,12 +1,19 @@
 """Compares two PRWatch release tarballs member by member, without extracting anything.
 
-Usage: python3 -I .github/scripts/compare-release.py <built.tar.gz> <downloaded.tar.gz>
+Usage: python3 -I .github/scripts/compare-release.py [--signed] <built.tar.gz> <downloaded.tar.gz>
 
 Exits 0 only when both archives hold the same member names under one top folder, each a regular file or a
 directory, with the same type, the same mode (permission, setuid, setgid and sticky bits: mode & 0o7777, so file
 type bits above them are ignored) and the same bytes. The one exception is PRWatch.staticwebassets.endpoints.json
 in the top folder: its two JSON documents must be equal once every ResponseHeaders entry named Last-Modified has
 its value replaced, and each replaced value must be an HTTP date.
+
+With --signed the downloaded build was signed again after the publish, so PRWatch, PRWatch.Worker, createdump and
+*.dylib in the top folder may differ in their signature, and only there. Each must be a 64-bit thin Mach-O file on
+both sides, with one LC_CODE_SIGNATURE and one __LINKEDIT segment, both ending at the end of the file. The signature
+must start at the same offset; its bytes, its size in LC_CODE_SIGNATURE and the file and vm size of __LINKEDIT may
+differ. Every other byte must be the same. What the signature itself says is not checked here
+(verify-signature.sh does that).
 
 Exits 1 with one fixed line on stderr (naming the member, escaped, never its contents) on any difference, on a
 symlink, hard link, device or other member type, on an absolute name, a ".." or "." component, a name outside the
@@ -18,6 +25,7 @@ trusted, so the script only reads them: no extraction, no link is followed.
 
 import json
 import re
+import struct
 import sys
 import tarfile
 import zlib
@@ -34,6 +42,14 @@ MODE_BITS = 0o7777
 # Never shipped, on a file or a directory: setuid 0o4000, setgid 0o2000, sticky 0o1000, group-write 0o020 and
 # other-write 0o002.
 UNSAFE_BITS = 0o7022
+# --signed: the files the release workflow signs, besides *.dylib, all in the top folder.
+SIGNED = ("PRWatch", "PRWatch.Worker", "createdump")
+MAX_MACHO = 256 << 20
+MACHO_64 = 0xFEEDFACF
+LC_SEGMENT_64 = 0x19
+LC_CODE_SIGNATURE = 0x1D
+# The page size of arm64: codesign rounds the vm size of __LINKEDIT up to it.
+PAGE = 1 << 14
 
 
 class Mismatch(Exception):
@@ -144,7 +160,86 @@ def normalised(stream, name, label):
         raise Mismatch(f"{label} has an endpoints file that is too deep: {shown(name)}") from None
 
 
-def compare(built_path, downloaded_path):
+def unsigned(stream, name, label):
+    """The bytes of a Mach-O file before its signature, the three sizes that signing changes set to zero."""
+
+    def malformed(what):
+        return Mismatch(f"{label} has a Mach-O file with {what}: {shown(name)}")
+
+    data = stream.read(MAX_MACHO + 1)
+    if len(data) > MAX_MACHO:
+        raise Mismatch(f"{label} has a Mach-O file that is too large: {shown(name)}")
+    if len(data) < 32 or struct.unpack_from("<I", data)[0] != MACHO_64:
+        raise Mismatch(f"{label} has a file that is not a 64-bit thin Mach-O: {shown(name)}")
+    count, size = struct.unpack_from("<II", data, 16)
+    end = 32 + size
+    if end > len(data):
+        raise malformed("malformed load commands")
+    signature = None
+    linkedit = None
+    at = 32
+    for _ in range(count):
+        if end - at < 8:
+            raise malformed("malformed load commands")
+        command, length = struct.unpack_from("<II", data, at)
+        if length < 8 or length % 8 or length > end - at:
+            raise malformed("malformed load commands")
+        if command == LC_CODE_SIGNATURE:
+            if signature is not None:
+                raise malformed("two LC_CODE_SIGNATURE commands")
+            if length != 16:
+                raise malformed("malformed load commands")
+            signature = at
+        elif command == LC_SEGMENT_64:
+            if length < 72:
+                raise malformed("malformed load commands")
+            if data[at + 8:at + 24].rstrip(b"\0") == b"__LINKEDIT":
+                if linkedit is not None:
+                    raise malformed("two __LINKEDIT segments")
+                linkedit = at
+        at += length
+    if at != end:
+        raise malformed("malformed load commands")
+    if signature is None:
+        raise malformed("no LC_CODE_SIGNATURE command")
+    if linkedit is None:
+        raise malformed("no __LINKEDIT segment")
+
+    start, signature_size = struct.unpack_from("<II", data, signature + 8)
+    vm_size, file_start, file_size = struct.unpack_from("<QQQ", data, linkedit + 32)
+    if start + signature_size != len(data):
+        raise malformed("a signature that does not end at the end of the file")
+    if file_start + file_size != len(data):
+        raise malformed("a __LINKEDIT segment that does not end at the end of the file")
+    if start < end or start < file_start:
+        raise malformed("a signature outside __LINKEDIT")
+    if not file_size <= vm_size < file_size + PAGE:
+        raise malformed("a wrong vm size of __LINKEDIT")
+
+    kept = bytearray(data[:start])
+    kept[signature + 12:signature + 16] = bytes(4)
+    kept[linkedit + 32:linkedit + 40] = bytes(8)
+    kept[linkedit + 48:linkedit + 56] = bytes(8)
+    return kept
+
+
+def same_unsigned(left, right, name):
+    """Fails unless both Mach-O files are the same outside their signature."""
+    built = unsigned(left, name, "built")
+    downloaded = unsigned(right, name, "downloaded")
+    if len(built) != len(downloaded):
+        raise Mismatch(f"signature offset differs: {shown(name)}")
+    if built != downloaded:
+        raise Mismatch(f"file bytes differ outside the signature: {shown(name)}")
+
+
+def is_signed(name):
+    """True for a member that the release workflow signs."""
+    parts = name.split("/")
+    return len(parts) == 2 and (parts[1] in SIGNED or parts[1].endswith(".dylib"))
+
+
+def compare(built_path, downloaded_path, signed=False):
     archives = []
     try:
         for path, label in ((built_path, "built"), (downloaded_path, "downloaded")):
@@ -185,6 +280,8 @@ def compare(built_path, downloaded_path):
                 if name == endpoints:
                     if normalised(left_stream, name, "built") != normalised(right_stream, name, "downloaded"):
                         raise Mismatch(f"endpoints file differs outside Last-Modified: {shown(name)}")
+                elif signed and is_signed(name):
+                    same_unsigned(left_stream, right_stream, name)
                 elif not same_bytes(left_stream, right_stream):
                     raise Mismatch(f"file bytes differ: {shown(name)}")
             except (tarfile.TarError, OSError, EOFError, zlib.error):
@@ -195,11 +292,13 @@ def compare(built_path, downloaded_path):
 
 
 def main(argv):
-    if len(argv) != 3:
-        print("usage: compare-release.py <built.tar.gz> <downloaded.tar.gz>", file=sys.stderr)
+    signed = argv[1:2] == ["--signed"]
+    paths = argv[2:] if signed else argv[1:]
+    if len(paths) != 2:
+        print("usage: compare-release.py [--signed] <built.tar.gz> <downloaded.tar.gz>", file=sys.stderr)
         return 2
     try:
-        compare(argv[1], argv[2])
+        compare(paths[0], paths[1], signed)
     except Mismatch as error:
         print(str(error), file=sys.stderr)
         return 1

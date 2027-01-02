@@ -6,7 +6,7 @@ namespace PRWatch.Tests;
 /// <see cref="FakeRepositoryCheck"/> and, where nothing may start, the real runner's files.</summary>
 public sealed class WatcherCheckTests
 {
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("unreachable", null)]
     [InlineData("timeout", null)]
     [InlineData("unreachable", "review")]
@@ -50,7 +50,7 @@ public sealed class WatcherCheckTests
         Assert.Equal("{\"kept\":true}", File.ReadAllText(requestFile));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task FailedCheck_GoesOnWithTheNextProject_AndChecksAProjectOnlyOncePerPoll()
     {
         using WatcherRig rig = new();
@@ -64,7 +64,7 @@ public sealed class WatcherCheckTests
         Assert.Equal(["unreachable", null, null], rig.Status.Current.Prs.Select(pr => pr.Waiting));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task EveryCheckFailing_ChecksEachProjectOnce_AndStartsNothing()
     {
         using WatcherRig rig = new();
@@ -79,7 +79,7 @@ public sealed class WatcherCheckTests
         Assert.Equal(["unreachable", null, "timeout", null], rig.Status.Current.Prs.Select(pr => pr.Waiting));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("busy")]
     [InlineData("brake")]
     [InlineData("login")]
@@ -99,7 +99,7 @@ public sealed class WatcherCheckTests
         Assert.Null(Assert.Single(rig.Status.Current.Prs).Waiting);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("disabled")]
     [InlineData("project-removed")]
     [InlineData("root-unset")]
@@ -132,7 +132,7 @@ public sealed class WatcherCheckTests
         Assert.All(rig.Status.Current.Prs, pr => Assert.Null(pr.Waiting));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task AfterAPassedCheck_ThePrStarts_WithTheRequestTappedDuringTheCheck()
     {
         using WatcherRig rig = new();
@@ -148,7 +148,7 @@ public sealed class WatcherCheckTests
         Assert.Equal("review", Assert.Single(rig.Runner.Calls).Request);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task CancelledDuringACheck_StartsNothing()
     {
         using WatcherRig rig = new();
@@ -165,7 +165,7 @@ public sealed class WatcherCheckTests
         Assert.Null(Assert.Single(rig.Status.Current.Prs).Waiting);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("same", "unreachable")]
     [InlineData("new-head", null)]
     [InlineData("round-current", null)]

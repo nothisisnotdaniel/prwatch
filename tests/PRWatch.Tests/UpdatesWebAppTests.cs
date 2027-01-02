@@ -278,23 +278,22 @@ public sealed partial class UpdatesWebAppTests
 
     private const string RefreshGuard = "if (!hasToken() || tokenViewShown()) {";
 
-    /// <summary>The checks on the <c>refresh()</c> body, compared without whitespace: the token guard twice,
-    /// <c>loadUpdateResult()</c> after the <c>Promise.all</c> line and after the second guard, and no settings
-    /// load.</summary>
+    /// <summary>The checks on the <c>refresh()</c> body, compared without whitespace: the token guard before and after the
+    /// connection is asked for, then the machines, <c>loadUpdateResult()</c> and <c>loadAllDevices()</c> side
+    /// by side, and no load of the update settings.</summary>
     private static void AssertRefreshChecks(string refreshBody)
     {
         string body = Squash(refreshBody);
         string guard = Squash(RefreshGuard);
-        string all = Squash("const results = await Promise.all([loadLimits(), loadStatus(), loadPrs()]);");
+        string all = Squash("await Promise.all([...machines.map(loadAndRelist), loadUpdateResult(), loadAllDevices()]);");
 
         Assert.Equal(2, Regex.Count(body, Regex.Escape(guard)));
         int first = body.IndexOf(guard, StringComparison.Ordinal);
         int second = body.IndexOf(guard, first + guard.Length, StringComparison.Ordinal);
-        int promise = body.IndexOf(all, StringComparison.Ordinal);
-        int result = body.IndexOf("loadUpdateResult()", StringComparison.Ordinal);
-        Assert.True(promise > first, "the Promise.all line after the first token guard");
-        Assert.True(second > promise, "the second token guard after the Promise.all line");
-        Assert.True(result > second, "loadUpdateResult() after the Promise.all line and the second token guard");
+        int connection = body.IndexOf("awaitloadConnection();", StringComparison.Ordinal);
+        Assert.True(connection > first, "loadConnection() after the first token guard");
+        Assert.True(second > connection, "the second token guard after loadConnection()");
+        Assert.True(body.IndexOf(all, StringComparison.Ordinal) > second, "the loads after the second token guard");
         Assert.DoesNotContain("loadUpdateSettings()", body, StringComparison.Ordinal);
         Assert.DoesNotContain("loadUpdates()", body, StringComparison.Ordinal);
     }
@@ -323,8 +322,9 @@ public sealed partial class UpdatesWebAppTests
             Assert.Contains("role=\"status\"", StartTag(html, id), StringComparison.Ordinal);
         }
 
-        // 28 is the role="alert" count on the page before job 905; a new alert region on the page changes it.
-        Assert.Equal(28, Regex.Count(html, "role=\"alert\""));
+        // 28 is the role="alert" count on the page before job 905, and job 1090 adds machines-error and paired-error,
+        // and job 1113 device-error; a new alert region on the page changes it.
+        Assert.Equal(31, Regex.Count(html, "role=\"alert\""));
         foreach (string id in new[] { "updates-error", "auto-update-error", "update-channel-error",
             "update-interval-error", "settings-error" })
         {

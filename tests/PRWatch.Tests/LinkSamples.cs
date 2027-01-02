@@ -28,6 +28,54 @@ internal static class LinkSamples
                 new LedgerEntry { StartedAt = At(3), EndedAt = At(4), CostUsd = 1.5 },
             ],
             Roots = Roots(),
+            ReviewsUnavailable = true,
+            Devices = Devices(),
+            FaceId = true,
+            WaitingSetup = WaitingSetup(),
+        };
+    }
+
+    public static DeviceState Devices()
+    {
+        return new DeviceState
+        {
+            Address = "https://mac.example.ts.net:8443",
+            Unreadable = true,
+            Devices = [new DeviceInfo { Name = "iPhone", RegisteredAt = At(5), Current = true }],
+            RequestExpiresAt = At(6),
+        };
+    }
+
+    public static DeviceChallenge Challenge()
+    {
+        return new DeviceChallenge
+        {
+            Challenge = "AAEC",
+            Address = "https://mac.example.ts.net:8443",
+            Host = "mac.example.ts.net",
+            Machine = "studio",
+            Registered = ["AwQF"],
+        };
+    }
+
+    public static TapChallenge TapChallenge()
+    {
+        return new TapChallenge
+        {
+            Challenge = "AAEC",
+            Address = "https://mac.example.ts.net:8443",
+            Machine = new Guid("00112233-4455-6677-8899-aabbccddeeff"),
+            Credentials = ["AwQF"],
+        };
+    }
+
+    public static WaitingSetup WaitingSetup()
+    {
+        return new WaitingSetup
+        {
+            Address = "https://mac.example.ts.net:8443",
+            Machine = new Guid("00112233-4455-6677-8899-aabbccddeeff"),
+            Credentials = ["AwQF"],
         };
     }
 
@@ -80,6 +128,9 @@ internal static class LinkSamples
             BrakeSevenDayUsd = 26.1,
             BrakeRunsPerHour = 4,
             ClaudePath = "/bin/claude",
+            PythonPath = "/bin/python",
+            GitPath = "/bin/git",
+            GhPath = "/bin/gh",
         };
     }
 

@@ -14,8 +14,13 @@ internal static class PrsView
     /// failed, was or will be retried, and its reason; from <c>runs[&lt;kind&gt;/&lt;project&gt;-&lt;n&gt;]</c>, only
     /// for a valid key), the taps of <see cref="PrActions.For"/> and <c>brakeWait</c> (<see cref="BrakeWait"/>). A PR
     /// of a kind whose argv is not pinned (none of the table today) waits with the fixed code <see
-    /// cref="PrWaiting.RootNotReady"/>. A run of no listed PR never appears.</summary>
-    public static JsonObject Build(Status status, Settings settings)
+    /// cref="PrWaiting.RootNotReady"/>. A run of no listed PR never appears. With
+    /// <paramref name="reviewsUnavailable"/> (a worker on Windows) no PR merges on its own, and the answer also has
+    /// <c>reviewsUnavailable</c>, for the page's line and its buttons, and <c>gameUnavailable</c>, true when the settings
+    /// name a Game Factory root. <c>faceId</c> says whether a tap needs Face ID (<paramref name="faceId"/>),
+    /// <c>settingsFaceId</c> whether a settings change does (<paramref name="settingsFaceId"/>).</summary>
+    public static JsonObject Build(Status status, Settings settings, bool reviewsUnavailable = false,
+        bool faceId = false, bool settingsFaceId = false)
     {
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(settings);
@@ -86,14 +91,21 @@ internal static class PrsView
                         ["willRetry"] = RunJudge.IsRetry(pr, run, settings),
                         ["reason"] = RunJudge.IsFailed(pr, run) ? run.Reason : null,
                     },
-                ["mergesAlone"] = PrRules.MergesAlone(pr, settings),
+                ["mergesAlone"] = !reviewsUnavailable && PrRules.MergesAlone(pr, settings),
                 ["actions"] = new JsonArray([.. PrActions.For(pr, settings, run)
                     .Select(action => (JsonNode?)JsonValue.Create(action))]),
                 ["brakeWait"] = BrakeWait(status, pr),
             });
         }
 
-        return new JsonObject { ["prs"] = prs };
+        JsonObject view = new() { ["prs"] = prs, ["faceId"] = faceId, ["settingsFaceId"] = settingsFaceId };
+        if (reviewsUnavailable)
+        {
+            view["reviewsUnavailable"] = true;
+            view["gameUnavailable"] = settings.Root(RootKinds.Game).Path is not null;
+        }
+
+        return view;
     }
 
     /// <summary>The row's brake hint: <c>{"action":"review|merge|cancel","until":&lt;brake.until or null&gt;}</c> while

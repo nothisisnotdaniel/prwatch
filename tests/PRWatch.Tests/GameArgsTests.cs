@@ -38,7 +38,7 @@ public sealed class GameArgsTests
 
     // --- AC-1 ------------------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void IsReady_IsTrueForBothKindsOfTheTable_AndFalseForAnyOtherText()
     {
         Assert.True(RootKinds.IsReady("game"));
@@ -51,7 +51,7 @@ public sealed class GameArgsTests
 
     // --- AC-2 ------------------------------------------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Argv_IsTheGameArgv_ElementByElement_WithTheMergeDenyRule()
     {
         string[] expected =
@@ -66,7 +66,7 @@ public sealed class GameArgsTests
         Assert.Equal(expected, GameArgs.Argv("/x/claude", "Kessa", 1, "sonnet", 2, "D", mayMerge: false));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Argv_ThatMayMerge_LeavesOutOnlyTheMergeDenyRule()
     {
         string[] expected =
@@ -81,7 +81,7 @@ public sealed class GameArgsTests
         Assert.Equal(expected, GameArgs.Argv("/x/claude", "Kessa", 1, "sonnet", 2, "D", mayMerge: true));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Headless_IsTheLiteral_AndKeepsEveryOtherSentenceOfTheClaudeText()
     {
         Assert.Equal(Headless, GameArgs.Headless);
@@ -89,7 +89,7 @@ public sealed class GameArgsTests
         Assert.Equal(ClaudeArgs.Headless, GameArgs.Headless.Replace(added, "", StringComparison.Ordinal));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void AllowedAndDisallowedTools_AreTheLiterals()
     {
         Assert.Equal(AllowedKessa1, GameArgs.AllowedTools("Kessa", 1));
@@ -100,7 +100,7 @@ public sealed class GameArgsTests
 
     // --- AC-3 ------------------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("a/b")]
     [InlineData("..")]
     [InlineData("")]
@@ -111,13 +111,13 @@ public sealed class GameArgsTests
         Assert.Throws<ArgumentException>(() => GameArgs.Argv("/x/claude", repo, 1, "sonnet", 2, "D", false));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void AllowedTools_ThrowsForNumberZero()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => GameArgs.AllowedTools("Kessa", 0));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("-x")]
     [InlineData("")]
     [InlineData("so net")]
@@ -128,7 +128,7 @@ public sealed class GameArgsTests
         Assert.Throws<ArgumentException>(() => GameArgs.Argv("/x/claude", "Kessa", 1, model, 2, "D", false));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(false)]
     [InlineData(true)]
     public void Argv_NeverHoldsAClaudeRule_AGoRule_AJobRule_OrAForbiddenFlag(bool mayMerge)
@@ -145,7 +145,7 @@ public sealed class GameArgsTests
 
     // --- round 2: the merge deny rule covers every form of pr merge the allow rule lets through ----
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("python3 factory/tools/job.py pr merge --project Kessa 1")]
     [InlineData("python3 factory/tools/job.py pr merge --project Kessa 1 --go 1:" + WatcherRig.ShaA)]
     [InlineData("python3 factory/tools/job.py pr \"merge\" --project Kessa 1")]
@@ -162,7 +162,7 @@ public sealed class GameArgsTests
 
     /// <summary>The game skill's other <c>job.py pr</c> commands (GameFactory <c>main</c>,
     /// <c>.claude/skills/game/</c>) stay allowed and are not denied.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("python3 factory/tools/job.py pr poll")]
     [InlineData("python3 factory/tools/job.py pr sync --project Kessa")]
     [InlineData("python3 factory/tools/job.py pr fetch --project Kessa 1")]
@@ -195,7 +195,7 @@ public sealed class GameArgsTests
 
     // --- round 2: a merge request lifts the deny only with a Merge tap for the pick's head --------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void IsMergeTapForHead_NeedsAMergeRequest_AndAMergeTapOfTheSameRootAndHead()
     {
         ReviewPick pick = new("game", "Kessa", 1, WatcherRig.ShaA, true, "merge");
@@ -213,7 +213,7 @@ public sealed class GameArgsTests
     // --- the runner builds the argv by kind ------------------------------------------------------
 
     /// <summary>Job 1078: only a review gets the sentence about the earlier rounds, for both kinds.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("claude", null, true)]
     [InlineData("claude", "review", true)]
     [InlineData("claude", "merge", false)]
@@ -234,7 +234,7 @@ public sealed class GameArgsTests
         Assert.Equal(plain.Select((item, index) => index == prompt ? expected : item), argv);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void BuildArgv_TakesEachKindsOwnArgv_AndNoneForAnyOtherKind()
     {
         ReviewPick claude = new("claude", "Kessa", 1, WatcherRig.ShaA, true, null);

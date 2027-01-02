@@ -14,8 +14,8 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - **Two programs:** the page server `PRWatch` (page, routes, port) starts the worker `PRWatch.Worker` (polls, checks,
   runs, settings, status; no port). "PRWatch" below means both unless a line names one; the rules on roots, requests,
   runs, the check, the brake and the data files bind the worker, those on access and shown text the page server, and
-  the secrets rule both. With `--RemoteWorkers true` the page server starts no worker and serves one on another machine.
-  See `docs/worker-link.md` and `docs/remote-worker.md`.
+  the secrets rule both. With `--RemoteWorkers true` the page server starts no worker and serves those on other
+  machines. See `docs/worker-link.md`, `docs/remote-worker.md` and `docs/several-workers.md`.
 - **Stack:** .NET 10 ASP.NET Core minimal API on the **RoomKit core only** (the `RoomKit` NuGet package from the
   `nothisisnotdaniel/roomkit` repo, restored from GitHub Packages, source `github` =
   `https://nuget.pkg.github.com/nothisisnotdaniel/index.json` in `nuget.config`, which maps only `RoomKit` there and
@@ -29,10 +29,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   one, with `--Port`), `ReleaseRepository` `nothisisnotdaniel/prwatch` (the GitHub repo is still to be created, see
   the backlog).
 - **Test command:** `dotnet test` (from `PRWatch/`; `dotnet build` must stay at 0 warnings). Tests never read the
-  real factory root, never start a real `claude`, `gh` or `git` against the network and never open a real port (the two
-  exceptions start real programs on a free port of `127.0.0.1`: `TwoProgramsTests`, with stand-in tools, and
-  `RemoteWorkerHttpsTests`): they build a temporary factory root with a fake `factory/tools/job.py` and a fake `claude` script on a test
-  `PATH`, and host the app in memory. The in-memory harness is `tests/PRWatch.Tests/PrWatchFactory.cs` (own temp
+  real factory root, never start a real `claude`, `gh` or `git` against the network and never open a real port (the four
+  exceptions use a free port of `127.0.0.1`: `TwoProgramsTests`, with stand-in tools, its Windows sibling
+  `WindowsTwoProgramsTests` and `RemoteWorkerHttpsTests`, which start real programs, and `LinkNumberTests`, whose dial
+  on one machine opens a listener): they build a temporary factory root with a fake
+  `factory/tools/job.py` and a fake `claude` script on a test `PATH`, and host the app in memory. The in-memory harness is `tests/PRWatch.Tests/PrWatchFactory.cs` (own temp
   folder, `--TokenFile=<temp>/PRWatch/access-token`, `--environment=Production`, `Host: 127.0.0.1:8101`).
   Before the first `dotnet build` or `dotnet test` on a Mac (and after a RoomKit version bump), run
   `scripts/restore.sh` once (README "RoomKit"). It reads a classic PAT with only `read:packages` from the keychain
@@ -42,10 +43,12 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   is never committed (no `packageSourceCredentials` in `nuget.config`) and never exported globally: a shell
   profile export would hand it to every process, including `/factory pr` test runs of untrusted PR code. CI uses
   `GITHUB_TOKEN` only on the `Restore` steps (jobs with just `contents: read` and `packages: read`); the next step,
-  "Check the RoomKit package", reads the version pinned in `src/PRWatch/PRWatch.csproj` (`Version="[x.y.z]"`), checks the restored
-  `roomkit.<v>.nupkg` against `roomkit.sha256` and its build-provenance attestation from roomkit's `release.yml` on
-  `refs/heads/main` (a merged pull request, GitHub-hosted runner) before any build. A RoomKit version bump changes both
-  csprojs that pin it (page server and worker) and `roomkit.sha256` in the same commit.
+  "Check the RoomKit package", runs `.github/scripts/check-roomkit.sh`, the one copy of the check for all eight jobs
+  that restore (`RoomKitCheckStepTests`): it reads the version pinned in `src/PRWatch/PRWatch.csproj`
+  (`Version="[x.y.z]"`), checks the restored `roomkit.<v>.nupkg` against `roomkit.sha256` and its build-provenance
+  attestation from roomkit's `release.yml` on `refs/heads/main` (a merged pull request, GitHub-hosted runner) before any
+  build. A RoomKit version bump changes both csprojs that pin it (page server and worker) and
+  `roomkit.sha256` in the same commit.
 - **Access:** as RoomKit gives it: loopback only (`127.0.0.1:8101`, another port only with `--Port` in a `dev` build),
   `HostCheck`, the bearer token on every `/api/` path (token in `~/Library/Application Support/PRWatch/access-token`),
   reached from the iPhone through `tailscale serve` (`--TailnetHost`). `/api/worker` is the worker's alone: it refuses
@@ -64,7 +67,9 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 
     - The settings hold at most one path per kind. They name the kind, never a command, a flag or a tool list.
     - The roots' paths and the `claude` program change only with the command `paths` on the worker's machine, never from a
-      page; a page server on another machine may only switch PRWatch off ([Folder paths](docs/settings-paths.md)).
+      page ([Folder paths](docs/settings-paths.md)). Once a device was registered on the machine, every settings change
+      needs a Face ID signature that the worker checks, only "Turn all off" doesn't until #157; before it a page server
+      on another machine may only switch PRWatch off ([Face ID](docs/face-id-devices.md)).
       Every root is validated as `factoryRoot` was (path, projects and mode against that root's own folder); an
       unknown kind or an invalid root starts nothing.
     - PRs, status, picks, requests and taps are keyed by kind and project (both roots have a project `factory`).
@@ -91,17 +96,23 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     writes or deletes `factory/prs/<repo>-<n>/earlier-rounds.md` of the root (the reviews of the user's other
     machines, fenced as data, never through a symlink). On GitHub it writes only its own label (`prwatch: <name> <8
     digits>`), never another machine's; its GUID is in `machine-id` (`0600`, data folder `0700`). It never writes job
-    records, backlogs, reviews, comments or any file in a project repo or a root, those two files aside. For a worker
-    on another machine the worker's own files are also `page-address.json` and `worker-key.pem`, the page server's
-    `workers.json` (all `0600`, in a `0700` folder); the page server never writes a state that a worker reported, and
-    no key or pairing code is logged.
+    records, backlogs, reviews, comments or any file in a project repo or a root, those two files aside. The files
+    for Face ID are `device-request.json` (the worker), `devices.json` and `face-id-address.json` (only the command
+    `devices`) and the marker `face-id-required.json` (both; never deleted), all `0600`, with their lock file
+    `.prwatch-devices.lock`. For a worker on another machine the worker's own files are also `page-address.json` and
+    `worker-key.pem`, the page server's `workers.json` (all `0600`, in a `0700` folder); the page server never writes a
+    state that a worker reported, and no key or pairing code is logged. For taps that wait
+    ([Waiting taps](docs/waiting-taps.md)) the page server writes `waiting-taps.json` and the worker `used-taps.json`
+    (both `0600`).
   - **Processes:** PRWatch runs exactly six programs: the page server only the worker (program 5), the worker only
     programs 1 to 4 and 6. Each has a fixed `ProcessStartInfo.ArgumentList`, never
     through a shell, never with an argument taken from a request except a PR number (digits only, checked) and a
     project name (matched against the discovered project list); program 6 also takes a page number and this machine's
     own label:
-    1. `python3 factory/tools/job.py pr poll` (cwd the root), once per root, to read its PRs. Every other git and gh
-       call stays inside `job.py pr`; PRWatch itself runs only programs 3, 4 and 6.
+    1. `python3 factory/tools/job.py pr poll` (cwd the root; on Windows the system folder, never a root, because Windows
+       looks for a plain `git` in the working folder too), once per root, to read its PRs. Every other git and gh
+       call stays inside `job.py pr`; PRWatch itself runs only programs 3, 4 and 6. On Windows only programs 1 and 5
+       run, with their own fixed folders and variables ([Windows](docs/windows.md)).
     2. `claude -p "<the review command of the root's kind>"` (the `Roots` list, nothing else) with, for `claude`, the flags measured by factory job 408 and
        narrowed by job 412 (`factory/tools/prwatch_smoke.py`: `claude_argv`, `ALLOWED_TOOLS`,
        `DISALLOWED_TOOLS`, `HEADLESS`): `--model <reviewer mode>`, `--output-format stream-json --verbose`,
@@ -165,9 +176,14 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
   - **Consent and merges:** PRWatch never decides them in code. An untrusted author's tests run only after the
     user taps Consent (a `review` request with `consent: true` for the current `headSha`); an untrusted clean
     round merges only after a Merge tap (a `merge` request for that head). Every request names the `headSha` the
-    user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). In a `game` root a Merge or Consent
-    is signed with the Game Factory's key, at the user's tap only, never for a retry or an automatic run; a tap through
-    a remote page server is refused while that key exists, and a key that can't be used refuses the tap. Without a key
+    user saw, so a push after the tap makes it stale (`job.py pr request` exits 8). Each Merge, Consent, Review and
+    Cancel tap needs a Face ID signature that the worker checks itself: always through a remote page server, on this
+    machine's own page once a device was registered, never again the token alone
+    ([Face ID](docs/face-id-devices.md)). A Review, Consent or Merge tap made while the worker is away waits at most
+    24 hours, and the worker alone decides whether it counts, at most once ([Waiting taps](docs/waiting-taps.md)).
+    Automatic reviews, retries and merges need none. In a `game` root a Merge or
+    Consent is signed with the Game Factory's key, at the user's tap only, never for a retry or an automatic run; a key
+    that can't be used refuses the tap. Without a key
     they stay unsigned; requests to a `claude` root always do. Only the worker reads the key: it never reaches the page
     server, a log, an environment variable or a process argument. A signed tap expires after 24 hours. Auto-merge for
     trusted authors is a setting per root, off by default: `job.py pr merge` merges a trusted clean round headless
@@ -282,20 +298,23 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
     after a successful restore it checks `roomkit.<v>.nupkg` against `roomkit.sha256` (no attestation) and on a
     missing or different package removes `roomkit/<v>` from the NuGet packages folder and exits 4.
   - `scripts/launch-agent.sh`, `scripts/updater.sh` (0755): RoomKit's copies of the pinned package; change only
-    the block between `# roomkit:app-begin` and `# roomkit:app-end` and, in `launch-agent.sh`, PRWatch's own block between
+    the block between `# roomkit:app-begin` and `# roomkit:app-end`, PRWatch's own block between `# prwatch:worker-begin`
+    and `# prwatch:worker-end` (the same in both) and, in `launch-agent.sh`, the one between
     `# prwatch:paths-begin` and `# prwatch:paths-end` (`ScriptTests` pins the rest of both). Install at login
     with auto-update, from `PRWatch/`: `scripts/launch-agent.sh install --release [--tailnet-host <host>]`. The
     updater ends `busy` while a review run holds `.update.lock`.
   - `.github/workflows/`: CI (`ci.yml`) on every push and PR; its first job, `changes`, runs
     `.github/scripts/ci_changes.py` (the factory's check, copied; Python suite in `.github/scripts/tests/`, run by
-    `CiChangesScriptTests`) and skips the macOS build and tests when only `backlog.md`, `backlog/` or the
+    `CiChangesScriptTests`) and skips the macOS and Windows build and tests when only `backlog.md`, `backlog/` or the
     `## Lessons` of a `CLAUDE.md` changed (any doubt runs them). Release (`release.yml`) on a merged
     `release vX.Y.Z` PR into `main` and a prerelease `vX.Y.Z-develop.<run number>` (next patch after the highest
     release) on a push to `develop`, except one that changes only `backlog.md` or `backlog/`.
     The stable update channel ignores prereleases; after a release the `prune` job deletes the prereleases at or
     below it, with their tags. In both (a read-only `verify` job rebuilds the release commit and compares its
-    tarball with `.github/scripts/compare-release.py`, `CompareReleaseTests`; `release` attests only bytes whose
-    hash `verify` computed).
+    tarball with `.github/scripts/compare-release.py`, `CompareReleaseTests`; once `signing-cert.sha1` is committed, the
+    signed files may differ in their signature, which it checks, see `docs/signing.md`; `release` attests only bytes
+    whose hash `verify` computed). `linux` and `linux-verify` do the same for the container of the page
+    (`container/Dockerfile`, `docs/container.md`, `ContainerTests`), and CI's `container` job builds and starts it.
     Every `dotnet test` step runs with `--blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none`, so a
     hanging test fails the run and the log names it, and every job in both workflows has a `timeout-minutes`.
 - **Style:** C# like ControlRoom: file-scoped namespaces, `internal sealed` unless a type must be public, no
@@ -312,6 +331,11 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - Run dotnet test with NUGET_PACKAGES set to the machine's NuGet package folder; without it two ScriptTests fail for the setup, not the code.
 - In source-text tests of app.js or CSS, strip whitespace before matching (AssertFlat); never pin line breaks or indentation.
 - List every change outside the spec's Scope (such as a CacheVersion bump in room.js) under a 'Beyond the spec' heading in build.md.
+- When you move code to another file, search for constants, usings and helpers that nothing uses any more, and delete
+  them in the same commit.
+- When your change makes a list or count in CLAUDE.md untrue (files PRWatch writes, tests that open a real port), update
+  it in the same commit.
+- Make sure a new test can fail: check that it goes red without the code it covers.
 
 ## Docs
 - [Limits panel](docs/limits.md): the panel on the main page, its headline order and the `/api/limits` shape.
@@ -326,12 +350,29 @@ Every factory agent reads this file before working on PRWatch. Keep it short and
 - [Brake hint](docs/brake-hint.md): the PR row line while the token brake holds a Review, Merge or Cancel tap,
   the `brakeWait` field of `/api/prs` and its texts.
 - [Worker link](docs/worker-link.md): the page server and the worker, how the worker starts, connects, stops and
-  restarts, the codes without a worker, the development values, the JSON form and the tests of all this.
+  restarts, the link number and when to raise it, the codes without a worker, the development values, the JSON form and
+  the tests of all this.
 - [A worker on another machine](docs/remote-worker.md): the switch and the commands, pairing, the key and address
-  files, the `/worker` route, `/api/connection`, what stays in memory and the known gaps until #134 and #135.
+  files, the `/worker` route, `/api/connection`, what stays in memory and what such a page may do.
+- [Several machines on one page](docs/several-workers.md): which machine a request means (`?worker=`), turning all off,
+  removing a machine, names and the limit of 20, and what the page shows for each.
 - [Folder paths](docs/settings-paths.md): the command `paths`, which settings changes a page may make, the settings file's
   lock, its kinds (valid, stale, missing, unusable, linked) and how a running worker takes it up.
+- [Face ID](docs/face-id-devices.md): which taps and settings changes need it, what is signed and checked, the known
+  limit until #157, registering a device per machine (again), the command `devices`, the code, the page's address, the
+  files and the routes.
+- [Waiting taps](docs/waiting-taps.md): taps made while the worker is away: what is signed, the order of the worker's
+  checks, the files `waiting-taps.json` and `used-taps.json`, when they are sent, the codes and the known limit.
 - [Signed requests](docs/signed-requests.md): which taps for the Game Factory are signed or refused, the key file and
   its checks, the expiry after 24 hours and the removal of an expired request file.
+- [Signed releases](docs/signing.md): the one-time setup of the certificate, its secrets and `signing-cert.sha1`, what is
+  signed and checked, and the check that an update doesn't ask again.
+- [Linux container](docs/container.md): the arm64 Linux container of the page in every release: what is in it, how it is
+  built twice, compared and started, and how its Linux base is updated.
+- [Windows](docs/windows.md): build and start on Windows, what doesn't work there yet, its program folders, variables,
+  file checks and process ending, and how a test says that it can't run on a system.
 - [Test host](docs/test-host.md): why `PrWatchFactory` turns off config reload and bounds the host build, and the
   load replay command.
+- `docs/decisions/README.md`: the index of the decision records (`docs/decisions/NNN-<slug>.md`) that `/factory grill`
+  writes; read the records whose item or topic your job touches.
+- `docs/glossary.md`: the terms of the project and what each one means.

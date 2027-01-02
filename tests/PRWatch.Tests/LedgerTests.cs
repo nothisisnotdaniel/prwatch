@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 
@@ -5,6 +6,7 @@ namespace PRWatch.Tests;
 
 /// <summary>The usage ledger (backlog item 5, AC-9 and AC-10): reload, pruning, the file mode, a symlink in place
 /// of the file, and junk or over-size content. Each test has its own temp folder and <see cref="FakeClock"/>.</summary>
+[UnsupportedOSPlatform("windows")]
 public sealed class LedgerTests : IDisposable
 {
     private readonly string folder;
@@ -22,7 +24,7 @@ public sealed class LedgerTests : IDisposable
 
     private string File => Path.Combine(folder, UsageLedger.FileName);
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Entries_SurviveARestart()
     {
         UsageLedger ledger = new(folder, status, clock);
@@ -48,7 +50,7 @@ public sealed class LedgerTests : IDisposable
         Assert.Null(status.Current.LastError);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void File_HoldsNumbersAndTimesOnly()
     {
         UsageLedger ledger = new(folder, status, clock);
@@ -63,7 +65,7 @@ public sealed class LedgerTests : IDisposable
         Assert.Equal(JsonValueKind.Null, only.GetProperty("costUsd").ValueKind);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void EntriesOlderThanSevenDays_AreGoneAfterTheNextWrite()
     {
         UsageLedger ledger = new(folder, status, clock);
@@ -80,7 +82,7 @@ public sealed class LedgerTests : IDisposable
         Assert.Equal(2, new UsageLedger(folder, status, clock).Entries.Count);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void Entries_AreCappedAtTheMaximum_DroppingTheOldest()
     {
         UsageLedger ledger = new(folder, status, clock);
@@ -95,20 +97,15 @@ public sealed class LedgerTests : IDisposable
         Assert.Equal(UsageLedger.MaxEntries, new UsageLedger(folder, status, clock).Entries.Count);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void File_IsPrivate()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         new UsageLedger(folder, status, clock).Start(clock.GetUtcNow());
 
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, System.IO.File.GetUnixFileMode(File));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void ASymlinkAtThePath_IsNotFollowed_AndTheEntriesStillCountInMemory()
     {
         string outside = Path.Combine(folder, "outside.json");
@@ -131,7 +128,7 @@ public sealed class LedgerTests : IDisposable
             TokenBrake.Evaluate(null, ledger.Entries, settings, clock.GetUtcNow()).Reason);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("{not json")]
     [InlineData("[]")]
     [InlineData("{\"entries\":null}")]
@@ -147,7 +144,7 @@ public sealed class LedgerTests : IDisposable
         Assert.Empty(new UsageLedger(folder, status, clock).Entries);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void OverSizeContent_LoadsAsEmpty()
     {
         StringBuilder json = new("{\"entries\":[");
@@ -161,7 +158,7 @@ public sealed class LedgerTests : IDisposable
         Assert.Empty(new UsageLedger(folder, status, clock).Entries);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void ValidContent_Loads()
     {
         System.IO.File.WriteAllText(File,
@@ -185,7 +182,7 @@ public sealed class LedgerTests : IDisposable
         };
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [MemberData(nameof(NonFatalTypes))]
     public void WriterThatThrows_KeepsTheEntriesInMemory_AndRecordsLedgerWriteFailed(string type)
     {
@@ -208,7 +205,7 @@ public sealed class LedgerTests : IDisposable
         Assert.False(System.IO.File.Exists(File));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void AfterTheWriterWorksAgain_TheNextSave_WritesEveryInMemoryEntry()
     {
         UsageLedger ledger = new(folder, status, clock)
@@ -226,7 +223,7 @@ public sealed class LedgerTests : IDisposable
         Assert.Equal(2, ledger.Entries.Count);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public void WriterThatThrowsOutOfMemory_LeavesStart()
     {
         UsageLedger ledger = new(folder, status, clock)

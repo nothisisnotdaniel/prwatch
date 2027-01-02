@@ -18,7 +18,7 @@ public sealed class RequestRaceTests
 
     public static TheoryData<string> Actions => new() { "review", "merge", "cancel" };
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task PollStartedBeforeTheWrite_SameHead_ShowsTheRequest(string action)
     {
@@ -32,7 +32,7 @@ public sealed class RequestRaceTests
         Assert.Null(await rig.PrsRequest(8));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task PollStartedBeforeTheWrite_NewHead_ShowsNoRequest(string action)
     {
@@ -46,7 +46,7 @@ public sealed class RequestRaceTests
         Assert.Null(await rig.PrsRequest(7));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Taps)]
     [MemberData(nameof(Actions))]
     public async Task PollStartedAfterTheWrite_DecidesTheValue(string action)
     {
@@ -64,7 +64,7 @@ public sealed class RequestRaceTests
         Assert.Null(await rig.PrsRequest(7));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task PollStartedAfterTheWrite_WithoutAHeldPoll_DecidesTheValue()
     {
         using Rig rig = await Rig.Start();
@@ -76,7 +76,7 @@ public sealed class RequestRaceTests
         Assert.Null(await rig.StatusRequest(7));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task PollStartedBeforeTheWrite_PrGone_IsNotListedAgain()
     {
         using Rig rig = await Rig.Start();
@@ -90,7 +90,7 @@ public sealed class RequestRaceTests
         Assert.Null(await rig.StatusRequest(8));
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Taps)]
     public async Task TwoTapsDuringOneHeldPoll_TheLatestWins()
     {
         using Rig rig = await Rig.Start();

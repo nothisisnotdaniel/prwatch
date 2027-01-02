@@ -4,8 +4,9 @@ using Microsoft.Win32.SafeHandles;
 namespace PRWatch;
 
 /// <summary>The exclusive lock on <c>.prwatch-settings.lock</c> in the data folder, which every save of
-/// <c>prwatch-settings.json</c> holds: the worker's and the command <c>paths</c>'s. The file is never deleted, and the
-/// system frees the lock when a process dies.</summary>
+/// <c>prwatch-settings.json</c> holds: the worker's and the command <c>paths</c>'s. <see cref="DeviceFiles"/> takes the
+/// same kind of lock on a file of its own. The file is never deleted, and the system frees the lock when a process
+/// dies.</summary>
 internal sealed class SettingsLock : IDisposable
 {
     public const string FileName = ".prwatch-settings.lock";
@@ -31,17 +32,18 @@ internal sealed class SettingsLock : IDisposable
 
     /// <summary>The lock, or <c>null</c> when its file can't be opened (<see cref="FolderHandleWriter.OpenLockFile"/>) or
     /// someone else held it for all of <see cref="Wait"/>.</summary>
-    public static SettingsLock? Take(string folder, TimeProvider time)
+    public static SettingsLock? Take(string folder, TimeProvider time, string fileName = FileName)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(time);
-        SafeFileHandle? file = FolderHandleWriter.OpenLockFile(folder, FileName);
+        ArgumentNullException.ThrowIfNull(fileName);
+        SafeFileHandle? file = FolderHandleWriter.OpenLockFile(folder, fileName);
         if (file is null)
         {
             return null;
         }
 
-        if (Flock(file, Exclusive | NonBlocking) == 0)
+        if (TryLock(file))
         {
             return new SettingsLock(file);
         }
@@ -51,7 +53,7 @@ internal sealed class SettingsLock : IDisposable
         using ITimer timer = time.CreateTimer(_ => late.Set(), null, Wait, Timeout.InfiniteTimeSpan);
         while (!late.Wait(Retry))
         {
-            if (Flock(file, Exclusive | NonBlocking) == 0)
+            if (TryLock(file))
             {
                 return new SettingsLock(file);
             }
@@ -64,12 +66,20 @@ internal sealed class SettingsLock : IDisposable
     public void Dispose()
     {
         // Named, not left to the close: a child that is just being started may still have a copy of the descriptor.
-        if (!file.IsClosed)
+        // Windows gives it back with the handle, which no child has.
+        if (!OperatingSystem.IsWindows() && !file.IsClosed)
         {
             _ = Flock(file, Unlock);
         }
 
         file.Dispose();
+    }
+
+    private static bool TryLock(SafeFileHandle file)
+    {
+        return OperatingSystem.IsWindows()
+            ? WindowsFiles.TryLock(file)
+            : Flock(file, Exclusive | NonBlocking) == 0;
     }
 
     [DllImport("libc", EntryPoint = "flock", SetLastError = true)]

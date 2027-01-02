@@ -59,6 +59,10 @@ public sealed class WorkerLinkTests
             Settings = new Settings(),
             Ledger = [new LedgerEntry { StartedAt = DateTimeOffset.MaxValue }],
             Roots = new RootInfos { Claude = FactoryInfo.Empty, Game = FactoryInfo.Empty },
+            ReviewsUnavailable = false,
+            Devices = null,
+            FaceId = false,
+            WaitingSetup = null,
         };
 
         WorkerState back = AssertRoundTrip(state);
@@ -71,12 +75,18 @@ public sealed class WorkerLinkTests
     public void Commands_ThroughJson_KeepEveryByte()
     {
         RequestCommand request = new() { Action = PrActions.Merge, Body = LinkSamples.RawBody };
-        SettingsCommand settings = new() { Body = LinkSamples.RawBody };
+        SettingsCommand settings = new() { Body = LinkSamples.RawBody, AllOff = true };
         AssertNoDefault(request);
         AssertNoDefault(settings);
+        DeviceCommand device = new() { Action = DeviceCommand.Register, Body = LinkSamples.RawBody };
+        AssertNoDefault(device);
 
+        Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(device).Body);
         Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(request).Body);
-        Assert.Equal(LinkSamples.RawBody, AssertRoundTrip(settings).Body);
+        SettingsCommand back = AssertRoundTrip(settings);
+        Assert.Equal(LinkSamples.RawBody, back.Body);
+        Assert.True(back.AllOff);
+        Assert.False(AssertRoundTrip(new SettingsCommand { Body = [] }).AllOff);
         Assert.Empty(AssertRoundTrip(new SettingsCommand { Body = [] }).Body);
     }
 
@@ -96,6 +106,21 @@ public sealed class WorkerLinkTests
         AssertNoDefault(settings);
         AssertRoundTrip(request);
         AssertRoundTrip(settings);
+        DeviceAnswer device = new()
+        {
+            Challenge = LinkSamples.Challenge(),
+            RequestExpiresAt = LinkSamples.Devices().RequestExpiresAt,
+            Tap = LinkSamples.TapChallenge(),
+            Error = DeviceErrors.NoAddress,
+        };
+        AssertNoDefault(device);
+        AssertRoundTrip(device);
+        AssertRoundTrip(new DeviceAnswer { Tap = LinkSamples.TapChallenge() });
+        AssertRoundTrip(new DeviceAnswer { RequestExpiresAt = LinkSamples.Devices().RequestExpiresAt });
+        foreach (string code in DeviceErrors.All)
+        {
+            AssertRoundTrip(new DeviceAnswer { Error = code });
+        }
 
         AssertRoundTrip(new RequestAnswer { Accepted = LinkSamples.Request() });
         AssertRoundTrip(new SettingsAnswer { Saved = LinkSamples.Settings(), Roots = LinkSamples.Roots() });
@@ -120,6 +145,12 @@ public sealed class WorkerLinkTests
             Request = new RequestCommand { Action = PrActions.Cancel, Body = LinkSamples.RawBody },
         });
         AssertRoundTrip(new LinkCall { Id = 2, Settings = new SettingsCommand { Body = LinkSamples.RawBody } });
+        AssertRoundTrip(new LinkCall
+        {
+            Id = 6,
+            Device = new DeviceCommand { Action = DeviceCommand.Register, Body = LinkSamples.RawBody },
+        });
+        AssertRoundTrip(new LinkAnswer { Id = 7, Device = new DeviceAnswer { Challenge = LinkSamples.Challenge() } });
         AssertRoundTrip(new LinkAnswer { Id = 3, State = LinkSamples.State() });
         AssertRoundTrip(new LinkAnswer { Id = 4, Request = new RequestAnswer { Accepted = LinkSamples.Request() } });
         AssertRoundTrip(new LinkAnswer
@@ -137,12 +168,14 @@ public sealed class WorkerLinkTests
             new() { Id = 1 },
             new() { Id = 1, Request = new RequestCommand { Action = PrActions.Merge, Body = [] } },
             new() { Id = 1, Settings = new SettingsCommand { Body = [] } },
+            new() { Id = 1, Device = new DeviceCommand { Action = DeviceCommand.Start, Body = [] } },
         ];
         LinkAnswer[] answers =
         [
             new() { Id = 1, State = LinkSamples.State() },
             new() { Id = 1, Request = new RequestAnswer { Error = RequestErrors.Stale } },
             new() { Id = 1, Settings = new SettingsAnswer { Error = SettingsErrors.SaveFailed } },
+            new() { Id = 1, Device = new DeviceAnswer { Error = DeviceErrors.SaveFailed } },
         ];
         for (int call = 0; call < calls.Length; call++)
         {
@@ -168,8 +201,8 @@ public sealed class WorkerLinkTests
         Assert.Equal(
             new[]
             {
-                typeof(RequestAnswer), typeof(RequestCommand), typeof(SettingsAnswer), typeof(SettingsCommand),
-                typeof(WorkerState),
+                typeof(DeviceAnswer), typeof(DeviceCommand), typeof(RequestAnswer), typeof(RequestCommand),
+                typeof(SettingsAnswer), typeof(SettingsCommand), typeof(WorkerState),
             },
             crossing.OrderBy(type => type.Name, StringComparer.Ordinal));
     }
@@ -209,7 +242,7 @@ public sealed class WorkerLinkTests
 
     // --- AC-8: the real worker through the JSON form ---------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ReviewTapAndSettingsChange_ThroughJson_EndAsOverTheDirectLink()
     {
         IReadOnlyDictionary<string, string> direct = await TapAndChange(throughJson: false);
@@ -276,7 +309,7 @@ public sealed class WorkerLinkTests
 
     // --- AC-9: the worker checks every command itself --------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("over-cap")]
     [InlineData("malformed")]
     [InlineData("not-utf8")]
@@ -311,7 +344,7 @@ public sealed class WorkerLinkTests
         Assert.Null(status.Prs.Single().Request);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task RequestCalledDirectly_AtTheCap_IsAccepted()
     {
         using PrWatchFactory factory = CreateHost(out string root);
@@ -331,7 +364,7 @@ public sealed class WorkerLinkTests
         Assert.True(File.Exists(Path.Combine(root, "factory", "prs", "Alpha-1", RequestWriter.FileName)));
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("over-cap", "")]
     [InlineData("malformed", "")]
     [InlineData("not-utf8", "")]
@@ -365,7 +398,7 @@ public sealed class WorkerLinkTests
 
     /// <summary>Job 1083, AC-5: a local body that names a path is refused, whatever its value and whatever is beside it, and
     /// changes nothing.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("{\"claudePath\":null}")]
     [InlineData("{\"claudePath\":5,\"claudePath\":null}")]
     [InlineData("{\"pollMinutes\":9,\"claudePath\":\"/bin/sh\"}")]
@@ -406,7 +439,7 @@ public sealed class WorkerLinkTests
 
     /// <summary>Job 1083, AC-6: a change that nobody gave an origin counts as remote, as does a body over the cap or with
     /// invalid UTF-16 in it.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task AChangeWithoutAnOrigin_CountsAsRemote()
     {
         using PrWatchFactory factory = CreateHost(out _);
@@ -525,7 +558,7 @@ public sealed class WorkerLinkTests
         (object? Value, bool)? unset = null)
     {
         visit(path, value, unset);
-        if (value is null or string or byte[] || value.GetType().IsPrimitive || value is DateTimeOffset)
+        if (value is null or string or byte[] || value.GetType().IsPrimitive || value is DateTimeOffset or Guid)
         {
             return;
         }
@@ -571,6 +604,7 @@ public sealed class WorkerLinkTests
             string text => "\"" + text + "\"",
             byte[] bytes => "bytes " + Convert.ToHexString(bytes),
             DateTimeOffset time => time.Ticks.ToString(CultureInfo.InvariantCulture) + "+" + time.Offset.Ticks,
+            Guid id => id.ToString("D"),
             double number => number.ToString("R", CultureInfo.InvariantCulture),
             IFormattable number when value.GetType().IsPrimitive => number.ToString(null, CultureInfo.InvariantCulture),
             bool flag => flag ? "true" : "false",
@@ -600,13 +634,19 @@ public sealed class WorkerLinkTests
 
         public async Task<RequestAnswer> SubmitRequestAsync(RequestCommand command)
         {
-            return Cross(await worker.SubmitRequestAsync(LinkJson.Read<RequestCommand>(LinkJson.Write(command))));
+            return Cross(await worker.SubmitRequestAsync(
+                LinkJson.Read<RequestCommand>(LinkJson.Write(command)), TapOrigin.Local));
         }
 
         public async Task<SettingsAnswer> ChangeSettingsAsync(SettingsCommand command)
         {
             return Cross(await worker.ChangeSettingsAsync(
                 LinkJson.Read<SettingsCommand>(LinkJson.Write(command)), TapOrigin.Local));
+        }
+
+        public async Task<DeviceAnswer> RegisterDeviceAsync(DeviceCommand command)
+        {
+            return Cross(await worker.RegisterDeviceAsync(LinkJson.Read<DeviceCommand>(LinkJson.Write(command))));
         }
 
         private T Cross<T>(T answer)

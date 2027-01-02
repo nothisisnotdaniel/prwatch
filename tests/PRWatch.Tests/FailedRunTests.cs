@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +10,7 @@ namespace PRWatch.Tests;
 
 /// <summary>Review runs without a finished round (job 504): judging, on-purpose stops, the one retry, refused
 /// bases, and what a start does with an older status or a run left behind.</summary>
+[UnsupportedOSPlatform("windows")]
 public sealed class FailedRunTests
 {
     private const string Head = WatcherRig.ShaA;
@@ -21,7 +23,7 @@ public sealed class FailedRunTests
 
     // --- AC-1 ------------------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(null, "ok", "none", true, "no_round")]
     [InlineData("review", "ok", "current", true, "no_round")]
     [InlineData(null, "ok", "old-commented", true, "no_round")]
@@ -49,7 +51,7 @@ public sealed class FailedRunTests
         Assert.Equal(failed is false ? null : "why", run.Reason);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("failed-poll")]
     [InlineData("skipped")]
     [InlineData("other-head")]
@@ -74,7 +76,7 @@ public sealed class FailedRunTests
         Assert.Equal(before, rig.Status.Current.Runs[Key]);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Poll_LeavesARunThatEndedDuringIt_ForTheNextPoll()
     {
         using WatcherRig rig = new();
@@ -109,7 +111,7 @@ public sealed class FailedRunTests
     private const string Waiting = "{\"requests\":[],\"rounds\":[{\"headSha\":\"" + Head + "\",\"trusted\":false}]}";
 
     // The run lasts from 09:50:00.5 to 09:58:00.
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("{\"requests\":[{\"outcome\":\"stale\",\"at\":\"2026-11-26T09:50:00Z\"}]}", false)]
     [InlineData("{\"requests\":[{\"outcome\":\"invalid\",\"at\":\"2026-11-26T09:58:00Z\"}]}", false)]
     [InlineData("{\"requests\":[{\"outcome\":\"stale\",\"at\":\"2026-11-26T09:49:59Z\"}]}", true)]
@@ -152,7 +154,7 @@ public sealed class FailedRunTests
         }
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("none", false)]
     [InlineData("prs", true)]
     [InlineData("pr", true)]
@@ -209,7 +211,7 @@ public sealed class FailedRunTests
 
     // --- AC-3, AC-4 ------------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("none", null)]
     [InlineData("current", null)]
     [InlineData("current", "review")]
@@ -235,7 +237,31 @@ public sealed class FailedRunTests
         Assert.Equal(request is not null, Assert.Single(rig.Status.Current.Prs).RequestUnused);
     }
 
-    [Fact]
+    /// <summary>Job 1118, AC-14: an automatic review and its one retry never need Face ID, neither with a registered
+    /// device nor with a separate page and none.</summary>
+    [NotWindowsTheory(SkipReasons.Reviews)]
+    [InlineData("nothing")]
+    [InlineData("a device")]
+    [InlineData("a separate page")]
+    public async Task AnAutomaticReview_AndItsRetry_NeedNoFaceId(string setup)
+    {
+        using WatcherRig rig = new();
+        FaceIdSetup.Make(rig, setup);
+        rig.Output([WatcherRig.Pr("Alpha", 1)]);
+        await rig.Poll();
+        rig.Clock.Advance(TimeSpan.FromMinutes(10));
+        await rig.Poll();
+        ReviewPick first = Assert.Single(rig.Runner.Calls);
+        Assert.Null(first.Request);
+
+        Seed(rig, Run());
+        await rig.Poll();
+
+        Assert.Equal(first with { Retry = true }, rig.Runner.Calls.Last());
+        Assert.Equal(2, rig.Runner.Calls.Count);
+    }
+
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Failed_ANewerTapCounts_AndItsFailedRunIsNotRetriedAgain()
     {
         using WatcherRig rig = new();
@@ -261,7 +287,7 @@ public sealed class FailedRunTests
         Assert.Single(rig.Runner.Calls);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("untrusted")]
     [InlineData("auto-off")]
     [InlineData("quiet")]
@@ -324,7 +350,7 @@ public sealed class FailedRunTests
 
     // --- AC-10 -----------------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("Alpha", "develop", false)]
     [InlineData("Alpha", "main", false)]
     [InlineData("Alpha", "feature", true)]
@@ -351,7 +377,7 @@ public sealed class FailedRunTests
         Assert.Equal(refused ? 0 : 1, rig.Check.Calls.Count);
     }
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData(null, false)]
     [InlineData("review", false)]
     [InlineData("merge", false)]
@@ -376,7 +402,7 @@ public sealed class FailedRunTests
         Assert.Single(rig.Runner.Calls);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Base_Missing_IsRefused_AndAFailedRunIsNotRetried()
     {
         using WatcherRig rig = new();
@@ -394,7 +420,7 @@ public sealed class FailedRunTests
 
     // --- AC-5, AC-11 -----------------------------------------------------------------------------
 
-    [Theory]
+    [NotWindowsTheory(SkipReasons.Reviews)]
     [InlineData("no-lock")]
     [InlineData("left-behind")]
     [InlineData("updater")]
@@ -453,7 +479,7 @@ public sealed class FailedRunTests
 
     // --- AC-6: nothing of the reason in the logs ----------------------------------------------------
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task Reason_IsInNoLogLine_AndItsSecretNowhere()
     {
         using PrWatchFactory factory = new();
@@ -493,7 +519,7 @@ public sealed class FailedRunTests
         });
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.Reviews)]
     public async Task OldStatus_LoadsWithEverything_AndItsEndedRunIsJudgedAtTheNextPoll()
     {
         using WatcherRig rig = new();

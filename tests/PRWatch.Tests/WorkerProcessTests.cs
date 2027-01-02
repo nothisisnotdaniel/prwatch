@@ -19,14 +19,16 @@ public sealed class WorkerProcessTests
         ["ANTHROPIC_API_KEY"] = "secret",
     };
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void EveryValue_IsHandedOn_InOneFixedOrder()
     {
         ProcessStartInfo start = Info(
             Folder + "/PRWatch",
             new DevOptions { Port = 18101, ToolPath = "/tools" },
             ("RunTimeoutSeconds", "20"), ("PollTimeoutSeconds", "10"), ("FactoryRoot", "/root dir"),
-            ("TokenFile", "/data/access-token"), ("Other", "x"));
+            ("TokenFile", "/data/access-token"), ("Other", "x"),
+            // Job 1113: the page's own address is not handed on.
+            ("TailnetHost", "mac.example.ts.net"), ("TailnetPort", "8443"));
 
         Assert.Equal(Folder + "/PRWatch.Worker", start.FileName);
         Assert.Equal(
@@ -38,7 +40,7 @@ public sealed class WorkerProcessTests
         Assert.True(start.RedirectStandardInput);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void AValueThePageServerWasNotGiven_IsNotHandedOn()
     {
         Assert.Empty(Info(Folder + "/PRWatch", DevOptions.None).ArgumentList);
@@ -46,7 +48,7 @@ public sealed class WorkerProcessTests
             Info(Folder + "/PRWatch", DevOptions.None, ("FactoryRoot", "/r"), ("TokenFile", "")).ArgumentList);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void UnderDotnet_TheWorkersDllIsRunByTheSameDotnet()
     {
         ProcessStartInfo start = Info("/usr/local/share/dotnet/dotnet", DevOptions.None, ("FactoryRoot", "/r"));
@@ -55,7 +57,7 @@ public sealed class WorkerProcessTests
         Assert.Equal([Folder + "/PRWatch.Worker.dll", "--FactoryRoot=/r"], start.ArgumentList);
     }
 
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPaths)]
     public void Environment_IsTheFourValuesAlone()
     {
         ProcessStartInfo start = Info(Folder + "/PRWatch", DevOptions.None);

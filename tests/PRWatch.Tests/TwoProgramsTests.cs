@@ -83,7 +83,7 @@ public sealed class TwoProgramsTests : IAsyncLifetime
     }
 
     /// <summary>AC-1, AC-2, AC-6, AC-7.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task ReviewTap_IsRunByTheWorker_WhichListensNowhere_AndTheTokenShowsNowhere()
     {
         FakeClaude.SetStream(claude, "#wait", Result);
@@ -125,7 +125,7 @@ public sealed class TwoProgramsTests : IAsyncLifetime
     }
 
     /// <summary>AC-3, AC-11.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task KilledWorker_IsReported_AndStartsAgain_WithoutTheOldRun()
     {
         FakeClaude.SetStream(claude, "#wait", Result);
@@ -153,7 +153,7 @@ public sealed class TwoProgramsTests : IAsyncLifetime
     }
 
     /// <summary>AC-4, AC-12.</summary>
-    [Theory]
+    [NotWindowsTheory(SkipReasons.MacPrograms)]
     [InlineData("TERM")]
     [InlineData("KILL")]
     public async Task StoppedPageServer_TakesTheWorkerAndTheRunWithIt(string signal)
@@ -174,7 +174,7 @@ public sealed class TwoProgramsTests : IAsyncLifetime
 
     /// <summary>Job 1059, AC-2, AC-7, AC-15: with a set address the real worker dials it and nothing else, refuses a
     /// certificate it doesn't trust, still listens nowhere and shows its key nowhere.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task WorkerWithASetAddress_LeavesThisPage_AndRefusesAnUntrustedCertificate()
     {
         int worker = WorkerPid();
@@ -207,7 +207,7 @@ public sealed class TwoProgramsTests : IAsyncLifetime
 
     /// <summary>Job 1083, AC-3: the real command beside a running worker, which takes the new paths up and starts the new
     /// program.</summary>
-    [Fact]
+    [NotWindowsFact(SkipReasons.MacPrograms)]
     public async Task PathsCommand_ChangesTheProgramOfARunningWorker()
     {
         int worker = WorkerPid();

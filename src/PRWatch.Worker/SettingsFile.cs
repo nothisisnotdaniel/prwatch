@@ -41,12 +41,15 @@ internal sealed class SettingsFile
 
     private readonly TimeProvider time;
 
-    public SettingsFile(string folder, TimeProvider time)
+    private readonly HostSystem? system;
+
+    public SettingsFile(string folder, TimeProvider time, HostSystem? system = null)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(time);
         this.folder = folder;
         this.time = time;
+        this.system = system;
         Path = System.IO.Path.Combine(folder, FileName);
     }
 
@@ -58,7 +61,8 @@ internal sealed class SettingsFile
         return SettingsLock.Take(folder, time);
     }
 
-    /// <summary>Reads the file without following a link; its type is checked on the opened descriptor.</summary>
+    /// <summary>Reads the file without following a link; its type, and on Windows its owner and access list, is
+    /// checked on the opened handle.</summary>
     public SettingsRead Read()
     {
         try
@@ -74,7 +78,9 @@ internal sealed class SettingsFile
                 return Without(SettingsFileKind.Missing);
             }
 
-            byte[]? bytes = FolderHandleWriter.ReadNoFollow(folder, [], FileName, MaxBytes);
+            byte[]? bytes = OperatingSystem.IsWindows()
+                ? StoredFile.ReadBytes(Path, MaxBytes)
+                : FolderHandleWriter.ReadNoFollow(folder, [], FileName, MaxBytes);
             if (bytes is null || bytes.Length > MaxBytes)
             {
                 return Without(SettingsFileKind.Unusable);
@@ -82,7 +88,7 @@ internal sealed class SettingsFile
 
             using JsonDocument document = JsonDocument.Parse(bytes);
             Settings? values = SettingsRules.MergeFile(Settings.Defaults(null), document.RootElement,
-                out IReadOnlyList<string> stalePaths, out bool oldShape);
+                out IReadOnlyList<string> stalePaths, out bool oldShape, system);
             return values is null
                 ? Without(SettingsFileKind.Unusable)
                 : new SettingsRead(stalePaths.Count == 0 ? SettingsFileKind.Valid : SettingsFileKind.Stale, values,

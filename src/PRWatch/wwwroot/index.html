@@ -26,9 +26,15 @@
   </header>
   <nav class="nav tab-bar" aria-label="Sections" hidden></nav>
   <main id="home">
-    <section class="connection" id="connection" aria-label="Review worker" hidden>
+    <section class="connection" id="connection">
       <p class="connection-line" id="connection-line" role="status"></p>
-      <div class="pairing" id="pairing" role="status" hidden></div>
+      <p class="other-version" id="other-version" role="status"></p>
+      <div class="pairing" id="pairing" role="status"></div>
+    </section>
+    <p class="error" id="machines-error" role="alert" hidden></p>
+    <section class="all-off" id="all-off" aria-label="All machines" hidden>
+      <button class="action action-cancel" id="all-off-button" type="button">Turn all off</button>
+      <div class="note" id="all-off-note" role="status"></div>
     </section>
     <section class="limits" id="limits" aria-label="Limits">
       <h2 class="limits-title">Limits</h2>
@@ -44,16 +50,21 @@
       <ul class="status-root-errors" id="status-root-errors"></ul>
       <ul class="status-skipped" id="status-skipped"></ul>
     </section>
-    <div class="switch-row">
+    <div class="switch-row" id="switch-row">
       <input class="switch" id="enabled" type="checkbox" role="switch">
-      <label for="enabled">Watch pull requests</label>
+      <label id="enabled-label" for="enabled">Watch pull requests</label>
     </div>
     <p class="error" id="switch-error" role="alert" hidden></p>
     <p class="status" id="home-status" role="status">Loading…</p>
     <p class="error" id="request-error" role="alert" hidden></p>
     <section class="prs" id="prs" aria-label="Pull requests"></section>
-    <details class="settings">
+    <div class="machines" id="machines" hidden></div>
+    <details class="settings" id="settings">
       <summary>Settings</summary>
+      <div class="field" id="settings-choice" hidden>
+        <label for="settings-machine">Settings of</label>
+        <select id="settings-machine"></select>
+      </div>
       <form class="settings-form" id="settings-form" novalidate>
       <p class="field-error" id="error-roots" role="alert" hidden></p>
       <fieldset class="root-settings" id="root-claude">
@@ -171,10 +182,36 @@
       </div>
         <p class="error" id="settings-error" role="alert" hidden></p>
         <p class="status" id="settings-status" role="status"></p>
-        <button class="primary" type="submit">Save settings</button>
+        <div class="settings-changes" id="settings-changes" hidden>
+          <p class="settings-changes-title">Saving will change:</p>
+          <ul class="settings-changes-list" id="settings-changes-list"></ul>
+        </div>
+        <button class="primary" id="settings-save" type="submit" aria-describedby="settings-changes-list">Save settings</button>
       </form>
+      <section class="paired" id="paired" aria-labelledby="paired-title" hidden>
+        <h2 class="paired-title" id="paired-title" tabindex="-1">Paired machines</h2>
+        <ul class="paired-list" id="paired-list"></ul>
+        <div class="note" id="paired-note" role="status"></div>
+        <p class="error" id="paired-error" role="alert" hidden></p>
+      </section>
+      <section class="devices" id="devices" aria-labelledby="devices-title">
+        <h2 class="devices-title" id="devices-title">Face ID</h2>
+        <p class="devices-line">Register a device only on a page server you trust. The passkey works on all your Apple devices.</p>
+        <ul class="devices-list" id="devices-list"></ul>
+        <form class="device-form" id="device-form" novalidate hidden>
+          <div class="field">
+            <label id="device-name-label" for="device-name">Name of this device</label>
+            <input id="device-name" type="text" value="iPhone" maxlength="40" autocomplete="off">
+          </div>
+          <button class="action" id="device-create" type="submit">Continue with Face ID</button>
+        </form>
+        <div class="note" id="device-note" role="status"></div>
+        <p class="devices-line" id="device-time" hidden></p>
+        <p class="error" id="device-error" role="alert" hidden></p>
+      </section>
       <section class="updates" id="updates" aria-labelledby="updates-title">
         <h2 class="updates-title" id="updates-title">Updates</h2>
+        <p class="updates-line" id="updates-scope" hidden>These updates are for the machine that serves this page.</p>
         <p class="updates-line" id="updates-installed">Loading…</p>
         <p class="error" id="updates-error" role="alert" hidden></p>
         <div class="updates-controls" id="updates-controls" hidden>
