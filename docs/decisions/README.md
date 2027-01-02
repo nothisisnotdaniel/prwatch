@@ -21,7 +21,7 @@ Lasting decisions from `/factory grill`, one file each; read the records whose i
 | [015](015-self-signed-release-certificate.md) | Sign releases with a self-signed certificate | accepted | #141 |
 | [016](016-windows-program-lookup.md) | Find programs on Windows in fixed folders or at a path set by command | accepted | #148 |
 | [017](017-windows-own-page-and-worker.md) | A Windows PC runs its own page and worker, for the Claude factory first | accepted | #148 |
-| [018](018-windows-taps-need-windows-hello.md) | Every tap on Windows needs Windows Hello | accepted | #150 |
+| [018](018-windows-taps-need-windows-hello.md) | Every tap and settings change on Windows needs Windows Hello | accepted | #150 |
 | [019](019-windows-releases-checksum-only.md) | Windows releases are checked by checksum, not signed | accepted | #151 |
 | [020](020-settings-changes-need-face-id.md) | Settings changes need Face ID, switching off included | accepted | #135 |
 | [021](021-one-face-id-turns-all-machines-off.md) | One Face ID prompt turns all machines off | accepted | #157 |

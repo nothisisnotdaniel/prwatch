@@ -1,4 +1,4 @@
-# 018 Every tap on Windows needs Windows Hello
+# 018 Every tap and settings change on Windows needs Windows Hello
 
 Status: accepted
 From: PRWatch #150, 2026-12-30
