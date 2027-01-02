@@ -9,4 +9,4 @@ The container's Linux base with the .NET parts needs security fixes now and then
 
 ## Decision
 
-The base is fixed to one exact version (its digest) in the repository. Dependabot opens a pull request into develop at most once a month when a newer one exists. Dependabot counts as an author without write access, so the user gives Consent and Merge by tap.
+The base is fixed to one exact version (its digest) in the repository. Dependabot opens a pull request into develop at most once a month when a newer one exists. An urgent security fix of the base is not left for that: it gets its own pull request by hand right away, reviewed and merged like Dependabot's. Dependabot counts as an author without write access, so the user gives Consent and Merge by tap.
